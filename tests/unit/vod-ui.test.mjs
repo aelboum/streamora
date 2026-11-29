@@ -829,6 +829,34 @@ test('Search: channels, movies and series from stored lists, adult left out, rec
   assert.equal(JSON.stringify(env.log.entries()).includes(PASS), false, 'no credentials logged');
 });
 
+/** Types a query into the Search category of the open Movies / Series screen (system keyboard). */
+async function sectionSearch(env, q) {
+  env.press('left');
+  env.press('up', 8);
+  assert.match(focusedCat(env)[0], /^Search/);
+  env.press('ok');
+  assert.equal(env.router.overlay(), 'text-entry');
+  await sleep(5);
+  const input = env.layer().findAll('ss-ime__input')[0];
+  input.value = q;
+  input.dispatch('keydown', { keyCode: IME_DONE });
+}
+
+test('Accent-insensitive search in Movies and Series: "amelie" and "bebe" find the accented titles, shown as stored', async () => {
+  const env = await setup();
+  await openSection(env, 'Movies');
+  await sectionSearch(env, 'amelie');
+  await until(() => cardTitles(env).join() === 'Amélie ✨ 🇫🇷', 5000, 'amelie → Amélie');
+  await sectionSearch(env, 'AMÉLIE');
+  await until(() => cardTitles(env).join() === 'Amélie ✨ 🇫🇷', 5000, 'AMÉLIE → Amélie');
+  await sectionSearch(env, 'long night');
+  await until(() => cardTitles(env).join() === 'The Long Night (2019)', 5000, 'plain search unchanged');
+  env.router.resetTo('playlists');
+  await openSection(env, 'Series');
+  await sectionSearch(env, 'bebe');
+  await until(() => cardTitles(env).join() === 'Bébé & Co 🧸', 5000, 'bebe → Bébé');
+});
+
 test('Live search in Movies: the keyboard panel opens over the categories; the grid narrows while typing', async () => {
   const env = await setup({ liveText: true });
   await openSection(env, 'Movies');

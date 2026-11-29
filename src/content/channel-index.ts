@@ -2,6 +2,7 @@
 // channel indexes per category, id → index, and a lower-case name table for search.
 // Lists are arrays of channel indexes, so category switching and search never copy channels.
 import type { Category, Channel, LiveCatalogue } from '../models/content.ts';
+import { searchKey } from './search-text.ts';
 
 export interface ChannelIndex {
   readonly channels: Channel[];
@@ -11,7 +12,7 @@ export interface ChannelIndex {
   indexOfId(channelId: string): number;
   /** Resolves stored channel ids (favourites, recent) to indexes, skipping ids no longer present. */
   resolve(ids: string[]): number[];
-  /** Name substring match (case-insensitive); a pure number also matches the channel number prefix. */
+  /** Name substring match (case- and accent-insensitive); a pure number also matches the channel number prefix. */
   search(query: string, max: number): number[];
 }
 
@@ -56,7 +57,8 @@ export function createChannelIndex(cat: LiveCatalogue): ChannelIndex {
       return out;
     },
     search: function (query, max) {
-      const q = query.replace(/^\s+|\s+$/g, '').toLowerCase();
+      // Accent-insensitive (search-text.ts): "cafe" finds "Café", "télé" finds "TELE".
+      const q = searchKey(query.replace(/^\s+|\s+$/g, ''));
       const out: number[] = [];
       if (!q) {
         return out;
@@ -64,7 +66,7 @@ export function createChannelIndex(cat: LiveCatalogue): ChannelIndex {
       if (!lower) {
         lower = [];
         for (let i = 0; i < channels.length; i++) {
-          lower.push(channels[i].name.toLowerCase());
+          lower.push(searchKey(channels[i].name));
         }
       }
       const numeric = /^\d{1,6}$/.test(q);

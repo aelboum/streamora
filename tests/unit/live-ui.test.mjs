@@ -587,3 +587,40 @@ test('Stage 7F preview: a channel without a logo gets the no-logo class (empty b
   await sleep(10);
   assert.match(slot(env).className, /is-live/);
 });
+
+// ---------------------------------------------------------------- accent-insensitive channel search
+test('Live TV search is accent-insensitive: "cafe" and "munchen" find "Café TV" and "MÜNCHEN EINS"; names shown as stored', async () => {
+  const m3u = '#EXTM3U url-tvg="http://epg.example.org/guide.xml"\n' +
+    ['News One', 'Café TV', 'MÜNCHEN EINS', 'News Two'].map((n, i) =>
+      '#EXTINF:-1 tvg-id="acc' + i + '" group-title="News",' + n + '\nhttp://s.example/live/acc' + i + '.ts\n').join('');
+  const env = await setup({ m3u });
+  await openLive(env);
+  env.press('back');
+  env.press('up', 3);
+  assert.equal(focusedCat(env).findAll('ss-cat__name')[0].textContent, 'Search');
+  const kl = keyboardLayout(env.t, 'text');
+  const pos = () => Number(env.layer().findAll('is-focused')[0].attributes['data-key']);
+  function goKey(target) {
+    const tr = Math.floor(target / KEY_COLUMNS);
+    while (Math.floor(pos() / KEY_COLUMNS) < tr) env.press('down');
+    while (Math.floor(pos() / KEY_COLUMNS) > tr) env.press('up');
+    while (pos() < target) env.press('right');
+    while (pos() > target) env.press('left');
+  }
+  function search(word) {
+    env.press('ok');
+    assert.equal(env.router.overlay(), 'keyboard');
+    goKey(kl.findIndex((x) => x.action === 'clear')); env.press('ok');
+    for (const c of word) { goKey(kl.findIndex((x) => x.text === c)); env.press('ok'); }
+    goKey(kl.findIndex((x) => x.action === 'done'));
+    env.press('ok');
+  }
+  search('cafe');
+  await until(() => rowNames(env).join() === 'Café TV', 2000, 'cafe → Café TV');
+  env.press('back');
+  search('munchen');
+  await until(() => rowNames(env).join() === 'MÜNCHEN EINS', 2000, 'munchen → MÜNCHEN EINS');
+  env.press('back');
+  search('news');
+  await until(() => rowNames(env).join() === 'News One,News Two', 2000, 'plain search unchanged');
+});

@@ -254,7 +254,7 @@ test('AI-09-C1 five languages: the same request gives the same matches', async (
   }
 });
 
-test('AI-09-C1 real stored list: title search unchanged without fold; the request folds; stored format untouched', async () => {
+test('AI-09-C1 real stored list: the planner\'s search folds accents; stored format untouched', async () => {
   const files = createMemoryFileStore();
   const store = createCatalogueStore(files, { budgetChars: 50000000, maxChars: 100000000 }, () => 1, createLogger(50));
   const w = createVodPageWriter(store, 'p1', 'movie', 'g1');
@@ -268,7 +268,8 @@ test('AI-09-C1 real stored list: title search unchanged without fold; the reques
   const idx = await w.finish();
   const before = JSON.stringify(idx);
   const view = createVodView(store, 'p1', idx);
-  assert.deepEqual(await view.search('amelie', 10).result, [], 'title search: accent-sensitive as before');
+  // Since the accent-insensitive search (2026-11-29) the plain title search folds too.
+  assert.deepEqual(await view.search('amelie', 10).result, [0], 'title search: accent-insensitive');
   assert.deepEqual(await view.search('amélie', 10).result, [0]);
   assert.deepEqual(await view.search('amelie', 10, undefined, foldAccents).result, [0], 'request: "amelie" finds "Amélie", not "Amelia"');
   const r = await runRequest(view, parse('comédies françaises 2001'), () => false);

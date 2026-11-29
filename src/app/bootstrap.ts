@@ -117,6 +117,8 @@ import type { AccountInfo, AccountInfoStore } from '../services/account-info.ts'
 import { subscriptionLines } from '../screens/subscription-text.ts';
 import type { DiagLog } from '../storage/diag-log.ts';
 import { registerLiveScreens, textOpener } from '../screens/live-screens.ts';
+import { createLiveKeyboardOverlay, LIVE_KEYBOARD, openLiveText } from '../screens/live-keyboard-overlay.ts';
+import type { LiveKeyboardParams, OpenLiveText } from '../screens/live-keyboard-overlay.ts';
 import type { TextInputState } from '../screens/text-entry-overlay.ts';
 
 export interface AppDeps {
@@ -567,10 +569,18 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
       } : undefined
     });
   }
+  // Live search (2026-11-29): the docked keyboard panel for the Movies / Series / Live TV search.
+  // Remote-driven; touch screens (Android) keep the text keyboard.
+  const liveText: OpenLiveText | undefined = ctx.platform.name === 'android' ? undefined : openLiveText;
+  if (liveText) {
+    router.register(LIVE_KEYBOARD, function (p, nav) {
+      return createLiveKeyboardOverlay({ doc: doc, t: t, setTimer: tm.setTimer, clearTimer: tm.clearTimer }, p as unknown as LiveKeyboardParams, nav);
+    });
+  }
   if (ctx.playlists && ctx.epg) {
     registerLiveScreens(router, {
       doc: doc, t: t, playlists: ctx.playlists, epg: ctx.epg, lists: ctx.lists, lifecycle: ctx.lifecycle, engine: ctx.engine,
-      textInput: ctx.textInput, preferIme: preferIme, touch: ctx.platform.name === 'android', now: now, setTimer: tm.setTimer, clearTimer: tm.clearTimer, log: ctx.log, parental: ctx.parental,
+      textInput: ctx.textInput, preferIme: preferIme, openLiveText: liveText, touch: ctx.platform.name === 'android', now: now, setTimer: tm.setTimer, clearTimer: tm.clearTimer, log: ctx.log, parental: ctx.parental,
       // Stage 14: Manage categories (not opened below the 150 MB floor).
       catPrefs: ctx.catPrefs, memoryMB: ctx.memory.freeMB, minFreeMB: ctx.memory.workFloorMB,
       // AI-08: AI info in the TV guide and Live TV (Red key / "AI info"); off until set up.
@@ -591,7 +601,7 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
     registerVodScreens(router, {
       doc: doc, t: t, playlists: ctx.playlists, vod: ctx.vod, progress: ctx.progress, trackPrefs: ctx.trackPrefs, parental: ctx.parental, myList: ctx.myList, catPrefs: ctx.catPrefs,
       memoryMB: ctx.memory.freeMB, minFreeMB: ctx.memory.workFloorMB,
-      lifecycle: ctx.lifecycle, engine: ctx.engine, openText: textOpener(preferIme),
+      lifecycle: ctx.lifecycle, engine: ctx.engine, openText: textOpener(preferIme), openLiveText: liveText,
       now: now, setTimer: tm.setTimer, clearTimer: tm.clearTimer, log: ctx.log, prepareTimeoutMs: ctx.config.player.prepareTimeoutMs,
       // Stage 7E: real track languages / codecs / bitrates from the file (a few small range requests).
       probe: function (src) { return probeSource(ctx.platform.xhrFactory, src, 8000); }
@@ -614,10 +624,8 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
         // Stage 10: below the live-cache floor the stored lists load one after another.
         memoryMB: ctx.memory.freeMB,
         minFreeMB: ctx.memory.workFloorMB,
-        // AI-09-C1: guide read API for "what is on tonight"; used only when already loaded for this account.
-        guide: ctx.epg ? (function (epg) {
-          return { api: epg, ready: function () { const s = epg.status(); return s.state === 'ready' && s.playlistId === pl2.activeId(); } };
-        })(ctx.epg) : undefined
+        // Live search: the typing pause uses the app's timers.
+        setTimer: tm.setTimer, clearTimer: tm.clearTimer
       }, nav, sp && typeof sp.query === 'string' ? sp.query : '');
     });
     // S1: About screen (read-only): the Settings About rows plus the font licences.

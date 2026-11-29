@@ -1,6 +1,7 @@
-// AI-09-C1: the local request planner (search-planner.ts) and the search screen's extra rows
-// ("Matches for your request", guide row). Category names below are taken from the provider's real
-// movie / series category list (verified on the TV 2026-11-29); titles and channels are synthetic.
+// AI-09-C1: the local request planner (search-planner.ts). Its rows were taken out of the search
+// screen again (owner decision 2026-11-29: natural-language search will come with AI, AI-09-D, which
+// can reuse this planner). Category names below are taken from the provider's real movie / series
+// category list (verified on the TV 2026-11-29); titles and channels are synthetic.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -11,24 +12,12 @@ import {
 import { parseSearchQuery } from '../../src/content/search-parser.ts';
 import { emptyIntent } from '../../src/content/search-intent.ts';
 import { foldAccents } from '../../src/content/epg-fallback.ts';
-import { createSearchScreen } from '../../src/screens/search-screen.ts';
-import { createTranslator, missingTranslations } from '../../src/i18n/strings.ts';
-import { createKeyValueStore } from '../../src/storage/kv-store.ts';
-import { createMemoryFileStore, createMemoryLocalStore } from '../../src/app/platform/memory-stores.ts';
+import { createMemoryFileStore } from '../../src/app/platform/memory-stores.ts';
 import { createCatalogueStore } from '../../src/storage/catalogue-store.ts';
 import { createVodPageWriter, createVodView } from '../../src/content/vod-pages.ts';
 import { createLogger } from '../../src/utils/log.ts';
-import { createFakeDocument } from '../fakes/fake-dom.mjs';
 
 const NOW = new Date(2026, 10, 29, 12, 0, 0).getTime(); // local noon
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function until(fn, ms, what) {
-  const t0 = Date.now();
-  while (!fn()) {
-    if (Date.now() - t0 > ms) throw new Error('timed out waiting for ' + what);
-    await sleep(2);
-  }
-}
 function intent(over) { return Object.assign(emptyIntent('local', 'x'), over); }
 const parse = (q) => parseSearchQuery(q, { now: NOW });
 
@@ -265,133 +254,6 @@ test('AI-09-C1 five languages: the same request gives the same matches', async (
   }
 });
 
-// ---------------------------------------------------------------- the search screen
-function screenEnv(opts = {}) {
-  const doc = createFakeDocument();
-  const t = createTranslator('en');
-  const kv = createKeyValueStore(createMemoryLocalStore(), createLogger(50));
-  const channels = [{ id: 'c0', num: 1, name: 'Comedy Central', categoryId: 'k', adult: false, streamRef: { kind: 'url', url: 'http://x/0' } }].concat(
-    CHANNELS.map((c) => Object.assign({ streamRef: { kind: 'url', url: 'http://x/' + c.id } }, c)));
-  const playlists = {
-    activeId: () => 'p1', get: () => ({ id: 'p1', name: 'Provider', kind: 'xtream' }), list: () => [{ id: 'p1', name: 'Provider', kind: 'xtream' }],
-    loadLive: () => Promise.resolve({ status: 'ok', catalogue: { categories: [], channels }, meta: {}, ms: 1 })
-  };
-  const views = {
-    movie: makeView(CATS, ROWS),
-    series: makeView([{ id: 's1', name: 'SRS - CRIME/MYSTERE [FR]', section: 'series', count: 0, adult: false }], [{ cat: 's1', name: 'Lupin', year: 2021, rating: 7.5 }])
-  };
-  views.series.section = 'series';
-  const vod = { supported: () => true, state: () => ({ at: 1 }), load: (_p, sec) => Promise.resolve({ status: 'ok', view: views[sec], ms: 1 }) };
-  let textOpts = null;
-  const nav = { isRegistered: () => true, push: () => true, resetTo: () => true, stack: () => ['search'] };
-  const deps = { doc, t, playlists, vod, kv, openText: (_n, o) => { textOpts = o; }, now: () => NOW };
-  if (opts.guide !== undefined) deps.guide = opts.guide;
-  const screen = createSearchScreen(deps, nav);
-  const root = doc.createElement('div');
-  screen.mount({ element: root, show() {}, hide() {}, remove() {} });
-  function type(q) {
-    screen.onKey({ key: 'up', repeat: false, heldMs: 0, code: 38 });
-    screen.onKey({ key: 'up', repeat: false, heldMs: 0, code: 38 });
-    screen.onKey({ key: 'ok', repeat: false, heldMs: 0, code: 13 });
-    textOpts.onDone(q);
-  }
-  const rowEls = () => root.findAll('ss-srch__row');
-  const rowLabels = () => rowEls().map((r) => r.findAll('ss-srch__label')[0].textContent);
-  const titles = (i) => rowEls()[i].findAll('ss-srch__title').map((x) => x.textContent);
-  const message = () => root.findAll('ss-srch__message')[0].textContent;
-  const done = () => until(() => message() !== 'Searching…', 2000, 'search done');
-  return { screen, views, type, rowLabels, titles, message, done };
-}
-
-test('AI-09-C1 screen: title-only queries are unchanged (no request row, same search calls)', async () => {
-  const e = screenEnv();
-  e.type('jackson');
-  await e.done();
-  assert.deepEqual(e.rowLabels(), ['Movies · 2']);
-  assert.deepEqual(e.titles(0), ['Action Jackson', 'Jackson Ride']);
-  assert.deepEqual(e.views.movie.stats.searches.map((s) => [s.q, s.max, s.fold, s.args]), [['jackson', 40, false, 3]], 'the title search keeps its exact call');
-  assert.equal(e.message(), '');
-  const e2 = screenEnv();
-  e2.type('amelie');
-  await e2.done();
-  assert.deepEqual(e2.rowLabels(), [], 'ordinary search stays accent-sensitive');
-  assert.equal(e2.message(), 'Nothing found for “amelie”.');
-});
-
-test('AI-09-C1 screen: a filtered request adds "Matches for your request" after the unchanged title rows', async () => {
-  const e = screenEnv();
-  e.type('action jackson');
-  await e.done();
-  assert.deepEqual(e.rowLabels(), ['Movies · 1', 'Matches for your request · 2']);
-  assert.deepEqual(e.titles(0), ['Action Jackson'], 'the title row still finds the title with the genre word in it');
-  assert.deepEqual(e.titles(1), ['Action Jackson', 'Jackson Ride']);
-  assert.equal(e.views.movie.stats.searches[0].q, 'action jackson', 'title rows search the raw query');
-  const e2 = screenEnv();
-  e2.type('comédies françaises 2020');
-  await e2.done();
-  assert.deepEqual(e2.rowLabels(), ['Matches for your request · 1']);
-  assert.deepEqual(e2.titles(0), ['Comédie 2020']);
-});
-
-test('AI-09-C1 screen: collisions with channel and title names keep their rows', async () => {
-  const e = screenEnv();
-  e.type('comedy');
-  await e.done();
-  assert.equal(e.rowLabels()[0], 'Channels · 1', '"Comedy Central" still found as a channel');
-  assert.ok(e.rowLabels().indexOf('Matches for your request · 6') > 0, e.rowLabels().join(' | '));
-  const e2 = screenEnv();
-  e2.type('live free or die hard');
-  await e2.done();
-  assert.deepEqual(e2.rowLabels().slice(0, 1), ['Movies · 1']);
-});
-
-test('AI-09-C1 screen: empty results, unmatched filters and narrowing are said plainly', async () => {
-  let e = screenEnv();
-  e.type('western movies');
-  await e.done();
-  assert.deepEqual(e.rowLabels(), []);
-  assert.match(e.message(), /No category matches this request\./);
-  e = screenEnv();
-  e.type('Moroccan comedy films');
-  await e.done();
-  assert.deepEqual(e.rowLabels(), ['Matches for your request · 1']);
-  assert.match(e.message(), /Not applied \(no matching category\): genre\./);
-  e = screenEnv();
-  e.type('movies 2020');
-  await e.done();
-  assert.match(e.message(), /need a genre, country or title word too/);
-  e = screenEnv();
-  e.type('comédies françaises 1950');
-  await e.done();
-  assert.match(e.message(), /No matches for your request\./);
-});
-
-test('AI-09-C1 screen: actors without AI give a note and the ordinary title search, never invented rows', async () => {
-  const e = screenEnv();
-  e.type('films with Tom Cruise');
-  await e.done();
-  assert.deepEqual(e.rowLabels(), [], 'no fabricated "films with" row');
-  assert.match(e.message(), /Searching by actor needs AI\. “Tom Cruise” is searched in titles only\./);
-  assert.equal(e.views.movie.stats.searches[0].q, 'films with Tom Cruise', 'the title search ran on the query as typed');
-});
-
-test('AI-09-C1 screen: guide row only when the guide is loaded; coverage shown', async () => {
-  let e = screenEnv();
-  e.type('what is on tonight');
-  await e.done();
-  assert.match(e.message(), /Open Live TV once to load the guide\./);
-  e = screenEnv({ guide: { api: guideFake(PROGS), ready: () => true } });
-  e.type('what is on tonight');
-  await e.done();
-  assert.deepEqual(e.rowLabels(), ['In the guide · 2']);
-  assert.deepEqual(e.titles(0), ['Film du soir', 'Série']);
-  assert.match(e.message(), /2 of 4 channels have a guide\./);
-  e = screenEnv({ guide: { api: guideFake({}), ready: () => true } });
-  e.type('what is on now');
-  await e.done();
-  assert.match(e.message(), /0 of 4 channels have a guide\. Nothing in the guide matches\./);
-});
-
 test('AI-09-C1 real stored list: title search unchanged without fold; the request folds; stored format untouched', async () => {
   const files = createMemoryFileStore();
   const store = createCatalogueStore(files, { budgetChars: 50000000, maxChars: 100000000 }, () => 1, createLogger(50));
@@ -458,64 +320,6 @@ test('AI-09-C1 partial checks: totals, unreadable pages and cut results are repo
   const many = []; for (let i = 0; i < REQUEST_CANDIDATES_MAX + 10; i++) many.push({ cat: '6', name: 'Night ' + i });
   r = await runRequest(makeView(CATS, many), intent({ type: 'movie', words: ['night'] }), () => false);
   assert.deepEqual([r.capped, r.total], [true, -1]);
-});
-
-/** screenEnv with some lists replaced (the fake VodService reads `views` at load time). */
-function screenEnvWith(over) {
-  const e = screenEnv();
-  Object.assign(e.views, over);
-  return e;
-}
-
-test('AI-09-C1 screen: a partial check is labelled; "no matches" is only said after a complete check', async () => {
-  // 9,444 EN titles, none from 1950: partial check, no matches → "not everything was checked".
-  const rows = [];
-  for (let i = 0; i < 9444; i++) rows.push({ cat: '4', name: 'Film ' + i, year: 2000 + (i % 25) });
-  let e = screenEnvWith({ movie: makeView(CATS, rows) });
-  e.type('english movies 1950');
-  await e.done();
-  assert.deepEqual(e.rowLabels(), []);
-  assert.match(e.message(), /Partial check: 5,000 of 9,444 titles in the matching categories were checked; the rest was not\./);
-  assert.match(e.message(), /No matches among the titles checked\. Not everything was checked/);
-  assert.doesNotMatch(e.message(), /No matches for your request\./);
-  // Partial with matches: the row label says so, and "+" when more matches than shown.
-  e = screenEnvWith({ movie: makeView(CATS, rows) });
-  e.type('english movies 2020');
-  await e.done();
-  assert.deepEqual(e.rowLabels(), ['Matches for your request (partial check) · 40+']);
-  assert.match(e.message(), /Showing the first 40 matches\./);
-  // Complete check with no matches: plain "no matches".
-  e = screenEnvWith({});
-  e.type('comédies françaises 1950');
-  await e.done();
-  assert.match(e.message(), /No matches for your request\./);
-  assert.doesNotMatch(e.message(), /Partial check/);
-  // Unreadable pages: counted, never "no matches".
-  const broken = makeView(CATS, ROWS);
-  broken.ensure = () => Promise.reject(new Error('page read failed'));
-  e = screenEnvWith({ movie: broken });
-  e.type('comédies françaises 2020');
-  await e.done();
-  assert.match(e.message(), /5 titles could not be read and were not checked\./);
-  assert.match(e.message(), /No matches among the titles checked/);
-});
-
-test('AI-09-C1 strings: complete in five languages with the same placeholders', () => {
-  assert.deepEqual(missingTranslations(), []);
-  const en = createTranslator('en');
-  const keys = ['search.row.request', 'search.row.requestPartial', 'search.row.guide', 'search.req.people', 'search.req.liveNo', 'search.req.noCategory',
-    'search.req.unmatched', 'search.req.dim.genre', 'search.req.dim.country', 'search.req.dim.language', 'search.req.narrow', 'search.req.capped',
-    'search.req.cappedWords', 'search.req.unread', 'search.req.more', 'search.req.none', 'search.req.noneChecked', 'search.guide.notLoaded',
-    'search.guide.coverage', 'search.guide.until', 'search.guide.none'];
-  const ph = (s) => (s.match(/\{[a-z]+\}/g) || []).sort().join(',');
-  for (const lang of ['en', 'nl', 'fr', 'de', 'es']) {
-    const t = createTranslator(lang);
-    for (const k of keys) {
-      assert.notEqual(t(k), k, lang + ' ' + k);
-      assert.equal(ph(t(k)), ph(en(k)), lang + ' ' + k + ' placeholders');
-      if (lang !== 'en' && !/^search\.req\.dim\./.test(k)) assert.notEqual(t(k), en(k), lang + ' ' + k + ' is translated');
-    }
-  }
 });
 
 test('AI-09-C1 planner is pure: no DOM, platform or network imports', () => {

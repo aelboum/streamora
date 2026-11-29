@@ -38,6 +38,8 @@ export interface LiveScreenDeps {
   textInput: TextInputState;
   /** True when the system IME should be used (TV, keyboard setting 'auto'). */
   preferIme: boolean;
+  /** Live search keyboard panel for the Live TV search (optional). */
+  openLiveText?: OpenLiveText;
   /** Touch screen (Android): text entry hints say "tap". */
   touch?: boolean;
   now: () => number;
@@ -59,6 +61,7 @@ export interface LiveScreenDeps {
 }
 
 import type { Parental } from '../services/parental.ts';
+import type { OpenLiveText } from './live-keyboard-overlay.ts';
 
 export type OpenText = (nav: Router, p: KeyboardParams) => void;
 
@@ -76,7 +79,7 @@ export function registerLiveScreens(router: Router, d: LiveScreenDeps): void {
     const pv = d.preview;
     return createLiveTvScreen({
       doc: d.doc, t: d.t, playlists: d.playlists, epg: d.epg, lists: d.lists, now: d.now,
-      setTimer: d.setTimer, clearTimer: d.clearTimer, openText: openText, log: d.log.child('live'), parental: d.parental,
+      setTimer: d.setTimer, clearTimer: d.clearTimer, openText: openText, openLiveText: d.openLiveText, log: d.log.child('live'), parental: d.parental,
       catPrefs: d.catPrefs, memoryMB: d.memoryMB, minFreeMB: d.minFreeMB,
       preview: engine && pv ? function () {
         return createLivePreview({

@@ -647,6 +647,59 @@
 }
 
 .ss-srch__box.is-focused { background: #EEF2F8; box-shadow: {{ring}}; }
+
+/* Live search (2026-11-29): query box + docked keyboard on the left, results on the right.
+   184 content edge + 504 + 32 gap + 1104 (4 cards) = 1824 = 1920 − 96 safe area. */
+.ss-srch__body { display: flex; flex-direction: row; align-items: flex-start; }
+.ss-srch__left { width: 504px; flex-shrink: 0; margin-right: 32px; }
+.ss-srch__left .ss-srch__box { width: 504px; padding: 0 24px; }
+.ss-srch__right { width: 1104px; overflow: hidden; }
+.ss-srch__right .ss-srch__message { margin-top: 0; }
+.ss-skb { display: flex; flex-wrap: wrap; width: 504px; margin-top: 24px; }
+.ss-skb__key {
+  width: 76px;
+  height: 64px;
+  margin: 0 8px 8px 0;
+  border-radius: 12px;
+  box-sizing: border-box;
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 30px;
+  line-height: 64px;
+  text-align: center;
+  color: {{color.text}};
+  overflow: hidden;
+}
+.ss-skb__key--action { font-size: 15px; line-height: 18px; padding-top: 14px; }
+.ss-skb__key.is-focused { background: #EEF2F8; color: {{color.bg}}; box-shadow: {{ring}}; }
+
+/* Live keyboard panel (Movies / Series / Live TV search): over the category column, the results
+   beside it stay visible and update while typing. */
+.ss-lkb {
+  position: absolute;
+  left: 136px;
+  top: 120px;
+  width: 552px;
+  padding: 24px;
+  box-sizing: border-box;
+  border-radius: 24px;
+  background: {{color.bg}};
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 12px 48px rgba(0, 0, 0, 0.6);
+}
+.ss-lkb__title { font-size: 26px; font-weight: 600; color: {{color.text}}; margin-bottom: 16px; }
+.ss-lkb__value {
+  height: 72px;
+  padding: 0 24px;
+  border-radius: 36px;
+  background: {{color.glass2}};
+  font-size: 30px;
+  line-height: 72px;
+  color: {{color.text}};
+  white-space: nowrap;
+  overflow: hidden;
+}
+.ss-lkb .ss-skb { margin-top: 20px; }
+.ss-lkb__hint { margin-top: 8px; font-size: 20px; color: {{color.textTertiary}}; }
 .ss-srch__icon { font-size: 44px; margin-right: 20px; }
 .ss-srch__query { font-size: 32px; color: {{color.text}}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ss-srch__query.is-hint { color: {{color.textTertiary}}; }

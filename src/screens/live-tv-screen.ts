@@ -24,6 +24,7 @@ import type { ChannelIndex } from '../content/channel-index.ts';
 import type { Channel, Programme } from '../models/content.ts';
 import type { Translate } from '../i18n/strings.ts';
 import type { KeyboardParams } from './keyboard-overlay.ts';
+import type { OpenLiveText } from './live-keyboard-overlay.ts';
 import type { Logger } from '../utils/log.ts';
 import { formatCount } from './format.ts';
 import { createRail } from '../components/rail.ts';
@@ -51,6 +52,8 @@ export interface LiveTvDeps {
   clearTimer: (h: unknown) => void;
   /** Opens the preferred text entry (system IME or the app keyboard). */
   openText: (nav: Router, p: KeyboardParams) => void;
+  /** Live search: docked keyboard panel with results while typing (optional; else openText). */
+  openLiveText?: OpenLiveText;
   log: Logger;
   /** Stage 7B.2: adult categories and channels need the PIN while locked. */
   parental?: Parental | null;
@@ -485,24 +488,41 @@ export function createLiveTvScreen(d: LiveTvDeps, p: LiveTvParams, nav: Router):
   }
 
   function openSearch(): void {
+    // Live search (2026-11-29): with the docked keyboard panel the channel list updates while typing.
+    if (d.openLiveText) {
+      d.openLiveText(nav, {
+        title: t('live.search'), value: query, maxLength: 40,
+        onChange: function (q) { runSearch(q, false); },
+        onDone: function (q) { runSearch(q, true); },
+        openTv: function (v) { openTextSearch(v); }
+      });
+      return;
+    }
+    openTextSearch(query);
+  }
+
+  function openTextSearch(value: string): void {
     d.openText(nav, {
-      title: t('live.search'), value: query, mode: 'text', maxLength: 40,
-      onDone: function (q) {
-        if (!idx || !alive) {
-          return;
-        }
-        const t0 = d.now();
-        query = q.replace(/^\s+|\s+$/g, '');
-        searchResults = idx.search(query, 2000);
-        perf.lastSearchMs = d.now() - t0;
-        cats = catItems();
-        catList.refresh();
-        showCategory(0, false);
-        if (searchResults.length) {
-          focus.focus('chans', 0);
-        }
-      }
+      title: t('live.search'), value: value, mode: 'text', maxLength: 40,
+      onDone: function (q) { runSearch(q, true); }
     });
+  }
+
+  /** `focusResults`: move to the first channel (Done); live typing keeps the focus on the keyboard. */
+  function runSearch(q: string, focusResults: boolean): void {
+    if (!idx || !alive) {
+      return;
+    }
+    const t0 = d.now();
+    query = q.replace(/^\s+|\s+$/g, '');
+    searchResults = idx.search(query, 2000);
+    perf.lastSearchMs = d.now() - t0;
+    cats = catItems();
+    catList.refresh();
+    showCategory(0, false);
+    if (focusResults && searchResults.length) {
+      focus.focus('chans', 0);
+    }
   }
 
 

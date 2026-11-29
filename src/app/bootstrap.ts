@@ -613,7 +613,11 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
         doc: doc, t: t, playlists: pl2, vod: ctx.vod, kv: ctx.kv, openText: textOpener(preferIme),
         // Stage 10: below the live-cache floor the stored lists load one after another.
         memoryMB: ctx.memory.freeMB,
-        minFreeMB: ctx.memory.workFloorMB
+        minFreeMB: ctx.memory.workFloorMB,
+        // AI-09-C1: guide read API for "what is on tonight"; used only when already loaded for this account.
+        guide: ctx.epg ? (function (epg) {
+          return { api: epg, ready: function () { const s = epg.status(); return s.state === 'ready' && s.playlistId === pl2.activeId(); } };
+        })(ctx.epg) : undefined
       }, nav, sp && typeof sp.query === 'string' ? sp.query : '');
     });
     // S1: About screen (read-only): the Settings About rows plus the font licences.

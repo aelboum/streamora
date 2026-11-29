@@ -191,7 +191,9 @@ test('bounded cost: 2,000 parses well under a second on the PC (one pass, ≤ 30
 });
 
 test('existing search is unchanged: no existing module imports the parser or the intent', () => {
-  for (const f of ['src/screens/search-screen.ts', 'src/content/vod-pages.ts', 'src/content/channel-index.ts', 'src/app/bootstrap.ts', 'src/ai/tasks.ts', 'src/ai/ai-manager.ts']) {
+  // AI-09-C1 wires the parser into the search screen only (extra rows; ai09c1-search-planner.test.mjs
+  // checks that the existing rows stay the same). Everything else still does not use it.
+  for (const f of ['src/content/vod-pages.ts', 'src/content/channel-index.ts', 'src/app/bootstrap.ts', 'src/ai/tasks.ts', 'src/ai/ai-manager.ts']) {
     const src = readFileSync(new URL('../../' + f, import.meta.url), 'utf8');
     assert.equal(/search-parser|search-intent/.test(src), false, f);
   }

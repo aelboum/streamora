@@ -257,8 +257,10 @@ export interface VodView {
   ensure(positions: number[]): Promise<void>;
   /** True when the position's page could not be read (missing or damaged file). */
   failed(pos: number): boolean;
-  /** Incremental search over the name pages; `onProgress` receives the results found so far. */
-  search(query: string, max: number, onProgress?: (sofar: number[]) => void): SearchJob;
+  /** Incremental search over the name pages; `onProgress` receives the results found so far.
+   *  AI-09-C1: `fold` (optional, used only by the request row) is applied to names with non-ASCII
+   *  characters before matching; without it the search is unchanged. */
+  search(query: string, max: number, onProgress?: (sofar: number[]) => void, fold?: (name: string) => string): SearchJob;
   /**
    * Stage 11: title and year of each position (for sorting one category), read page by page in
    * page order; '' / 0 where a page or row could not be read. Keeps no extra pages.
@@ -469,7 +471,7 @@ export function createVodView(store: CatalogueStore, pid: string, idx: VodIndexP
       }
       return chain;
     },
-    search: function (query, max, onProgress) {
+    search: function (query, max, onProgress, fold) {
       const words = query.toLowerCase().replace(/^\s+|\s+$/g, '').split(/\s+/);
       let cancelled = false;
       const starts: number[] = [];
@@ -483,7 +485,9 @@ export function createVodView(store: CatalogueStore, pid: string, idx: VodIndexP
             return starts.concat(contains).slice(0, max);
           }
           // One name page at a time: the previous page is released before the next is read.
-          const list = r.status === 'ok' ? r.data.n.split('\n') : [];
+          const raw = r.status === 'ok' ? r.data.n.split('\n') : [];
+          // AI-09-C1: only the request row folds; the title rows match the stored names as before.
+          const list = fold ? raw.map(function (x) { return /[^\x00-\x7f]/.test(x) ? fold(x) : x; }) : raw;
           const base = k * NAME_PAGE;
           for (let j = 0; j < list.length && starts.length < max; j++) {
             const n = list[j];

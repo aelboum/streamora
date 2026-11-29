@@ -110,7 +110,12 @@ add('filler', undefined, [
   'montre montrez moi cherche trouve je veux regarder le la les un une des du d l dans tous toutes sortis sorti sorties qui sont est estce quoi qu il ce',
   'muestrame muestra busca buscar encuentra quiero ver el los las unos unas del todos todas que es son hay estrenadas estrenados',
   'zeig zeige mir suche finde will mochte sehen der das den dem ein eine einen aus im bitte was lauft gibt erschienen',
-  'pour par sur para por fur'
+  'pour par sur para por fur',
+  // AI-09-C1: "what is on" verbs and TV words of guide questions ("que ponen mañana", "was kommt
+  // morgen", "qu'est-ce qui passe ce soir", "what's on"). Filler, so only dropped next to a
+  // timeframe or another strong word; a plain title search keeps them.
+  'playing showing airing s tele television televisie fernsehen',
+  'komt draait passe passent ponen echan emiten kommt kommen laufen'
 ].join(' '));
 // 'with'/'after'/'and'… stay as defined above (the filler list does not override them):
 add('with', undefined, 'with met avec con mit');

@@ -40,6 +40,8 @@ export interface SettingsDeps {
   resumeLast?: { get(): boolean; set(on: boolean): void };
   /** EPG-2: free extra TV guides per country (on by default); absent without a guide service. */
   freeGuides?: { get(): boolean; set(on: boolean): void };
+  /** C8-C2: EliteStream guide service (staging; off by default); `open` shows the activation screen. */
+  epgCloud?: { get(): boolean; set(on: boolean): void; open(): void };
   /** S2: subscription rows of a playlist (information only). */
   subscription?: (playlistId: string) => Array<{ label: string; value: string }>;
   /** Stage 7B.2 part 4 (null: no PIN support on this device). */
@@ -148,6 +150,13 @@ export function createSettingsScreen(d: SettingsDeps, nav: Router): Screen {
     if (fg) {
       group(t('set.guideGroup'));
       rows.push({ id: 'free-guides', label: t('set.freeGuides'), value: fg.get() ? t('set.on') : t('set.off'), act: function () { fg.set(!fg.get()); build(); paint(); } });
+    }
+    // C8-C2: the switch only; nothing is contacted until the user opens "Activate this TV" and starts.
+    const ec = d.epgCloud;
+    if (ec) {
+      group(t('set.epgCloudGroup'));
+      rows.push({ id: 'epg-cloud', label: t('set.epgCloud'), value: ec.get() ? t('set.on') : t('set.off'), act: function () { ec.set(!ec.get()); build(); paint(); } });
+      if (ec.get()) { rows.push({ id: 'epg-activate', label: t('set.epgActivate'), value: '', act: function () { ec.open(); } }); }
     }
     // AI-02: Settings → AI Intelligence (only where the screen is registered).
     if (nav.isRegistered('ai-settings')) {

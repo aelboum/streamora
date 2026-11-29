@@ -15,6 +15,8 @@
 // "|NL| ", "NL - "), a country tag at the end ("(NL)", "[UK]"), quality tags (HD, FHD, 4K, HEVC,
 // VIP, RAW, 50FPS …) and superscript marks (ᴴᴰ), so "NL: RTL 4 HD" matches a guide's "RTL 4".
 import type { Channel, Programme } from '../models/content.ts';
+import { fallbackKeys, foldAccents } from './epg-fallback.ts';
+import { shiftOfName } from './epg-shift.ts';
 
 export const EPG_FORMAT_VERSION = 1;
 
@@ -85,7 +87,16 @@ export function prunePayload(p: EpgPayload, channels: Channel[], hidden: string[
 }
 
 /** Bumped when the way guides are chosen or matched changes (an older stored guide is stale). */
-export const GUIDE_BUILD_VERSION = 3;
+export const GUIDE_BUILD_VERSION = 5; // C8-C3: fallback names and time-shifted copies; C8-C4: NO_NAME_GUIDE
+
+/**
+ * C8-C4: exact playlist names (case-sensitive) that never take a guide BY NAME. "FR - France Info" is
+ * the Radio France station in the provider's radio block; by name it took the TV channel
+ * "franceinfo:" (franceinfo:.fr), see docs C8-C4. The provider's TV rows are written differently
+ * ("FR - FRANCE INFO", "FR - FRANCE INFO:") and keep their match. A tvg-id or the channel's own
+ * provider guide still applies.
+ */
+const NO_NAME_GUIDE = ['FR - France Info'];
 
 export function isEpgPayload(x: unknown): x is EpgPayload {
   const p = x as EpgPayload;
@@ -286,10 +297,27 @@ export interface EpgBuilder {
  * then only accepted from a guide channel of the same country (its id ending, e.g. ".nl"), or from
  * one whose country is unknown: "NL: Comedy Central" no longer takes the US schedule.
  */
+/**
+ * C8-C3 (`fallback`, default on): for a channel the normal choice leaves without a guide, two more
+ * steps, never replacing a match:
+ *   1. fallback name keys (epg-fallback.ts: accents folded, reviewed whole-name rewrites), same
+ *      country rule as the normal choice;
+ *   2. time-shifted copies ("+6H", "-4", "+1", epg-shift.ts): the schedule of the base channel of the
+ *      same category, moved by the shift. The base channel's guide is kept for a wider window so the
+ *      copy has programmes "now" (a +6H copy shows what the base showed six hours earlier).
+ */
 export function createEpgBuilder(channels: Channel[], from: number, to: number, maxPerChannel: number, maxTotal: number, countryOf?: (c: Channel) => string,
-  anyCountry?: (cc: string) => boolean): EpgBuilder {
+  anyCountry?: (cc: string) => boolean, fallback?: boolean): EpgBuilder {
+  const fb = fallback !== false;
   const wantedIds: Record<string, boolean> = {};
   const wantedNames: Record<string, boolean> = {};
+  /** C8-C3: folded fallback keys of playlist channels (step 1). */
+  const wantedFb: Record<string, boolean> = {};
+  /** C8-C3: guide ids / names of base channels of time-shifted copies (their wider window). */
+  const baseIds: Record<string, boolean> = {};
+  const baseNames: Record<string, boolean> = {};
+  let shiftPast = 0;
+  let shiftAhead = 0;
   for (let i = 0; i < channels.length; i++) {
     const c = channels[i];
     if (c.epgKey) {
@@ -301,6 +329,29 @@ export function createEpgBuilder(channels: Channel[], from: number, to: number, 
     if (m) {
       wantedNames['k' + m] = true;
     }
+    if (fb) {
+      const fk = fallbackKeys(m ? vs.concat([m]) : vs);
+      for (let v = 0; v < fk.length; v++) { wantedFb['k' + fk[v]] = true; }
+    }
+  }
+  if (fb) {
+    for (let i = 0; i < channels.length; i++) {
+      const s = shiftOfName(channels[i].name);
+      if (!s) { continue; }
+      const bk = fallbackKeys(nameVariants(normaliseName(s.base)));
+      for (let j = 0; j < channels.length; j++) {
+        const cc = channels[j];
+        if (j === i || cc.categoryId !== channels[i].categoryId || shiftOfName(cc.name)) { continue; }
+        const ck = fallbackKeys(nameVariants(normaliseName(cc.name)));
+        let same = false;
+        for (let q = 0; q < ck.length && !same; q++) { if (bk.indexOf(ck[q]) >= 0) { same = true; } }
+        if (!same) { continue; }
+        if (cc.epgKey) { baseIds['k' + cc.epgKey.toLowerCase()] = true; }
+        for (let q = 0; q < ck.length; q++) { baseNames['k' + ck[q]] = true; }
+        if (s.min > shiftPast) { shiftPast = s.min; }
+        if (-s.min > shiftAhead) { shiftAhead = -s.min; }
+      }
+    }
   }
   const keep: Record<string, boolean> = {};
   const fromEarlier: Record<string, boolean> = {};
@@ -310,6 +361,10 @@ export function createEpgBuilder(channels: Channel[], from: number, to: number, 
   const cands: Record<string, string[]> = {};
   /** L: playlist channel id → its own guide key (channels without a tvg-id). */
   const own: Record<string, string> = {};
+  /** C8-C3: guide channels per folded fallback key (step 1). */
+  const candsFb: Record<string, string[]> = {};
+  /** C8-C3: guide ids that keep the wider window (bases of time-shifted copies). */
+  const wide: Record<string, boolean> = {};
   let total = 0;
   const fromMin = Math.floor(from / 60000);
   const toMin = Math.ceil(to / 60000);
@@ -333,7 +388,17 @@ export function createEpgBuilder(channels: Channel[], from: number, to: number, 
           const l = cands['k' + n] || (cands['k' + n] = []);
           if (l.length < 12 && l.indexOf(k) < 0) { l.push(k); }
         }
+        if (fb && n) {
+          const f = foldAccents(n);
+          if (wantedFb['k' + f]) {
+            hit = true;
+            const l2 = candsFb['k' + f] || (candsFb['k' + f] = []);
+            if (l2.length < 12 && l2.indexOf(k) < 0) { l2.push(k); }
+          }
+          if (baseNames['k' + f]) { wide['k' + k] = true; }
+        }
       }
+      if (fb && baseIds['k' + k]) { wide['k' + k] = true; }
       if (hit) {
         keep['k' + k] = true;
       }
@@ -346,7 +411,8 @@ export function createEpgBuilder(channels: Channel[], from: number, to: number, 
       }
       const s = Math.floor(start / 60000);
       const e = Math.ceil(stop / 60000);
-      if (e <= fromMin || s >= toMin) {
+      const w = wide['k' + k] === true; // C8-C3: base of a time-shifted copy
+      if (e <= fromMin - (w ? shiftPast : 0) || s >= toMin + (w ? shiftAhead : 0)) {
         return false;
       }
       if (k === '__proto__') {
@@ -403,6 +469,7 @@ export function createEpgBuilder(channels: Channel[], from: number, to: number, 
         if (c.epgKey && Object.prototype.hasOwnProperty.call(ch, c.epgKey.toLowerCase())) { continue; } // exact tvg-id: found at lookup
         const ok = own['k' + c.id];
         if (ok && Object.prototype.hasOwnProperty.call(ch, ok)) { map[c.id] = ok; continue; } // L: its own guide
+        if (!c.epgKey && NO_NAME_GUIDE.indexOf(c.name) >= 0) { continue; } // C8-C4: no schedule by name
         // M: a channel of a country without its own guide (Morocco) takes another country's schedule.
         const cc0 = countryOf ? countryOf(c) : '';
         const cc = cc0 && anyCountry && anyCountry(cc0) ? '' : cc0;
@@ -415,7 +482,59 @@ export function createEpgBuilder(channels: Channel[], from: number, to: number, 
             if (Object.prototype.hasOwnProperty.call(ch, l[q]) && (!cc || !gc || gc === cc || (cc === 'uk' && gc === 'gb'))) { pick = l[q]; }
           }
         }
+        // C8-C3 step 1: only when the normal choice found nothing.
+        if (!pick && fb) {
+          const fk = fallbackKeys(keys.filter(function (x) { return !!x; }));
+          for (let j = 0; j < fk.length && !pick; j++) {
+            const l = candsFb['k' + fk[j]];
+            for (let q = 0; l && q < l.length && !pick; q++) {
+              const gc = idCountry(l[q]);
+              if (Object.prototype.hasOwnProperty.call(ch, l[q]) && (!cc || !gc || gc === cc || (cc === 'uk' && gc === 'gb'))) { pick = l[q]; }
+            }
+          }
+        }
         if (pick) { map[c.id] = pick; }
+      }
+      // C8-C3 step 2: time-shifted copies of a channel of the same category that has a guide.
+      if (fb) {
+        const keyOf = function (c: Channel): string {
+          if (c.epgKey && Object.prototype.hasOwnProperty.call(ch, c.epgKey.toLowerCase())) { return c.epgKey.toLowerCase(); }
+          return Object.prototype.hasOwnProperty.call(map, c.id) ? map[c.id] : '';
+        };
+        for (let i = 0; i < channels.length; i++) {
+          const c = channels[i];
+          if (keyOf(c)) { continue; }
+          const s = shiftOfName(c.name);
+          if (!s) { continue; }
+          const bk = fallbackKeys(nameVariants(normaliseName(s.base)));
+          let baseKey = '';
+          for (let j = 0; j < channels.length && !baseKey; j++) {
+            const cc = channels[j];
+            if (j === i || cc.categoryId !== c.categoryId || shiftOfName(cc.name)) { continue; }
+            const k2 = keyOf(cc);
+            if (!k2 || k2.indexOf('shift:') === 0) { continue; }
+            const ck = fallbackKeys(nameVariants(normaliseName(cc.name)));
+            for (let q = 0; q < ck.length && !baseKey; q++) { if (bk.indexOf(ck[q]) >= 0) { baseKey = k2; } }
+          }
+          if (!baseKey) { continue; }
+          const sk = 'shift:' + s.min + ':' + baseKey;
+          if (!Object.prototype.hasOwnProperty.call(ch, sk)) {
+            const src = ch[baseKey];
+            const rows: EpgRow[] = [];
+            for (let r = 0; r < src.length; r++) {
+              const st = src[r][0] + s.min;
+              if (st + src[r][1] <= fromMin || st >= toMin) { continue; }
+              const row = src[r].slice() as EpgRow;
+              row[0] = st;
+              rows.push(row);
+            }
+            if (!rows.length) { continue; }
+            ch[sk] = rows;
+            n++;
+            count += rows.length;
+          }
+          map[c.id] = sk;
+        }
       }
       return { payload: { v: EPG_FORMAT_VERSION, builtAt: builtAt, from: from, to: to, ch: ch, alias: alias, map: map, gv: GUIDE_BUILD_VERSION }, channels: n, programmes: count };
     }

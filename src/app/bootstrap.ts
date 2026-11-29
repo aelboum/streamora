@@ -38,6 +38,9 @@ import { createAboutScreen } from '../screens/about-screen.ts';
 import { createAiSettingsScreen } from '../screens/ai-settings-screen.ts';
 import { createPhonePairScreen, keyPurpose, PHONE_PAIR_SCREEN } from '../screens/ai-phone-pair-screen.ts';
 import type { PairPurpose } from '../screens/ai-phone-pair-screen.ts';
+import { createEpgCloudClient, EPG_CLOUD_STAGING_ORIGIN } from '../api/epg-cloud-client.ts';
+import { createEpgActivation } from '../services/epg-activation.ts';
+import { createEpgActivateScreen, EPG_ACTIVATE_SCREEN } from '../screens/epg-activate-screen.ts';
 import { createPairPanel } from '../components/pair-panel.ts';
 import type { PairPanelEvents } from '../components/pair-panel.ts';
 import { m3uPurpose, M3U_PAIR_KIND, xtreamPurpose, XTREAM_PAIR_KIND } from '../screens/playlist-pair.ts';
@@ -58,7 +61,9 @@ import { createExitDialog } from '../screens/exit-dialog.ts';
 import { registerPlaylistScreens } from '../screens/playlist-screens.ts';
 import { createTranslator } from '../i18n/strings.ts';
 import { createEpgService } from '../services/epg-service.ts';
-import { LANGUAGE_COUNTRY } from '../content/guide-countries.ts';
+import { LANGUAGE_COUNTRY, channelCountryFn } from '../content/guide-countries.ts';
+import { createEpgCloudSync } from '../services/epg-cloud-sync.ts';
+import type { CloudSyncResult } from '../services/epg-cloud-sync.ts';
 
 /** EPG-2: free extra TV guides per country, on unless switched off in Settings. */
 const KV_FREE_GUIDES = 'epg.free-guides';
@@ -654,10 +659,46 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
         }, nav);
       });
     }
+    // C8-C2: EliteStream guide service activation (staging), Samsung only (tizen.keymanager is the
+    // verified secure store). Creating the client and service makes no request; the switch is OFF by
+    // default and the service refuses every request while it is OFF. Not connected to the TV guide.
+    const epgClient = ctx.platform.name === 'tizen'
+      ? createEpgCloudClient({ xhrFactory: ctx.platform.xhrFactory, origin: EPG_CLOUD_STAGING_ORIGIN, setTimer: tm.setTimer, clearTimer: tm.clearTimer })
+      : null;
+    const epgActivation = epgClient
+      ? createEpgActivation({ client: epgClient, keyStore: ctx.platform.keyStore, kv: ctx.kv, now: now })
+      : null;
+    // C8-C3: guide data download + cache (test button on the activation screen only; not connected
+    // to the TV guide). Needs the file store; matching against the visible channels happens on the TV.
+    const epgSync = epgClient && epgActivation && ctx.platform.fileStore
+      ? createEpgCloudSync({ client: epgClient, activation: epgActivation, files: ctx.platform.fileStore, kv: ctx.kv, now: now })
+      : null;
+    if (epgActivation) {
+      const ea = epgActivation;
+      const es = epgSync;
+      const download = es ? function (): Promise<CloudSyncResult> {
+        const pid = pl2.activeId();
+        const empty: CloudSyncResult = { ok: false, error: 'bad-data', countries: 0, directoryChannels: 0, localChannels: 0, matched: 0, ambiguous: 0, downloaded: 0, reused: 0, removed: 0, chars: 0, ms: 0 };
+        if (!pid) { return Promise.resolve(empty); }
+        return pl2.loadLive(pid).then(function (l) {
+          if (l.status !== 'ok') { return empty; }
+          const r = es.sync(l.catalogue.channels, channelCountryFn(l.catalogue.categories));
+          return r.then(function (res) {
+            log.info('epg cloud sync', { ok: res.ok, error: res.error || '', status: res.status || 0, countries: res.countries, dir: res.directoryChannels, local: res.localChannels, matched: res.matched, ambiguous: res.ambiguous, downloaded: res.downloaded, reused: res.reused, removed: res.removed, chars: res.chars, ms: res.ms });
+            return res;
+          });
+        });
+      } : undefined;
+      router.register(EPG_ACTIVATE_SCREEN, function (_p, nav) {
+        return createEpgActivateScreen({ doc: doc, t: t, activation: ea, now: now, setTimer: tm.setTimer, clearTimer: tm.clearTimer, download: download }, nav);
+      });
+    }
     router.register('settings', function (_p, nav) {
+      const ea = epgActivation;
       return createSettingsScreen({
         resumeLast: resume ? { get: function () { return resume.enabled(); }, set: function (on: boolean) { resume.setEnabled(on); } } : undefined,
         freeGuides: ctx.epg ? { get: function () { return freeGuidesOn(ctx.kv); }, set: function (on: boolean) { ctx.kv.set(KV_FREE_GUIDES, on); } } : undefined,
+        epgCloud: ea ? { get: function () { return ea.enabled(); }, set: function (on: boolean) { ea.setEnabled(on); }, open: function () { nav.push(EPG_ACTIVATE_SCREEN); } } : undefined,
         doc: doc, t: t, playlists: pl2, progress: ctx.progress, trackPrefs: ctx.trackPrefs, kv: ctx.kv, parental: ctx.parental,
         language: function () { return lang; }, setLanguage: setLanguage,
         about: aboutLines,

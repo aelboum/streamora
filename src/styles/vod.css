@@ -920,6 +920,10 @@ div.ss-details {
   color: {{color.text}};
 }
 .ss-catman__restore.is-focused { background: {{color.accentFill}}; box-shadow: {{ring}}; }
+/* G: "Restore defaults" and "Hide all" / "Show all" side by side (no flex gap on Tizen 3). */
+.ss-catman__top { display: flex; }
+.ss-catman__top .ss-catman__restore { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ss-catman__top .ss-catman__all { flex: 0 0 auto; margin-left: 12px; }
 .ss-catman__list { height: 666px; }
 .ss-catman__row {
   display: flex;

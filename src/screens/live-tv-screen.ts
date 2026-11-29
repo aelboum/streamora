@@ -2,7 +2,7 @@
 //   Left:   Search, Favourites, Recently watched, All channels, then the playlist's categories.
 //   Middle: virtualised channel list (number, logo, name, current programme, ★ favourite).
 //   Right:  details of the focused channel (now/next with times and description) and actions
-//           Watch / Favourite / Update guide.
+//           Watch / Favourite / TV guide / Update guide / AI info (AI-08; also the Red key).
 // Remote: ↑↓ move, ←→ change column, OK selects (category → channels, channel → watch),
 // CH+/CH− page through the channel list, Back steps left and finally leaves the screen.
 // Data comes from PlaylistService (catalogue), EpgService (guide), UserLists (favourites, recent);
@@ -30,10 +30,15 @@ import { createRail } from '../components/rail.ts';
 import { clear, h } from '../utils/dom.ts';
 import type { LivePreview } from './live-preview.ts';
 import { arrange, emptyPrefs } from '../content/category-prefs.ts';
+import { sameHidden } from '../content/epg-index.ts';
+import { channelCountryFn } from '../content/guide-countries.ts';
 import type { CategoryPrefs, CategoryPrefsStore } from '../content/category-prefs.ts';
 import { createCategoryManager } from './category-manager.ts';
 import type { ManagerResult } from './category-manager.ts';
 import type { ConfirmParams } from './confirm-dialog.ts';
+import { AI_INFO_SCREEN } from './ai-info-overlay.ts';
+import { ageBadge } from '../components/age-badge.ts';
+import type { AiInfoParams } from './ai-info-overlay.ts';
 
 export interface LiveTvDeps {
   doc: Document;
@@ -114,11 +119,13 @@ export function createLiveTvScreen(d: LiveTvDeps, p: LiveTvParams, nav: Router):
   const preview: LivePreview | null = d.preview ? d.preview() : null;
   /** Stage 14: this account's Live TV category order and hidden categories. */
   let prefs: CategoryPrefs = d.catPrefs ? d.catPrefs.get(pid, 'live') : emptyPrefs();
+  /** F: hidden categories when the channel list was loaded (their channels are not in it). */
+  let loadedHidden: string[] = prefs.hidden.slice();
 
   const header = h(d.doc, 'div', { className: 'ss-live__status' });
   const message = h(d.doc, 'div', { className: 'ss-live__message' });
   const info = h(d.doc, 'div', { className: 'ss-live__info' });
-  let actions: ButtonList = createButtonList(d.doc, [t('live.watch'), t('live.favAdd'), t('guide.open'), t('live.updateGuide')], true);
+  let actions: ButtonList = createButtonList(d.doc, [t('live.watch'), t('live.favAdd'), t('guide.open'), t('live.updateGuide'), t('aiinfo.button')], true);
   const actionsBox = h(d.doc, 'div', { className: 'ss-live__actions' }, [actions.element]);
 
   const catList: VirtualList = createVirtualList<CatRow>(d.doc, {
@@ -228,7 +235,8 @@ export function createLiveTvScreen(d: LiveTvDeps, p: LiveTvParams, nav: Router):
     if (moved) { catList.refresh(); } // selected tint follows the shown category
     list = listFor(cats[pos]);
     message.textContent = list.length ? '' : cats[pos].kind === 'cat' && isLocked(d.parental, !!cats[pos].adult) ? t('pin.lockedCategory') : cats[pos].kind === 'fav' ? t('live.noFavourites') : cats[pos].kind === 'recent' ? t('live.noRecent')
-      : cats[pos].kind === 'search' ? (query ? t('live.noResults') : t('live.searchHint')) : t('live.noChannels');
+      : cats[pos].kind === 'search' ? (query ? t('live.noResults') : t('live.searchHint'))
+      : idx && !idx.channels.length && loadedHidden.length ? t('live.allHidden') : t('live.noChannels');
     if (!keepChannelPos) {
       // A new list starts at its top; the focus itself stays where it is (usually the categories).
       focus.remember('chans', 0);
@@ -253,7 +261,9 @@ export function createLiveTvScreen(d: LiveTvDeps, p: LiveTvParams, nav: Router):
     if (s.refreshing) {
       text = t('live.guideUpdating');
     } else if (s.state === 'ready') {
-      text = t('live.guideUpdated', { when: clock(s.builtAt), channels: formatCount(s.channels) });
+      // EPG-2: coverage of this playlist when known ("412 of 2,000 channels").
+      text = s.total > 0 ? t('live.guideCoverage', { when: clock(s.builtAt), mapped: formatCount(s.mapped), total: formatCount(s.total) })
+        : t('live.guideUpdated', { when: clock(s.builtAt), channels: formatCount(s.channels) });
     } else if (s.error === 'no-source') {
       text = s.shortEpg ? t('live.guideShortOnly') : t('live.guideNone');
     } else if (s.error) {
@@ -292,21 +302,15 @@ export function createLiveTvScreen(d: LiveTvDeps, p: LiveTvParams, nav: Router):
     info.appendChild(h(d.doc, 'div', { className: 'ss-info__name', text: c.name }));
     info.appendChild(h(d.doc, 'div', { className: 'ss-info__meta', text: t('live.channelMeta', { num: c.num, category: catName || t('live.uncategorised') }) +
       (c.catchupDays ? ' · ' + t('live.catchup', { days: c.catchupDays }) : '') }));
-    let nn = d.epg.nowNext(c);
-    if (!nn.now && !nn.next && shortFor === c.id && shortList && shortList.length) {
-      const tn = d.now();
-      let nowP: Programme | null = null;
-      let nextP: Programme | null = null;
-      for (let j = 0; j < shortList.length; j++) {
-        if (shortList[j].start <= tn && shortList[j].end > tn) { nowP = shortList[j]; } else if (shortList[j].start > tn && !nextP) { nextP = shortList[j]; }
-      }
-      nn = { now: nowP, next: nextP };
-    }
+    const nn = nowNext(c);
     if (nn.now) {
       const tn = d.now();
       const pct = Math.max(0, Math.min(100, Math.round((tn - nn.now.start) * 100 / Math.max(1, nn.now.end - nn.now.start))));
       info.appendChild(h(d.doc, 'div', { className: 'ss-info__label', text: t('live.now') }));
-      info.appendChild(h(d.doc, 'div', { className: 'ss-info__prog', text: progLine(nn.now) }));
+      const nowLine = h(d.doc, 'div', { className: 'ss-info__prog', text: progLine(nn.now) });
+      const nowAge = ageBadge(d.doc, nn.now.rating);
+      if (nowAge) { nowLine.appendChild(nowAge); }
+      info.appendChild(nowLine);
       const bar = h(d.doc, 'div', { className: 'ss-info__bar' }, [h(d.doc, 'div', { className: 'ss-info__barfill' })]);
       (bar.firstChild as HTMLElement).style.width = pct + '%';
       info.appendChild(bar);
@@ -336,9 +340,35 @@ export function createLiveTvScreen(d: LiveTvDeps, p: LiveTvParams, nav: Router):
     setFavLabel(c);
   }
 
+  /** Now / next from the stored guide, or from the Xtream short guide fetched for this channel. */
+  function nowNext(c: Channel): { now: Programme | null; next: Programme | null } {
+    let nn = d.epg.nowNext(c);
+    if (!nn.now && !nn.next && shortFor === c.id && shortList && shortList.length) {
+      const tn = d.now();
+      let nowP: Programme | null = null;
+      let nextP: Programme | null = null;
+      for (let j = 0; j < shortList.length; j++) {
+        if (shortList[j].start <= tn && shortList[j].end > tn) { nowP = shortList[j]; } else if (shortList[j].start > tn && !nextP) { nextP = shortList[j]; }
+      }
+      nn = { now: nowP, next: nextP };
+    }
+    return nn;
+  }
+
+  /** AI-08: AI info for the programme on now on the focused channel (Red key or "AI info"). */
+  function openAi(): void {
+    if (!idx || !list.length) { return; }
+    const c = focusedChannel() || idx.channels[list[Math.min(focus.memory('chans'), list.length - 1)]];
+    if (!c) { return; }
+    // A locked adult channel shows nothing about its programmes, so it sends nothing either.
+    const pr = isLocked(d.parental, !!c.adult) ? null : nowNext(c).now;
+    const ap: AiInfoParams = { channel: c.name, title: pr ? pr.title : '', start: pr ? pr.start : 0, end: pr ? pr.end : 0, desc: pr && pr.desc ? pr.desc : '' };
+    nav.openOverlay(AI_INFO_SCREEN, ap as unknown as Record<string, unknown>);
+  }
+
   function setFavLabel(c: Channel): void {
     const fav = d.lists.isFavourite(pid, c.id);
-    const labels = [t('live.watch'), fav ? t('live.favRemove') : t('live.favAdd'), t('guide.open'), t('live.updateGuide')];
+    const labels = [t('live.watch'), fav ? t('live.favRemove') : t('live.favAdd'), t('guide.open'), t('live.updateGuide'), t('aiinfo.button')];
     const cur = focus.current();
     const focusedIdx = cur && cur.zone === 'actions' ? cur.index : -1;
     clear(actionsBox);
@@ -436,9 +466,13 @@ export function createLiveTvScreen(d: LiveTvDeps, p: LiveTvParams, nav: Router):
       return;
     }
     if (preview) { preview.stop(); }
-    epgJob = d.epg.refresh(pid, idx.channels, function (chars) {
-      if (alive) { header.textContent = t('live.guideReading', { mb: (Math.round(chars / 104857.6) / 10).toFixed(1) }); }
-    });
+    epgJob = d.epg.refresh(pid, idx.channels, function (chars, _p, n, of, chDone, chTotal) {
+      if (!alive) { return; }
+      if (chTotal) { header.textContent = t('live.guideChannels', { n: n || 1, of: of || 1, done: chDone || 0, total: chTotal }); return; }
+      const mb = (Math.round(chars / 104857.6) / 10).toFixed(1);
+      // I: "guide 2 of 3" so the counter starting again at 0 is not taken for a restart.
+      header.textContent = n && of && of > 1 ? t('live.guideReadingN', { n: n, of: of, mb: mb }) : t('live.guideReading', { mb: mb });
+    }, idx.categories);
     renderStatus();
     epgJob.result.then(function () {
       epgJob = null;
@@ -550,7 +584,31 @@ export function createLiveTvScreen(d: LiveTvDeps, p: LiveTvParams, nav: Router):
   function managerResult(r: ManagerResult): void {
     if (r === 'changed') { saveManager(); }
     if (r === 'restore') { confirmRestore(); }
-    if (r === 'close') { manager.close(); applyPrefs(); }
+    if (r === 'close') {
+      manager.close();
+      if (sameHidden(loadedHidden, prefs.hidden)) { applyPrefs(); } else { reloadForHidden(); }
+    }
+  }
+  /**
+   * F: the hidden set changed: the channel list is loaded again (hidden channels left out, so
+   * their memory is freed). Shown at "All channels"; the guide follows in loadAll (trimmed, or
+   * updated when a category was shown again).
+   */
+  let afterManage = false; // F: after the reload the focus goes back to "Manage categories"
+  function reloadForHidden(): void {
+    afterManage = true;
+    if (preview) { preview.stop(); }
+    if (epgJob) { epgJob.abort(); epgJob = null; }
+    d.log.info('categories: hidden changed, reloading channels', { hidden: prefs.hidden.length, before: loadedHidden.length });
+    idx = null;
+    list = [];
+    searchResults = [];
+    query = '';
+    cats = [];
+    catList.setCount(0);
+    chanList.setCount(0);
+    catPos = 3;
+    loadAll();
   }
 
   const focus = createFocusManager(function (zone, index, focused) {
@@ -614,18 +672,38 @@ export function createLiveTvScreen(d: LiveTvDeps, p: LiveTvParams, nav: Router):
     onSelect: play
   });
   focus.register({
-    id: 'actions', kind: 'row', size: function () { return list.length ? 4 : 0; }, neighbours: { left: 'chans' },
+    id: 'actions', kind: 'row', size: function () { return list.length ? 5 : 0; }, neighbours: { left: 'chans' },
     onSelect: function (i) {
       if (i === 0) { play(focus.memory('chans')); }
       if (i === 1) { toggleFavourite(); }
       if (i === 2) { openGuide(); }
       if (i === 3) { refreshGuide(); }
+      if (i === 4) { openAi(); }
     }
   });
+
+  /** J: how many shown channels the provider marks for catch-up, per country (diagnostics only). */
+  function logCatchup(ix: ChannelIndex): void {
+    if (ix.channels.length > 5000) { return; } // only for a trimmed list: cheap, and readable
+    const countryOf = channelCountryFn(ix.categories);
+    const per: Record<string, number[]> = {};
+    let withCu = 0;
+    for (let i = 0; i < ix.channels.length; i++) {
+      const c = ix.channels[i];
+      const k = countryOf(c) || '?';
+      const e = per[k] || (per[k] = [0, 0]);
+      e[1]++;
+      if (c.catchupDays && c.catchupDays > 0 && c.streamRef.kind === 'xtream') { e[0]++; withCu++; }
+    }
+    const parts: string[] = [];
+    for (const k in per) { if (Object.prototype.hasOwnProperty.call(per, k)) { parts.push(k + ' ' + per[k][0] + '/' + per[k][1]); } }
+    d.log.info('live catch-up', { channels: ix.channels.length, withCatchup: withCu, byCountry: parts.join(', ') });
+  }
 
   function loadAll(): void {
     const t0 = d.now();
     message.textContent = t('live.loading');
+    loadedHidden = prefs.hidden.slice();
     d.playlists.loadLive(pid).then(function (l) {
       if (!alive) {
         return;
@@ -644,6 +722,10 @@ export function createLiveTvScreen(d: LiveTvDeps, p: LiveTvParams, nav: Router):
       if (list.length) {
         focus.focus('chans', 0);
       }
+      if (afterManage) {
+        afterManage = false;
+        for (let m = 0; m < cats.length; m++) { if (cats[m].kind === 'manage') { focus.focus('cats', m); break; } }
+      }
       if (p.resume && !resumeDone) {
         resumeDone = true;
         resumeTo(p.resume.channelId);
@@ -651,7 +733,11 @@ export function createLiveTvScreen(d: LiveTvDeps, p: LiveTvParams, nav: Router):
       perf.renderMs = d.now() - t1;
       perf.channels = idx.channels.length;
       d.log.info('live tv ready', { channels: idx.channels.length, categories: cats.length, loadMs: perf.loadMs, renderMs: perf.renderMs, cached: !!l.cached });
-      return d.epg.status().playlistId === pid && d.epg.status().state !== 'loading' ? Promise.resolve(d.epg.status()) : d.epg.load(pid);
+      logCatchup(idx);
+      return (d.epg.status().playlistId === pid && d.epg.status().state !== 'loading' ? Promise.resolve(d.epg.status()) : d.epg.load(pid)).then(function () {
+        // F: guide data of channels hidden since the guide was built is dropped (no download).
+        return idx && d.epg.syncHidden ? d.epg.syncHidden(pid, idx.channels) : false;
+      });
     }).then(function () {
       if (!alive || !idx) {
         return;
@@ -723,6 +809,10 @@ export function createLiveTvScreen(d: LiveTvDeps, p: LiveTvParams, nav: Router):
       }
       if ((e.key === 'guide' || e.key === 'green') && list.length) {
         openGuide();
+        return true;
+      }
+      if (e.key === 'red' && list.length) {
+        openAi();
         return true;
       }
       if ((e.key === 'chUp' || e.key === 'chDown') && cur && cur.zone === 'chans' && list.length) {

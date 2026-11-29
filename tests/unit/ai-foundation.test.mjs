@@ -147,8 +147,9 @@ test('Registry: implemented vs planned providers; duplicates refused; models val
   assert.deepEqual(reg.modelsFor('gemini', 'text.generate', true).map((m) => m.id), ['a'], 'json tasks need text.json');
   assert.equal(reg.model('gemini', 'zzz'), null);
   assert.equal(AI_TASKS.length, 9);
-  assert.ok(AI_TASKS.every((t) => t.implemented === false), 'no AI feature implemented in AI-02');
-  assert.equal(modelServes(['text.generate'], taskSpec('epg.enrich')), false);
+  assert.deepEqual(AI_TASKS.filter((t) => t.implemented).map((t) => t.task), ['epg.enrich', 'epg.summary'], 'AI-08: only the EPG tasks are implemented');
+  assert.equal(modelServes(['text.generate'], taskSpec('search')), false, 'JSON tasks need text.json');
+  assert.equal(modelServes(['text.generate'], taskSpec('epg.enrich')), true, 'AI-08: EPG descriptions are plain text');
   assert.equal(modelServes(['text.generate', 'text.json'], taskSpec('epg.enrich')), true);
 });
 
@@ -376,4 +377,28 @@ test('Engine: idle at creation; gateway not configured by default (no service de
   e.settings.setEnabled(true);
   e.settings.setConsent('elitestream', true);
   assert.equal((await e.manager.testConnection('gateway')).code, 'no-credentials');
+});
+
+test('AI-08: automatic route for implemented tasks without a stored route; stored routes win; cache answers a repeat', async () => {
+  const x = engine();
+  x.s.setEnabled(true);
+  assert.equal((await x.m.runTask('epg.summary', { prompt: 'A quiz show.' })).code, 'no-route', 'no consent: no automatic route');
+  await ready(x);
+  const r = await x.m.runTask('epg.summary', { prompt: 'A quiz show.' }, { cache: 'epg-ai', ttlMs: 60000 });
+  assert.deepEqual([r.ok, r.provider, r.model, r.cached], [true, 'gemini', 'gemini-3.5-flash-lite', false], 'first provider with consent and key, model automatic');
+  const posts = x.g.requests.filter((q) => q.method === 'POST').length;
+  const again = await x.m.runTask('epg.summary', { prompt: 'A quiz show.' }, { cache: 'epg-ai', ttlMs: 60000 });
+  assert.deepEqual([again.ok, again.cached], [true, true]);
+  assert.equal(x.g.requests.filter((q) => q.method === 'POST').length, posts, 'cache hit: nothing sent');
+  assert.equal((await x.m.runTask('search', { prompt: 'films', json: true })).code, 'no-route', 'tasks of later stages still need a stored route');
+  x.s.setRoute('epg.enrich', 'primary', { provider: 'gemini', model: 'gemini-9-imaginary' }, IMPL);
+  assert.equal((await x.m.runTask('epg.enrich', { prompt: 'Weather' })).code, 'model-not-found', 'a stored route is used as stored');
+});
+
+test('AI-08: no automatic route without a key', async () => {
+  const x = engine();
+  x.s.setEnabled(true);
+  x.s.setConsent('google', true);
+  assert.equal((await x.m.runTask('epg.enrich', { prompt: 'Weather' })).code, 'no-route');
+  assert.equal(x.g.requests.length, 0);
 });

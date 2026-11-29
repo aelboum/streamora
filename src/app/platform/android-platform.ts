@@ -79,7 +79,7 @@ export const FOCUSABLE = ['ss-tile', 'ss-bar__item', 'ss-rail__item', 'ss-cat', 
   // Settings and AI settings rows, Continue watching, TV guide, PIN pad, search, category manager,
   // next-episode prompt and the Sort button (missing before 0.3.5: taps on them did nothing).
   'ss-set__row', 'ss-cont__card', 'ss-cont__item', 'ss-guide__cell', 'ss-pin__key', 'ss-srch__chip', 'ss-srch__box',
-  'ss-catman__restore', 'ss-nextep__button', 'ss-vod__sortbtn'];
+  'ss-catman__restore', 'ss-catman__all', 'ss-nextep__button', 'ss-vod__sortbtn'];
 
 function focusableOf(el: Element | null): HTMLElement | null {
   let n: Element | null = el;
@@ -288,7 +288,7 @@ export function createAndroidPlatform(win: PlatformWindow): Platform {
   return {
     name: 'android',
     info: function () {
-      return { name: 'android', platformVersion: b.version() + ' (' + b.deviceType() + ')', width: win.innerWidth, height: win.innerHeight, userAgent: win.navigator.userAgent };
+      return { name: 'android', platformVersion: b.version() + ' (' + b.deviceType() + ')', width: win.innerWidth, height: win.innerHeight, userAgent: win.navigator.userAgent, language: win.navigator.language || '' };
     },
     capabilities: function () {
       return { appLifecycle: true, keyRegistration: true, avplay: false, fileStore: true, secureKeyStore: secure, webCrypto: !!crypto };

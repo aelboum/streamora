@@ -5,16 +5,21 @@
 // Stored form (version 1):
 //   { "v":1, "builtAt":<ms>, "from":<ms>, "to":<ms>,
 //     "ch": { "<xmltv id>": [[startMin, durationMin, title, desc], …] },   sorted by start
-//     "alias": { "<normalised display name>": "<xmltv id>" } }
+//     "alias": { "<normalised display name>": "<xmltv id>" },
+//     "cov": [<playlist channels with a guide>, <playlist channels>] }   (optional, since EPG-2)
 // Times are whole minutes since the epoch (UTC) to keep the file small.
 //
 // Channel mapping, in order: tvg-id / epg_channel_id exact (case-insensitive) → display-name
 // match on the normalised channel name. Unmapped channels have no EPG ("missing EPG").
+// EPG-2: the normalised name ignores country / provider tags in front ("NL: ", "NL | ", "[NL] ",
+// "|NL| ", "NL - "), a country tag at the end ("(NL)", "[UK]"), quality tags (HD, FHD, 4K, HEVC,
+// VIP, RAW, 50FPS …) and superscript marks (ᴴᴰ), so "NL: RTL 4 HD" matches a guide's "RTL 4".
 import type { Channel, Programme } from '../models/content.ts';
 
 export const EPG_FORMAT_VERSION = 1;
 
-export type EpgRow = [number, number, string, string];
+/** [startMin, durationMin, title, desc, rating?] — the 5th element only when the guide has one. */
+export type EpgRow = [number, number, string, string] | [number, number, string, string, string];
 
 export interface EpgPayload {
   v: number;
@@ -23,7 +28,64 @@ export interface EpgPayload {
   to: number;
   ch: Record<string, EpgRow[]>;
   alias: Record<string, string>;
+  /** EPG-2: [playlist channels with a guide, playlist channels] at build time. */
+  cov?: number[];
+  /** EPG-3: playlist channel id → guide id, decided at build time (country-aware name matching).
+   *  When present it is the only name mapping used; tvg-id exact matches still come first. */
+  map?: Record<string, string>;
+  /** EPG-3: guide build version; an older one is refreshed once automatically. */
+  gv?: number;
+  /** F: Live TV categories hidden when the guide was built (or last trimmed); their channels have
+   *  no guide data here. Showing one of them again makes the guide stale. */
+  vh?: string[];
 }
+
+/** F: true when every id of `a` is in `b` (nothing hidden then was shown again since). */
+export function hiddenSubset(a: string[] | undefined, b: string[]): boolean {
+  if (!a || !a.length) { return true; }
+  const inB: Record<string, boolean> = {};
+  for (let i = 0; i < b.length; i++) { inB['k' + b[i]] = true; }
+  for (let j = 0; j < a.length; j++) { if (!inB['k' + a[j]]) { return false; } }
+  return true;
+}
+
+/** F: same set of ids (order and repeats ignored). */
+export function sameHidden(a: string[] | undefined, b: string[]): boolean {
+  return hiddenSubset(a, b) && hiddenSubset(b, a || []);
+}
+
+/**
+ * F: the guide trimmed to these (visible) channels: guide channels no visible channel uses are
+ * dropped, with their name aliases and mappings. Nothing is downloaded; `cov` is recounted.
+ */
+export function prunePayload(p: EpgPayload, channels: Channel[], hidden: string[]): EpgPayload {
+  const keep: Record<string, boolean> = {};
+  const map: Record<string, string> = {};
+  let mapped = 0;
+  for (let i = 0; i < channels.length; i++) {
+    const c = channels[i];
+    const k = epgKeyFor(p, c);
+    if (k === null) { continue; }
+    keep['k' + k] = true;
+    mapped++;
+    if (p.map && Object.prototype.hasOwnProperty.call(p.map, c.id)) { map[c.id] = p.map[c.id]; }
+  }
+  const ch: Record<string, EpgRow[]> = {};
+  for (const k in p.ch) {
+    if (Object.prototype.hasOwnProperty.call(p.ch, k) && keep['k' + k]) { ch[k] = p.ch[k]; }
+  }
+  const alias: Record<string, string> = {};
+  for (const n in p.alias) {
+    if (Object.prototype.hasOwnProperty.call(p.alias, n) && keep['k' + p.alias[n]]) { alias[n] = p.alias[n]; }
+  }
+  const out: EpgPayload = { v: p.v, builtAt: p.builtAt, from: p.from, to: p.to, ch: ch, alias: alias, cov: [mapped, channels.length], vh: hidden.slice() };
+  if (p.map) { out.map = map; }
+  if (typeof p.gv === 'number') { out.gv = p.gv; }
+  return out;
+}
+
+/** Bumped when the way guides are chosen or matched changes (an older stored guide is stale). */
+export const GUIDE_BUILD_VERSION = 3;
 
 export function isEpgPayload(x: unknown): x is EpgPayload {
   const p = x as EpgPayload;
@@ -31,11 +93,94 @@ export function isEpgPayload(x: unknown): x is EpgPayload {
     typeof p.from === 'number' && typeof p.to === 'number' && !!p.ch && typeof p.ch === 'object' && !!p.alias && typeof p.alias === 'object';
 }
 
-/** Name normalisation for display-name matching: lower case, accents kept, punctuation, quality tags and spaces removed. */
+/** Country / provider tag in front of a channel name: "NL:", "NL|", "[NL]", "(NL)", "|NL|", "NL - ". */
+const LEAD_TAG = /^\s*(?:\[[^\]]{1,12}\]|\([^)]{1,12}\)|\|[^|]{1,12}\||[A-Z]{2,3}(?:\s+[A-Z]{2,6})?\s*[:|]|[A-Z]{2}\s+-\s+)\s*/;
+/** Country tag at the end: "(NL)", "[UK]", "| NL". */
+const TRAIL_TAG = /\s*(?:[\[(][A-Za-z]{2,3}[\])]|\|\s*[A-Z]{2,3})\s*$/;
+/** Superscript / modifier letters used as quality marks (ᴴᴰ, ʰᵈ, ⁴ᴷ). */
+const MARKS = /[\u02B0-\u02FF\u1D2C-\u1D6A\u2070-\u209F]+/g;
+const QUALITY = /\b(?:uhd|fhd|hd|sd|4k|8k|hevc|h265|h264|vip|raw|backup|50fps|60fps|\+1)\b/g;
+
+/** The channel name without country / provider tags (at most three in front, one at the end). */
+export function stripTags(s: string): string {
+  let v = String(s || '').replace(MARKS, ' ');
+  for (let i = 0; i < 3; i++) {
+    const w = v.replace(LEAD_TAG, '');
+    if (w === v || !w.replace(/\s+/g, '')) { break; }
+    v = w;
+  }
+  const w2 = v.replace(TRAIL_TAG, '');
+  return w2.replace(/\s+/g, '') ? w2 : v;
+}
+
+/** Name normalisation for display-name matching: tags removed (stripTags), lower case, accents
+ *  kept, punctuation, quality tags and spaces removed. */
 export function normaliseName(s: string): string {
-  return s.toLowerCase()
-    .replace(/\b(uhd|fhd|hd|sd|4k|hevc|h265|\+1)\b/g, '')
+  return stripTags(s).toLowerCase()
+    .replace(QUALITY, '')
     .replace(/[^0-9a-zÀ-ɏͰ-ϿЀ-ӿ]+/g, '');
+}
+
+/**
+ * M: other spellings of a few playlist channel names, as the guides write them (normalised
+ * forms). Only exact whole-name rewrites, so no channel takes a look-alike's schedule.
+ */
+const NAME_VARIANTS: Array<[RegExp, string]> = [
+  [/^tnt(.+)$/, '$1'],                                   // "MA - TNT 2M" → "2m"
+  [/^aloula(?:inter)?$/, 'alaoula'],                     // "AL OULA INTER" → "Al Aoula"
+  [/^arriadia(?:tnt)?$/, 'arryadia'],                    // "ARRIADIA TNT" → "Arryadia"
+  [/^arrabiaa?$/, 'alrabiaa'],                           // "ARRABIA" → "Al Rabiaa"
+  [/^m24$/, 'm24tv'],                                    // "M24" → "M24 TV"
+  [/^medi1(?:tv)?(?:maghreb|arab|afrique)?(?:tv)?$/, 'medi1tv'], // Medi 1 TV editions → "Medi1TV"
+  [/^f3(.+)$/, 'france3$1'],                             // "FR - F3 ALPES" → "France 3 - Alpes"
+  [/^ab3$/, 'ab3channel'],                               // "AB3" → "AB3 Channel"
+  [/^novelastv$/, 'novelas']                             // "NOVELAS TV" → "NOVELAS"
+];
+
+/** M: a normalised name and its known other spellings. */
+export function nameVariants(n: string): string[] {
+  const out: string[] = n ? [n] : [];
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < out.length; i++) {
+      for (let r = 0; r < NAME_VARIANTS.length; r++) {
+        if (NAME_VARIANTS[r][0].test(out[i])) {
+          const v = out[i].replace(NAME_VARIANTS[r][0], NAME_VARIANTS[r][1]);
+          if (v && out.indexOf(v) < 0) { out.push(v); }
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/** EPG-3: a guide id read as a name: "RTL4.nl" → "RTL4", "Ziggo.Sport.nl@HD" → "Ziggo Sport".
+ *  Used so a tvg-id that is not in a guide can still meet that guide's channel of the same name. */
+export function idName(id: string): string {
+  return String(id || '').replace(/@[^@]*$/, '').replace(/\.[A-Za-z]{2,3}\d?$/, '').replace(/[._]+/g, ' ');
+}
+
+/** Country ending of a guide id ("RTL.4.nl" → "nl", "FXX.HD.us2" → "us"), lower case, or ''. */
+export function idCountry(id: string): string {
+  const m = /\.([A-Za-z]{2})\d?$/.exec(String(id || '').replace(/@[^@]*$/, ''));
+  return m ? m[1].toLowerCase() : '';
+}
+
+/** "Veronica / Disney Jr." → the whole name and each part, so either part can match. */
+function nameParts(names: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < names.length; i++) {
+    out.push(names[i]);
+    const parts = names[i].split(/\s+\/\s+/);
+    if (parts.length > 1) { for (let j = 0; j < parts.length; j++) { out.push(parts[j]); } }
+  }
+  return out;
+}
+
+/** EPG-2: how many of the playlist's channels have a guide in this index. */
+export function guideCoverage(p: EpgPayload, channels: Channel[]): number {
+  let n = 0;
+  for (let i = 0; i < channels.length; i++) { if (epgKeyFor(p, channels[i]) !== null) { n++; } }
+  return n;
 }
 
 export function epgKeyFor(p: EpgPayload, channel: Channel): string | null {
@@ -45,9 +190,18 @@ export function epgKeyFor(p: EpgPayload, channel: Channel): string | null {
       return k;
     }
   }
+  if (p.map) {
+    const v = Object.prototype.hasOwnProperty.call(p.map, channel.id) ? p.map[channel.id] : '';
+    return v && Object.prototype.hasOwnProperty.call(p.ch, v) ? v : null;
+  }
   const n = normaliseName(channel.name);
   if (n && Object.prototype.hasOwnProperty.call(p.alias, n) && Object.prototype.hasOwnProperty.call(p.ch, p.alias[n])) {
     return p.alias[n];
+  }
+  // EPG-3: the tvg-id read as a name ("RTL4.nl" → "rtl4") against the guide's names and ids.
+  const m = channel.epgKey ? normaliseName(idName(channel.epgKey)) : '';
+  if (m && m !== n && Object.prototype.hasOwnProperty.call(p.alias, m) && Object.prototype.hasOwnProperty.call(p.ch, p.alias[m])) {
+    return p.alias[m];
   }
   return null;
 }
@@ -55,6 +209,7 @@ export function epgKeyFor(p: EpgPayload, channel: Channel): string | null {
 function toProgramme(r: EpgRow): Programme {
   const pr: Programme = { start: r[0] * 60000, end: (r[0] + r[1]) * 60000, title: r[2] };
   if (r[3]) { pr.desc = r[3]; }
+  if (r.length > 4 && r[4]) { pr.rating = r[4]; }
   return pr;
 }
 
@@ -115,13 +270,24 @@ export function programmesBetween(rows: EpgRow[] | undefined, from: number, to: 
 export interface EpgBuilder {
   /** Declares an XMLTV channel; returns true when it maps to a playlist channel. */
   addChannel(id: string, names: string[]): boolean;
-  addProgramme(channelId: string, start: number, stop: number, title: string, desc: string): boolean;
+  addProgramme(channelId: string, start: number, stop: number, title: string, desc: string, rating?: string): boolean;
+  /**
+   * L: a programme of one playlist channel itself (the panel's per-channel guide). Stored under
+   * its tvg-id when it has one (found by exact lookup), otherwise under "own:<id>" mapped to it.
+   */
+  addOwn(channel: Channel, start: number, stop: number, title: string, desc: string): boolean;
   /** Ids already filled by an earlier source are skipped by later sources. */
   nextSource(): void;
   finish(builtAt: number): { payload: EpgPayload; channels: number; programmes: number };
 }
 
-export function createEpgBuilder(channels: Channel[], from: number, to: number, maxPerChannel: number, maxTotal: number): EpgBuilder {
+/**
+ * `countryOf` (EPG-3) gives a playlist channel's country (lower case, '' unknown). A name match is
+ * then only accepted from a guide channel of the same country (its id ending, e.g. ".nl"), or from
+ * one whose country is unknown: "NL: Comedy Central" no longer takes the US schedule.
+ */
+export function createEpgBuilder(channels: Channel[], from: number, to: number, maxPerChannel: number, maxTotal: number, countryOf?: (c: Channel) => string,
+  anyCountry?: (cc: string) => boolean): EpgBuilder {
   const wantedIds: Record<string, boolean> = {};
   const wantedNames: Record<string, boolean> = {};
   for (let i = 0; i < channels.length; i++) {
@@ -129,15 +295,21 @@ export function createEpgBuilder(channels: Channel[], from: number, to: number, 
     if (c.epgKey) {
       wantedIds['k' + c.epgKey.toLowerCase()] = true;
     }
-    const n = normaliseName(c.name);
-    if (n) {
-      wantedNames['k' + n] = true;
+    const vs = nameVariants(normaliseName(c.name));
+    for (let v = 0; v < vs.length; v++) { wantedNames['k' + vs[v]] = true; }
+    const m = c.epgKey ? normaliseName(idName(c.epgKey)) : '';
+    if (m) {
+      wantedNames['k' + m] = true;
     }
   }
   const keep: Record<string, boolean> = {};
   const fromEarlier: Record<string, boolean> = {};
   const ch: Record<string, EpgRow[]> = {};
   const alias: Record<string, string> = {};
+  /** Every guide channel per normalised name, in source order (for the country-aware choice). */
+  const cands: Record<string, string[]> = {};
+  /** L: playlist channel id → its own guide key (channels without a tvg-id). */
+  const own: Record<string, string> = {};
   let total = 0;
   const fromMin = Math.floor(from / 60000);
   const toMin = Math.ceil(to / 60000);
@@ -146,17 +318,20 @@ export function createEpgBuilder(channels: Channel[], from: number, to: number, 
     return wantedIds['k' + idLower] === true || keep['k' + idLower] === true;
   }
 
-  return {
+  const b: EpgBuilder = {
     addChannel: function (id, names) {
       const k = id.toLowerCase();
       let hit = wantedIds['k' + k] === true;
-      for (let i = 0; i < names.length; i++) {
-        const n = normaliseName(names[i]);
+      const all = nameParts(names).concat([idName(id)]);
+      for (let i = 0; i < all.length; i++) {
+        const n = normaliseName(all[i]);
         if (n && wantedNames['k' + n]) {
           hit = true;
           if (!Object.prototype.hasOwnProperty.call(alias, n)) {
             alias[n] = k;
           }
+          const l = cands['k' + n] || (cands['k' + n] = []);
+          if (l.length < 12 && l.indexOf(k) < 0) { l.push(k); }
         }
       }
       if (hit) {
@@ -164,7 +339,7 @@ export function createEpgBuilder(channels: Channel[], from: number, to: number, 
       }
       return hit;
     },
-    addProgramme: function (channelId, start, stop, title, desc) {
+    addProgramme: function (channelId, start, stop, title, desc, rating) {
       const k = channelId.toLowerCase();
       if (!wanted(k) || fromEarlier['k' + k] || total >= maxTotal) {
         return false;
@@ -185,9 +360,15 @@ export function createEpgBuilder(channels: Channel[], from: number, to: number, 
       if (rows.length >= maxPerChannel) {
         return false;
       }
-      rows.push([s, Math.max(1, e - s), title, desc]);
+      rows.push(rating ? [s, Math.max(1, e - s), title, desc, rating] : [s, Math.max(1, e - s), title, desc]);
       total++;
       return true;
+    },
+    addOwn: function (c, start, stop, title, desc) {
+      const k = c.epgKey ? c.epgKey.toLowerCase() : 'own:' + c.id.toLowerCase();
+      keep['k' + k] = true;
+      if (!c.epgKey) { own['k' + c.id] = k; }
+      return b.addProgramme(k, start, stop, title, desc);
     },
     nextSource: function () {
       for (const k in ch) {
@@ -215,7 +396,29 @@ export function createEpgBuilder(channels: Channel[], from: number, to: number, 
         n++;
         count += dedup.length;
       }
-      return { payload: { v: EPG_FORMAT_VERSION, builtAt: builtAt, from: from, to: to, ch: ch, alias: alias }, channels: n, programmes: count };
+      // EPG-3: decide each playlist channel's guide now, with its country.
+      const map: Record<string, string> = {};
+      for (let i = 0; i < channels.length; i++) {
+        const c = channels[i];
+        if (c.epgKey && Object.prototype.hasOwnProperty.call(ch, c.epgKey.toLowerCase())) { continue; } // exact tvg-id: found at lookup
+        const ok = own['k' + c.id];
+        if (ok && Object.prototype.hasOwnProperty.call(ch, ok)) { map[c.id] = ok; continue; } // L: its own guide
+        // M: a channel of a country without its own guide (Morocco) takes another country's schedule.
+        const cc0 = countryOf ? countryOf(c) : '';
+        const cc = cc0 && anyCountry && anyCountry(cc0) ? '' : cc0;
+        const keys = nameVariants(normaliseName(c.name)).concat([c.epgKey ? normaliseName(idName(c.epgKey)) : '']);
+        let pick = '';
+        for (let j = 0; j < keys.length && !pick; j++) {
+          const l = keys[j] ? cands['k' + keys[j]] : undefined;
+          for (let q = 0; l && q < l.length && !pick; q++) {
+            const gc = idCountry(l[q]);
+            if (Object.prototype.hasOwnProperty.call(ch, l[q]) && (!cc || !gc || gc === cc || (cc === 'uk' && gc === 'gb'))) { pick = l[q]; }
+          }
+        }
+        if (pick) { map[c.id] = pick; }
+      }
+      return { payload: { v: EPG_FORMAT_VERSION, builtAt: builtAt, from: from, to: to, ch: ch, alias: alias, map: map, gv: GUIDE_BUILD_VERSION }, channels: n, programmes: count };
     }
   };
+  return b;
 }

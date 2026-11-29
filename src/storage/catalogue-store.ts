@@ -15,11 +15,12 @@ import { fnv1a32 } from '../utils/bytes.ts';
 
 export const CATALOGUE_FORMAT = 'ss-cat';
 export const CATALOGUE_VERSION = 1;
-export type CatalogueSection = 'meta' | 'live' | 'movie' | 'series' | 'epg';
-const SECTIONS: CatalogueSection[] = ['meta', 'live', 'movie', 'series', 'epg'];
+/** 'livev' (F): the visible channels only (hidden categories left out), derived from 'live'. */
+export type CatalogueSection = 'meta' | 'live' | 'livev' | 'movie' | 'series' | 'epg';
+const SECTIONS: CatalogueSection[] = ['meta', 'live', 'livev', 'movie', 'series', 'epg'];
 const PLAYLIST_ID_RE = /^[a-z0-9]{1,32}$/;
 // Section files cat.<pl>.<section>.json and (Stage 6.1) page files cat.<pl>.<section>.<gen>-<i|n><n>.json.
-const FILE_RE = /^cat\.([a-z0-9]{1,32})\.(meta|live|movie|series|epg)(?:\.([a-z0-9]{1,16})-([in])([0-9]{1,5}))?\.json(\.tmp)?$/;
+const FILE_RE = /^cat\.([a-z0-9]{1,32})\.(meta|live|livev|movie|series|epg)(?:\.([a-z0-9]{1,16})-([in])([0-9]{1,5}))?\.json(\.tmp)?$/;
 const GEN_RE = /^[a-z0-9]{1,16}$/;
 
 /** Sections stored in pages (Stage 6.1, index-only movie/series catalogues). */

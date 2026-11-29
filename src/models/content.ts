@@ -61,8 +61,16 @@ export interface Category {
 }
 
 export type StreamRef =
-  | { kind: 'xtream'; type: Section; id: string; ext?: string }
+  | { kind: 'xtream'; type: Section; id: string; ext?: string; shift?: CatchupWindow }
   | { kind: 'url'; url: string; cred?: boolean };
+
+/** Catch-up of a past programme on an Xtream live channel: built at play time, never stored. */
+export interface CatchupWindow {
+  /** Programme start, ms (UTC). */
+  start: number;
+  /** Length in whole minutes. */
+  durMin: number;
+}
 
 export interface Channel {
   /** Stable across refreshes (Xtream stream_id, or a hash of the M3U stream reference). */
@@ -95,6 +103,9 @@ export interface Programme {
   end: number;
   title: string;
   desc?: string;
+  /** Age rating from the guide (Kijkwijzer "AL", "6", "9", "12", "14", "16", "18", or another
+   *  system's value), when the guide gives one. */
+  rating?: string;
 }
 
 export interface ImportCounts {

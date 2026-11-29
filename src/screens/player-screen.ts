@@ -12,6 +12,8 @@ import type { HostLayer, Router, Screen } from '../navigation/router.ts';
 import type { RemoteKeyEvent } from '../navigation/key-router.ts';
 import type { LiveController, LiveState } from '../player/live-controller.ts';
 import type { EpgService } from '../services/epg-service.ts';
+import type { Programme } from '../models/content.ts';
+import { ageBadge } from '../components/age-badge.ts';
 import type { Lifecycle } from '../app/lifecycle.ts';
 import type { Channel } from '../models/content.ts';
 import type { Translate } from '../i18n/strings.ts';
@@ -103,8 +105,30 @@ export function createPlayerScreen(d: PlayerDeps, p: PlayerParams, _nav: Router)
       bLogo.removeAttribute('src');
     }
     const nn = d.epg.nowNext(c);
-    bNow.textContent = nn.now ? t('live.now') + '  ' + clock(nn.now.start) + '–' + clock(nn.now.end) + '  ' + nn.now.title : t('live.noGuide');
-    bNext.textContent = nn.next ? t('live.next') + '  ' + clock(nn.next.start) + '  ' + nn.next.title : '';
+    paintGuide(nn.now, nn.next);
+    if (!nn.now && !nn.next) {
+      // EPG-3: no stored guide for this channel: ask the panel (Xtream short EPG; also for M3U
+      // lists from Xtream panels). Shown only if the banner still shows this channel.
+      const want = c.id;
+      bNow.textContent = t('guide.loading');
+      d.epg.shortEpg(c).then(function (l) {
+        if (channelAt(pos).id !== want) { return; }
+        const tn = Date.now();
+        let nowP: Programme | null = null;
+        let nextP: Programme | null = null;
+        for (let j = 0; l && j < l.length; j++) {
+          if (l[j].start <= tn && l[j].end > tn) { nowP = l[j]; } else if (l[j].start > tn && !nextP) { nextP = l[j]; }
+        }
+        paintGuide(nowP, nextP);
+      }, function () { if (channelAt(pos).id === want) { paintGuide(null, null); } });
+    }
+  }
+
+  function paintGuide(now: Programme | null, next: Programme | null): void {
+    bNow.textContent = now ? t('live.now') + '  ' + clock(now.start) + '–' + clock(now.end) + '  ' + now.title : t('live.noGuide');
+    const badge = now ? ageBadge(d.doc, now.rating) : null;
+    if (badge) { bNow.appendChild(badge); }
+    bNext.textContent = next ? t('live.next') + '  ' + clock(next.start) + '  ' + next.title : '';
   }
 
   function render(s: LiveState): void {

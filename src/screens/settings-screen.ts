@@ -38,6 +38,8 @@ export interface SettingsDeps {
   about: () => Array<{ label: string; value: string }>;
   /** S3: "Play last channel on app startup" (off by default); absent where Live TV cannot play. */
   resumeLast?: { get(): boolean; set(on: boolean): void };
+  /** EPG-2: free extra TV guides per country (on by default); absent without a guide service. */
+  freeGuides?: { get(): boolean; set(on: boolean): void };
   /** S2: subscription rows of a playlist (information only). */
   subscription?: (playlistId: string) => Array<{ label: string; value: string }>;
   /** Stage 7B.2 part 4 (null: no PIN support on this device). */
@@ -142,6 +144,11 @@ export function createSettingsScreen(d: SettingsDeps, nav: Router): Screen {
       id: 'clear-searches', label: t('set.clearSearches'), value: '',
       act: function () { confirm(t('set.clearSearchesTitle'), t('set.clearSearchesText'), t('set.clear'), function () { d.kv.remove('search.recent'); }); }
     });
+    const fg = d.freeGuides;
+    if (fg) {
+      group(t('set.guideGroup'));
+      rows.push({ id: 'free-guides', label: t('set.freeGuides'), value: fg.get() ? t('set.on') : t('set.off'), act: function () { fg.set(!fg.get()); build(); paint(); } });
+    }
     // AI-02: Settings → AI Intelligence (only where the screen is registered).
     if (nav.isRegistered('ai-settings')) {
       group(t('set.aiRow'));

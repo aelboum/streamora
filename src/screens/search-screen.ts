@@ -61,7 +61,8 @@ function safeImg(u: string | undefined): string {
   return u && /^https?:\/\/[^"'()\\\s]+$/.test(u) ? u : '';
 }
 
-export function createSearchScreen(d: SearchDeps, nav: Router): Screen {
+/** K: `initialQuery` starts a search at once (TV guide: "Search in Movies & Series"). */
+export function createSearchScreen(d: SearchDeps, nav: Router, initialQuery?: string): Screen {
   const t = d.t;
   const pid = d.playlists.activeId() || '';
   const def = pid ? d.playlists.get(pid) : null;
@@ -361,6 +362,7 @@ export function createSearchScreen(d: SearchDeps, nav: Router): Screen {
       ]));
       if (!def) { setMessage(t('search.noAccount')); }
       paint();
+      if (def && initialQuery) { run(initialQuery); }
     },
     onShow: function () { paint(); },
     onHide: function () { /* nothing running */ },

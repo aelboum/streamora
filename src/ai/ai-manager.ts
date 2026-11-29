@@ -8,7 +8,9 @@
 //      (text.generate in AI-02; audio/speech tasks → 'not-implemented');
 //   2. privacy guard on the request text (URLs, credentials, e-mail, keys, long tokens → refused,
 //      nothing sent) and the prompt size limit;
-//   3. route: the task's primary {provider, model}; the fallback only when automatic fallback is on;
+//   3. route: the task's primary {provider, model} (AI-08: without a stored route, an implemented task
+//      uses the first provider with consent and credentials, model automatic); the fallback only
+//      when automatic fallback is on;
 //   4. per candidate, in order: provider implemented and declares the capability · consent for the
 //      provider's data group · credentials · model list (fetched when missing or older than an hour)
 //      · model chosen (configured or automatic) and validated against the list, its capabilities
@@ -211,6 +213,30 @@ export function createAiManager(d: AiManagerDeps): AiManager {
     return once();
   }
 
+  /** Automatic route for a task without a stored one: the first implemented, configured provider
+   *  (registry order) that declares the capability, has consent for its group and has credentials.
+   *  Model '' = chosen automatically. Null when none qualifies. */
+  function autoRoute(spec: AiTaskSpec): Promise<AiRouteRef | null> {
+    const descs = d.registry.descriptors();
+    const candidates: AiProviderDescriptor[] = [];
+    for (let i = 0; i < descs.length; i++) {
+      const desc = descs[i];
+      if (desc.status !== 'implemented' || desc.capabilities.indexOf(spec.requires) < 0 || !d.settings.hasConsent(desc.dataGroup)) { continue; }
+      const ad = d.registry.adapter(desc.id);
+      if (!ad || (ad.configured && !ad.configured())) { continue; }
+      candidates.push(desc);
+    }
+    function next(i: number): Promise<AiRouteRef | null> {
+      if (i >= candidates.length) { return Promise.resolve(null); }
+      const desc = candidates[i];
+      if (desc.auth === 'none') { return Promise.resolve({ provider: desc.id, model: '' }); }
+      return d.settings.hasCredential(desc.id, desc.auth).then(function (has) {
+        return has ? { provider: desc.id, model: '' } : next(i + 1);
+      }, function () { return next(i + 1); });
+    }
+    return next(0);
+  }
+
   function attempt(ref: AiRouteRef, spec: AiTaskSpec, req: AiTextRequest, opts: AiCallOptions | undefined, isFallback: boolean): Promise<AiTextResult> {
     const provider = ref.provider;
     function failed(code: AiErrorCode, status?: number, retryAfterMs?: number): AiTextResult {
@@ -340,10 +366,18 @@ export function createAiManager(d: AiManagerDeps): AiManager {
         return failed('privacy-blocked');
       }
       const route = d.settings.route(task);
-      if (!route.primary) { return failed('no-route'); }
-      const primary = route.primary;
       const fallback = s.fallbackEnabled ? route.fallback : null;
-      return attempt(primary, spec, req, opts, false).then(function (r): AiTextResult | Promise<AiTextResult> {
+      const sp: AiTaskSpec = spec;
+      // No stored route: implemented tasks use the automatic route (first provider with consent
+      // and credentials, model chosen automatically). Stored routes always win.
+      const chosen: Promise<AiRouteRef | null> = route.primary ? Promise.resolve(route.primary) : sp.implemented ? autoRoute(sp) : Promise.resolve(null);
+      return chosen.then(function (primary): AiTextResult | Promise<AiTextResult> {
+        if (!primary) { return failed('no-route'); }
+        return runRoute(primary);
+      }, function () { return failed('no-route'); });
+
+      function runRoute(primary: AiRouteRef): Promise<AiTextResult> {
+      return attempt(primary, sp, req, opts, false).then(function (r): AiTextResult | Promise<AiTextResult> {
         if (r.ok) { return r; }
         if (!fallback || FALLBACK_ON.indexOf(r.code) < 0 || (fallback.provider === primary.provider && fallback.model === primary.model)) {
           log.warn('ai: task failed', { task: task, provider: primary.provider, code: r.code, status: r.status });
@@ -351,11 +385,12 @@ export function createAiManager(d: AiManagerDeps): AiManager {
         }
         log.info('ai: fallback', { task: task, from: primary.provider, to: fallback.provider, reason: r.code });
         d.usage.recordFallback();
-        return attempt(fallback, spec, req, opts, true).then(function (f) {
+        return attempt(fallback, sp, req, opts, true).then(function (f) {
           if (!f.ok) { log.warn('ai: fallback failed', { task: task, provider: fallback.provider, code: f.code, status: f.status }); }
           return f;
         });
       }, function () { return failed('network', primary.provider); });
+      }
     }
   };
 }

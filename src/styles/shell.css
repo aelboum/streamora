@@ -828,12 +828,17 @@
 /* ------------------------------------------------------------ TV guide grid (Stage 7B.2 part 4)
    Channel column 320 + 1320 px of time (165 min at 8 px/min) = the 1640 content width. */
 .ss-guide__info {
+  position: relative;
   height: 170px;
   overflow: hidden;
 }
 
-.ss-guide__ichan { font-size: 24px; color: {{color.textTertiary}}; }
-.ss-guide__ititle { margin-top: 6px; font-size: 40px; font-weight: 600; color: {{color.text}}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* AI-08: "AI info" button, top right of the info panel (reached with ▲ from the first channel). */
+.ss-guide__ai { position: absolute; top: 0; right: 0; }
+.ss-guide__ai .ss-button { min-width: 0; height: 60px; padding: 0 24px; font-size: 22px; line-height: 58px; }
+
+.ss-guide__ichan { margin-right: 280px; font-size: 24px; color: {{color.textTertiary}}; }
+.ss-guide__ititle { margin-top: 6px; margin-right: 280px; font-size: 40px; font-weight: 600; color: {{color.text}}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ss-guide__itime { margin-top: 4px; font-size: 24px; color: {{color.accent}}; }
 .ss-guide__idesc { margin-top: 8px; max-height: 72px; overflow: hidden; font-size: 22px; line-height: 36px; color: {{color.textBody}}; }
 
@@ -942,3 +947,29 @@
   font-size: 22px;
   color: {{color.textTertiary}};
 }
+
+/* Reminder set (top bar in the accent colour) and catch-up available (dotted bottom line). */
+.ss-guide__cell.is-reminded { box-shadow: inset 0 4px 0 {{color.accent}}; }
+.ss-guide__cell.is-catchup { border-bottom: 3px dotted {{color.accent}}; }
+
+/* Age rating badge (Kijkwijzer: AL, 6, 9, 12, 14, 16, 18), after a programme's time or title. */
+.ss-age {
+  display: inline-block;
+  min-width: 34px;
+  height: 30px;
+  margin-left: 12px;
+  padding: 0 6px;
+  box-sizing: border-box;
+  border-radius: 6px;
+  font-size: 20px;
+  font-weight: bold;
+  line-height: 30px;
+  text-align: center;
+  vertical-align: middle;
+  color: #ffffff;
+  background: #6b7280;
+}
+.ss-age--all { background: #2e9d3e; }
+.ss-age--young { background: #c99a00; }
+.ss-age--teen { background: #e06c00; }
+.ss-age--adult { background: #d32f2f; }

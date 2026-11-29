@@ -98,10 +98,11 @@ async function setup(opts = {}) {
   const lifecycle = { on: (cb) => { lifeCbs.push(cb); return () => lifeCbs.splice(lifeCbs.indexOf(cb), 1); } };
   registerPlaylistScreens(router, { doc, playlists, t, now: clockNow, ...timers, openText: textOpener(!!opts.ime), live: true });
   registerLiveScreens(router, {
-    doc, t, playlists, epg, lists, lifecycle, engine: fe.engine, textInput, preferIme: !!opts.ime, now: clockNow, ...timers, log,
+    doc, t, playlists, epg, lists, lifecycle, engine: fe.engine, textInput, preferIme: !!opts.ime, touch: !!opts.touch, now: clockNow, ...timers, log,
     player: { bufferSec: 2, prepareTimeoutMs: 15000, zapDebounceMs: 40, retryDelaysMs: [50, 50, 50] },
     preview: opts.preview ? { debounceMs: 60 } : null,
-    parental: opts.parental || null
+    parental: opts.parental || null,
+    ai: opts.ai || null
   });
   router.register('diagnostics', () => ({ mount() {}, onShow() {}, onHide() {}, onKey: () => false, onBack: () => false, destroy() {} }));
   let k = 0;
@@ -167,6 +168,36 @@ test('Live TV: channel list, logos, current programme, channel details, channel 
   env.press('down');
   await sleep(150);
   assert.match(env.layer().findAll('ss-live__info')[0].textContent, /No guide information/, 'missing programme data');
+});
+
+test('AI-08 Live TV: Red and the "AI info" action ask about the programme on now; the answer appears in a dialog', async () => {
+  const calls = [];
+  const ai = {
+    manager: { runTask: (task, req, o) => { calls.push({ task, req, o }); return Promise.resolve({ ok: true, text: 'A lunchtime news special.', provider: 'gemini', model: 'm', usage: { inputTokens: 1, outputTokens: 1 }, cached: false, fallback: false }); } },
+    registry: { descriptor: () => ({ name: 'Google Gemini' }) }
+  };
+  const env = await setup({ ai });
+  await openLive(env);
+  await sleep(150);
+  env.press(403); // Red
+  await sleep(20);
+  assert.equal(env.router.overlay(), 'ai-info');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].task, 'epg.summary', 'the programme has a description');
+  assert.match(calls[0].req.prompt, /^Channel: News One HD\nProgramme: Midday "Special"\nDescription: /);
+  assert.doesNotMatch(calls[0].req.prompt, /secure\.example|demo_user|demo_pass|https?:/, 'nothing from the playlist address');
+  assert.match(env.layer().textContent, /A lunchtime news special\./);
+  env.press('back');
+  assert.equal(env.router.overlay(), null, 'Back closes the dialog');
+  env.press('right');
+  const buttons = env.layer().findAll('ss-live__actions')[0].findAll('ss-button').map((b) => b.textContent);
+  assert.deepEqual(buttons, ['Watch', 'Add to favourites', 'TV guide', 'Update guide', 'AI info']);
+  env.press('right', 4);
+  assert.deepEqual(env.focused().filter((x) => x === 'AI info'), ['AI info']);
+  env.press('ok');
+  await sleep(20);
+  assert.equal(env.router.overlay(), 'ai-info', 'D6: reachable with arrows and OK');
+  assert.equal(calls.length, 2);
 });
 
 test('Live TV: category navigation, Back steps left then leaves', async () => {
@@ -297,6 +328,20 @@ test('Channel search with the app keyboard: name and number; no results; results
   goKey(kl.findIndex((x) => x.action === 'done')); env.press('ok');
   assert.deepEqual(rowNames(env), []);
   assert.match(env.layer().textContent, /No channel matches this search/);
+});
+
+test('Keyboard on a touch screen (Android): the hints say tap, not OK or TV keyboard', async () => {
+  const env = await setup({ ime: true, touch: true });
+  await openLive(env);
+  env.press('back');
+  env.press('up', 3);
+  env.press('ok'); // Search -> system keyboard dialog
+  assert.equal(env.router.overlay(), 'text-entry');
+  await sleep(5);
+  assert.match(env.layer().textContent, /Type with the keyboard\. Tap Done to save\./);
+  assert.equal(/TV keyboard/.test(env.layer().textContent), false);
+  env.press('back'); // leave the field
+  assert.match(env.layer().textContent, /Tap the field to type again\./);
 });
 
 test('Keyboard strategy: Samsung IME preferred, Back closes the IME first, Done/Cancel keys, password input, fallback keeps the text', async () => {

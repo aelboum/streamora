@@ -29,7 +29,8 @@ export function createTizenPlatform(win: PlatformWindow): Platform {
         platformVersion: platformVersion(),
         width: win.innerWidth,
         height: win.innerHeight,
-        userAgent: win.navigator.userAgent
+        userAgent: win.navigator.userAgent,
+        language: win.navigator.language || ''
       };
     },
     capabilities: function (): PlatformCapabilities {
@@ -47,6 +48,27 @@ export function createTizenPlatform(win: PlatformWindow): Platform {
         try { return fn ? Math.round(fn.call(api.systeminfo) / 1048576) : -1; } catch (e) { return -1; }
       };
       return { availableMB: mb(api.systeminfo.getAvailableMemory), totalMB: mb(api.systeminfo.getTotalMemory) };
+    },
+    storage: function () {
+      return new Promise(function (resolve) {
+        const si = api.systeminfo;
+        if (!si.getPropertyValue) { resolve([]); return; }
+        const mb = function (v: unknown): number { return typeof v === 'number' && v >= 0 ? Math.round(v / 1048576) : -1; };
+        try {
+          si.getPropertyValue('STORAGE', function (value: unknown) {
+            const raw = value ? (value as { units?: unknown }).units : null;
+            const units: unknown[] = raw instanceof Array ? raw : [];
+            const out: Array<{ type: string; totalMB: number; availableMB: number }> = [];
+            for (let i = 0; i < units.length; i++) {
+              const u = units[i] as { type?: unknown; capacity?: unknown; availableCapacity?: unknown };
+              out.push({ type: String(u.type || 'unknown'), totalMB: mb(u.capacity), availableMB: mb(u.availableCapacity) });
+            }
+            resolve(out);
+          }, function () { resolve([]); });
+        } catch (e) {
+          resolve([]);
+        }
+      });
     },
     exit: function () {
       api.application.getCurrentApplication().exit();

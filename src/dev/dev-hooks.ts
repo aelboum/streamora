@@ -8,6 +8,7 @@ import { runDeviceSelfTest } from './device-selftest.ts';
 import type { DevApp } from './device-selftest-stage4b.ts';
 import { createQrTestScreen, QR_TEST_SCREEN } from './qr-pairing/screen.ts';
 import { testServerUrl } from './qr-pairing/protocol.ts';
+import { runChannelCensus } from './channel-census.ts';
 
 export interface DevToolsContext {
   log: Logger;
@@ -28,7 +29,13 @@ export function installDevTools(ctx: DevToolsContext): void {
     ctx.log.info('dev log sink enabled', { build: ctx.build.mode, version: ctx.build.version });
     ctx.log.info('platform', { info: ctx.platform.info(), capabilities: ctx.platform.capabilities() });
     // Give start-up a moment, then exercise the platform adapters on the device.
-    setTimeout(function () { runDeviceSelfTest(ctx.platform, ctx.log, ctx.build.devSinkUrl, ctx.app); }, 1500);
+    setTimeout(function () {
+      runDeviceSelfTest(ctx.platform, ctx.log, ctx.build.devSinkUrl, ctx.app).then(function () {
+        // Phase 1b (EPG Cloud): channel census to the dev sink, once per start (read-only).
+        if (ctx.app) { return runChannelCensus(ctx.app, ctx.log, ctx.build.devSinkUrl, function () { return ctx.platform.xhrFactory(); }); }
+        return undefined;
+      });
+    }, 1500);
   }
 }
 

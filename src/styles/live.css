@@ -497,6 +497,8 @@ body.ss-playing #ss-root {
   background: {{color.glass2}};
   color: {{color.text}};
   font-size: 30px;
+  /* The field already shows the app's focus ring; the WebView's own outline drew a second one. */
+  outline: none;
 }
 
 /* Stage 10: channel list over the playing video (left panel, 9 pooled rows) and channel-number box. */
@@ -586,4 +588,39 @@ body.ss-playing #ss-root {
 
 .ss-numentry.is-hidden {
   display: none;
+}
+
+/* AI-08: AI info dialog (TV guide and Live TV). */
+.ss-dialog--aiinfo {
+  width: 1100px;
+}
+
+.ss-aiinfo__prog {
+  font-size: 34px;
+  font-weight: 600;
+  line-height: 44px;
+  color: {{color.text}};
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ss-aiinfo__when {
+  margin: 4px 0 24px;
+  font-size: 24px;
+}
+
+.ss-aiinfo__text {
+  min-height: 72px;
+  max-height: 432px;
+  overflow: hidden;
+  font-size: 28px;
+  line-height: 40px;
+  color: {{color.textBody}};
+}
+
+.ss-aiinfo__meta {
+  margin: 16px 0 28px;
+  font-size: 20px;
+  line-height: 28px;
 }

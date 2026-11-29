@@ -1,6 +1,6 @@
 // AI tasks (AI-02 multi-provider): what each app feature needs from a model. Routing only offers
 // provider/model pairs whose declared capabilities cover the task. `implemented` says whether the
-// feature that runs the task exists yet; in AI-02 none does (routing is prepared, not used).
+// feature that runs the task exists yet (AI-08: the two EPG tasks; the others are prepared only).
 import type { AiCapability, AiTask } from './types.ts';
 
 export interface AiTaskSpec {
@@ -11,15 +11,15 @@ export interface AiTaskSpec {
   requires: AiCapability;
   /** The task asks for structured JSON output (needs text.json as well). */
   json: boolean;
-  /** Feature exists in this build (false for every task in AI-02). */
+  /** Feature exists in this build (AI-08: epg.enrich and epg.summary). */
   implemented: boolean;
   /** Later stage that implements it (AI roadmap). */
   stage: string;
 }
 
 export const AI_TASKS: AiTaskSpec[] = [
-  { task: 'epg.enrich', labelKey: 'ai.task.epg.enrich', requires: 'text.generate', json: true, implemented: false, stage: 'AI-08' },
-  { task: 'epg.summary', labelKey: 'ai.task.epg.summary', requires: 'text.generate', json: false, implemented: false, stage: 'AI-08' },
+  { task: 'epg.enrich', labelKey: 'ai.task.epg.enrich', requires: 'text.generate', json: false, implemented: true, stage: 'AI-08' },
+  { task: 'epg.summary', labelKey: 'ai.task.epg.summary', requires: 'text.generate', json: false, implemented: true, stage: 'AI-08' },
   { task: 'search', labelKey: 'ai.task.search', requires: 'text.generate', json: true, implemented: false, stage: 'AI-09' },
   { task: 'subtitle.translate', labelKey: 'ai.task.subtitle.translate', requires: 'text.generate', json: true, implemented: false, stage: 'AI-05' },
   { task: 'subtitle.generate', labelKey: 'ai.task.subtitle.generate', requires: 'audio.transcribe', json: false, implemented: false, stage: 'AI-03' },

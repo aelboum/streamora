@@ -171,6 +171,8 @@ export interface CategoryEditor {
   row(i: number): EditorRow;
   hiddenCount(): number;
   toggle(i: number): void;
+  /** G: hides (true) or shows (false) every listed category. */
+  setAll(hide: boolean): void;
   /** Moves row i one place up (-1) or down (+1); returns its new row. */
   move(i: number, delta: number): number;
   prefs(): CategoryPrefs;
@@ -228,6 +230,14 @@ export function createCategoryEditor(provider: HasId[], listed: number[], saved:
       } else {
         hidden[k] = true;
         hiddenIds.push(id);
+      }
+    },
+    setAll: function (hide) {
+      for (let i = 0; i < view.length; i++) {
+        const id = order[view[i]];
+        const k = 'k' + id;
+        if (hide && !hidden[k]) { hidden[k] = true; hiddenIds.push(id); }
+        if (!hide && hidden[k]) { delete hidden[k]; hiddenIds.splice(hiddenIds.indexOf(id), 1); }
       }
     },
     move: function (i, delta) {

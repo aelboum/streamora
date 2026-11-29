@@ -119,6 +119,7 @@ import type { DiagLog } from '../storage/diag-log.ts';
 import { registerLiveScreens, textOpener } from '../screens/live-screens.ts';
 import { createLiveKeyboardOverlay, LIVE_KEYBOARD, openLiveText } from '../screens/live-keyboard-overlay.ts';
 import type { LiveKeyboardParams, OpenLiveText } from '../screens/live-keyboard-overlay.ts';
+import { uiLanguage } from '../i18n/languages.ts';
 import type { TextInputState } from '../screens/text-entry-overlay.ts';
 
 export interface AppDeps {
@@ -625,7 +626,9 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
         memoryMB: ctx.memory.freeMB,
         minFreeMB: ctx.memory.workFloorMB,
         // Live search: the typing pause uses the app's timers.
-        setTimer: tm.setTimer, clearTimer: tm.clearTimer
+        setTimer: tm.setTimer, clearTimer: tm.clearTimer,
+        // AI-09-D: "Ask AI" (only the typed request is sent; off until AI is set up and consented).
+        ai: ctx.ai, lang: uiLanguage(t), now: now
       }, nav, sp && typeof sp.query === 'string' ? sp.query : '');
     });
     // S1: About screen (read-only): the Settings About rows plus the font licences.

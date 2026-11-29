@@ -190,13 +190,17 @@ test('bounded cost: 2,000 parses well under a second on the PC (one pass, ≤ 30
   assert.ok(Date.now() - t0 < 1000, 'took ' + (Date.now() - t0) + ' ms');
 });
 
-test('existing search is unchanged: no existing module imports the parser or the intent', () => {
-  // The AI-09-C1 request rows were taken out of the search screen again (natural-language search
-  // comes with AI, AI-09-D); the parser and planner stay unused by the app until then.
+test('the local parser stays out of the app; AI-09-D uses the intent only for the AI search', () => {
+  // AI-09-D: the search screen reads AI answers as SearchIntents (search-intent.ts); the local
+  // parser (search-parser.ts) is not used by the app, and the lists / channel index know neither.
   for (const f of ['src/screens/search-screen.ts', 'src/content/vod-pages.ts', 'src/content/channel-index.ts', 'src/app/bootstrap.ts', 'src/ai/tasks.ts', 'src/ai/ai-manager.ts']) {
     const src = readFileSync(new URL('../../' + f, import.meta.url), 'utf8');
-    assert.equal(/search-parser|search-intent/.test(src), false, f);
+    assert.equal(/search-parser/.test(src), false, f);
+  }
+  for (const f of ['src/content/vod-pages.ts', 'src/content/channel-index.ts', 'src/ai/ai-manager.ts']) {
+    const src = readFileSync(new URL('../../' + f, import.meta.url), 'utf8');
+    assert.equal(/search-intent/.test(src), false, f);
   }
   const tasks = readFileSync(new URL('../../src/ai/tasks.ts', import.meta.url), 'utf8');
-  assert.match(tasks, /task: 'search'.*implemented: false.*stage: 'AI-09'/, 'the AI search task is still not implemented (Phase D)');
+  assert.match(tasks, /task: 'search'.*json: true, implemented: true.*stage: 'AI-09'/, 'AI-09-D: the AI search task is implemented (JSON)');
 });

@@ -671,6 +671,10 @@
 }
 .ss-skb__key--action { font-size: 15px; line-height: 18px; padding-top: 14px; }
 .ss-skb__key.is-focused { background: #EEF2F8; color: {{color.bg}}; box-shadow: {{ring}}; }
+/* AI-09-D: the wide "Ask AI" key (eighth row) and the hints for rows above / below the three shown. */
+.ss-skb__key--ai { width: 496px; font-size: 22px; line-height: 64px; padding-top: 0; background: rgba(79, 168, 255, 0.18); }
+.ss-srch__more { margin-top: 12px; font-size: 22px; line-height: 30px; color: {{color.textTertiary}}; }
+.ss-srch__ai { margin-top: 4px; color: {{color.textTertiary}}; }
 
 /* Live keyboard panel (Movies / Series / Live TV search): over the category column, the results
    beside it stay visible and update while typing. */

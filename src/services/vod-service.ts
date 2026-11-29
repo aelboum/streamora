@@ -234,7 +234,7 @@ export function createVodService(o: VodServiceOptions): VodService {
         }
         return c.seriesList(function (s) {
           const ci = cat >= 0 ? cat : w.addCategory(s.categoryId || VOD_UNCATEGORISED, '', false);
-          w.addItem(ci, { id: s.seriesId, name: s.name, image: s.cover, year: s.year, rating: s.rating, ext: '', genre: s.genre, adult: false });
+          w.addItem(ci, { id: s.seriesId, name: s.name, image: s.cover, year: s.year, rating: s.rating, ext: '', genre: s.genre, adult: false, cast: s.cast });
           progress();
         }, categoryId);
       }

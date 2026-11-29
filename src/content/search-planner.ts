@@ -197,7 +197,17 @@ export function needsNameSearch(view: PlannerView, intent: SearchIntent): boolea
  * rating. Item pages go through the view's own caches (at most 8 pages + the hot items).
  */
 export function runRequest(view: PlannerView, intent: SearchIntent, cancelled: () => boolean, onJob?: (job: { cancel(): void }) => void): Promise<RequestResult> {
-  const pick = pickCategories(view.categories, intent);
+  let pick = pickCategories(view.categories, intent);
+  // "Latest movies" (only newest, no category / title words): the provider's "new" categories, each
+  // with an equal share of the candidate limit (one large "NEW ADDED" must not hide the others).
+  let perCategory = REQUEST_CANDIDATES_MAX;
+  if (!pick.wanted && !intent.words.length && intent.sort === 'newest') {
+    const ids = newestCategoryIds(view.categories);
+    if (ids.length) {
+      pick = { ids: ids, unmatched: [], wanted: true };
+      perCategory = Math.ceil(REQUEST_CANDIDATES_MAX / ids.length);
+    }
+  }
   const res: RequestResult = { hits: [], pick: pick, capped: false, total: 0, unread: 0, matched: 0, needsNarrowing: false, examined: 0, usedNameSearch: false };
   let candidates: Promise<number[]>;
   if (pick.wanted) {
@@ -207,14 +217,15 @@ export function runRequest(view: PlannerView, intent: SearchIntent, cancelled: (
     for (let i = 0; i < pick.ids.length; i++) {
       const ref = view.byCategory(pick.ids[i]);
       res.total += ref.length; // categories are disjoint runs
-      for (let j = 0; j < ref.length && !res.capped; j++) {
+      for (let j = 0; j < ref.length && j < perCategory && list.length < REQUEST_CANDIDATES_MAX; j++) {
         const p = ref.at(j);
         if (seen['p' + p]) { continue; }
-        if (list.length >= REQUEST_CANDIDATES_MAX) { res.capped = true; break; }
         seen['p' + p] = true;
         list.push(p);
       }
     }
+    // Fewer candidates than titles in the chosen categories: a partial check (always reported).
+    if (list.length < res.total) { res.capped = true; }
     candidates = Promise.resolve(list);
   } else if (intent.words.length) {
     res.usedNameSearch = true;
@@ -258,14 +269,42 @@ export function runRequest(view: PlannerView, intent: SearchIntent, cancelled: (
   }, function () { return res; });
 }
 
-/** newest / year: newest first (unknown years last); rating: best first; else provider order. */
+/**
+ * newest: most recently added first (the provider's "added" date), then newest year; rating: best
+ * first; else provider order. Unknown dates / years / ratings last.
+ */
 export function sortHits(hits: RequestHit[], intent: SearchIntent): void {
   if (intent.sort !== 'newest' && intent.sort !== 'rating') { hits.sort(function (a, b) { return a.pos - b.pos; }); return; }
   hits.sort(function (a, b) {
+    if (intent.sort === 'newest') {
+      const da = a.item.added || -1;
+      const db = b.item.added || -1;
+      if (da !== db) { return db - da; }
+    }
     const ka = intent.sort === 'rating' ? (a.item.rating || -1) : (a.item.year || -1);
     const kb = intent.sort === 'rating' ? (b.item.rating || -1) : (b.item.year || -1);
     return kb !== ka ? kb - ka : a.pos - b.pos;
   });
+}
+
+// "New" categories, verified against the provider's names (2026-11-29): "NEW ADDED [EN]",
+// "RÉCEMMENT AJOUTER [FR]", "NUEVO 2024/2026 [ES]", "افلام جديدة", "SRS - NEW ADDED [EN]".
+const NEW_WORDS: Record<string, boolean> = { 'new': true, 'nouveau': true, 'nouveaux': true, 'recemment': true, 'nuevo': true, 'nuevos': true, 'nieuw': true, 'nieuwe': true, 'neu': true, 'neue': true };
+const NEW_AR = 'جديد';
+
+/** The non-adult categories whose name marks new / recently added titles. */
+export function newestCategoryIds(categories: Category[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < categories.length; i++) {
+    const c = categories[i];
+    if (c.adult) { continue; }
+    const raw = String(c.name || '');
+    const words = foldAccents(raw.toLowerCase()).split(/[^a-z0-9]+/);
+    let hit = raw.indexOf(NEW_AR) >= 0;
+    for (let j = 0; j < words.length && !hit; j++) { if (NEW_WORDS[words[j]] === true) { hit = true; } }
+    if (hit) { out.push(c.id); }
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------- guide

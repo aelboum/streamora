@@ -6,13 +6,16 @@
 import type { Translate } from '../i18n/strings.ts';
 import { h } from '../utils/dom.ts';
 
-export type SearchKeyAction = 'char' | 'space' | 'backspace' | 'clear' | 'tv';
+export type SearchKeyAction = 'char' | 'space' | 'backspace' | 'clear' | 'tv' | 'ai';
 export interface SearchKey { label: string; action: SearchKeyAction; text?: string }
 
 export const SEARCH_KB_COLUMNS = 6;
 
-/** a–z, 0–9, then space, delete, clear, apostrophe, hyphen and "TV keyboard" (7 rows of 6). */
-export function searchKeyLayout(t: Translate): SearchKey[] {
+/**
+ * a–z, 0–9, then space, delete, clear, apostrophe, hyphen and "TV keyboard" (7 rows of 6);
+ * with `ai` (AI-09-D) an eighth row holds one wide "Ask AI" key.
+ */
+export function searchKeyLayout(t: Translate, opts?: { ai?: boolean }): SearchKey[] {
   const keys: SearchKey[] = [];
   const chars = 'abcdefghijklmnopqrstuvwxyz1234567890';
   for (let i = 0; i < chars.length; i++) { keys.push({ label: chars.charAt(i), action: 'char', text: chars.charAt(i) }); }
@@ -22,6 +25,7 @@ export function searchKeyLayout(t: Translate): SearchKey[] {
   keys.push({ label: '\'', action: 'char', text: '\'' });
   keys.push({ label: '-', action: 'char', text: '-' });
   keys.push({ label: t('search.kb.tv'), action: 'tv' });
+  if (opts && opts.ai) { keys.push({ label: t('search.kb.ai'), action: 'ai' }); }
   return keys;
 }
 
@@ -37,12 +41,13 @@ export interface SearchKeyboard {
   current(): SearchKey;
 }
 
-export function createSearchKeyboard(doc: Document, t: Translate): SearchKeyboard {
-  const keys = searchKeyLayout(t);
+export function createSearchKeyboard(doc: Document, t: Translate, opts?: { ai?: boolean }): SearchKeyboard {
+  const keys = searchKeyLayout(t, opts);
   const els: HTMLElement[] = [];
   const grid = h(doc, 'div', { className: 'ss-skb' });
   function cls(i: number): string {
-    return 'ss-skb__key' + (keys[i].action === 'char' ? '' : ' ss-skb__key--action') + (focused && i === at ? ' is-focused' : '');
+    const a = keys[i].action;
+    return 'ss-skb__key' + (a === 'char' ? '' : ' ss-skb__key--action') + (a === 'ai' ? ' ss-skb__key--ai' : '') + (focused && i === at ? ' is-focused' : '');
   }
   let at = 0;
   let focused = false;
@@ -68,7 +73,8 @@ export function createSearchKeyboard(doc: Document, t: Translate): SearchKeyboar
       if (dir === 'left') { if (col === 0) { return 'left'; } next = at - 1; }
       if (dir === 'right') { if (col === SEARCH_KB_COLUMNS - 1 || at === keys.length - 1) { return 'right'; } next = at + 1; }
       if (dir === 'up') { if (row === 0) { return 'up'; } next = at - SEARCH_KB_COLUMNS; }
-      if (dir === 'down') { if (row === lastRow || at + SEARCH_KB_COLUMNS >= keys.length) { return 'down'; } next = at + SEARCH_KB_COLUMNS; }
+      // A short last row (the wide "Ask AI" key): ▼ from any key of the row above lands on it.
+      if (dir === 'down') { if (row === lastRow) { return 'down'; } next = Math.min(at + SEARCH_KB_COLUMNS, keys.length - 1); }
       at = next;
       paint();
       return null;

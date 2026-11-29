@@ -20,7 +20,7 @@ export interface AiTaskSpec {
 export const AI_TASKS: AiTaskSpec[] = [
   { task: 'epg.enrich', labelKey: 'ai.task.epg.enrich', requires: 'text.generate', json: false, implemented: true, stage: 'AI-08' },
   { task: 'epg.summary', labelKey: 'ai.task.epg.summary', requires: 'text.generate', json: false, implemented: true, stage: 'AI-08' },
-  { task: 'search', labelKey: 'ai.task.search', requires: 'text.generate', json: true, implemented: false, stage: 'AI-09' },
+  { task: 'search', labelKey: 'ai.task.search', requires: 'text.generate', json: true, implemented: true, stage: 'AI-09' },
   { task: 'subtitle.translate', labelKey: 'ai.task.subtitle.translate', requires: 'text.generate', json: true, implemented: false, stage: 'AI-05' },
   { task: 'subtitle.generate', labelKey: 'ai.task.subtitle.generate', requires: 'audio.transcribe', json: false, implemented: false, stage: 'AI-03' },
   { task: 'speech.live', labelKey: 'ai.task.speech.live', requires: 'audio.transcribe.stream', json: false, implemented: false, stage: 'AI-04' },

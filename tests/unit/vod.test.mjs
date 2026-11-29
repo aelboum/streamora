@@ -68,7 +68,9 @@ test('movie list entries: tolerant typing, ratings, years, extensions, unsafe im
 
 test('series list entries and vod info: missing fields become empty, never errors', () => {
   const s = SERIES.map(parseSeries);
-  assert.deepEqual(s[0], { seriesId: '7001', name: 'City Lights', cover: 'http://img.example.org/covers/7001.jpg', categoryId: '20', rating: 8.1, year: 2018, genre: 'Drama, Crime', updated: 1700000000 });
+  // 2026-11-29: the series list's cast is kept (empty when the list has none) for the actor search.
+  assert.deepEqual(s[0], { seriesId: '7001', name: 'City Lights', cover: 'http://img.example.org/covers/7001.jpg', categoryId: '20', rating: 8.1, year: 2018, genre: 'Drama, Crime', updated: 1700000000, cast: '' });
+  assert.equal(parseSeries({ series_id: 9, name: 'X', cast: 'Omar Sy, Ludivine Sagnier' }).cast, 'Omar Sy, Ludivine Sagnier');
   assert.deepEqual([s[1].cover, s[1].rating, s[1].year, s[1].genre], ['', null, null, '']);
   assert.equal(s[5], null);
   const v = parseVodInfo(VOD_INFO[5001]);

@@ -20,7 +20,7 @@ export type CatalogueSection = 'meta' | 'live' | 'livev' | 'movie' | 'series' | 
 const SECTIONS: CatalogueSection[] = ['meta', 'live', 'livev', 'movie', 'series', 'epg'];
 const PLAYLIST_ID_RE = /^[a-z0-9]{1,32}$/;
 // Section files cat.<pl>.<section>.json and (Stage 6.1) page files cat.<pl>.<section>.<gen>-<i|n><n>.json.
-const FILE_RE = /^cat\.([a-z0-9]{1,32})\.(meta|live|livev|movie|series|epg)(?:\.([a-z0-9]{1,16})-([in])([0-9]{1,5}))?\.json(\.tmp)?$/;
+const FILE_RE = /^cat\.([a-z0-9]{1,32})\.(meta|live|livev|movie|series|epg)(?:\.([a-z0-9]{1,16})-([inc])([0-9]{1,5}))?\.json(\.tmp)?$/;
 const GEN_RE = /^[a-z0-9]{1,16}$/;
 
 /** Sections stored in pages (Stage 6.1, index-only movie/series catalogues). */
@@ -53,8 +53,8 @@ export interface CatalogueStore {
   save(playlistId: string, section: CatalogueSection, data: unknown, options?: SaveOptions): Promise<SaveResult>;
   load<T>(playlistId: string, section: CatalogueSection, validate: (x: unknown) => x is T): Promise<LoadResult<T>>;
   /** Stage 6.1: one page of a paged section ('i' items, 'n' search names) of generation `gen`. */
-  savePage(playlistId: string, section: VodPageSection, gen: string, kind: 'i' | 'n', n: number, data: unknown): Promise<SaveResult>;
-  loadPage<T>(playlistId: string, section: VodPageSection, gen: string, kind: 'i' | 'n', n: number, validate: (x: unknown) => x is T): Promise<LoadResult<T>>;
+  savePage(playlistId: string, section: VodPageSection, gen: string, kind: VodPageKind, n: number, data: unknown): Promise<SaveResult>;
+  loadPage<T>(playlistId: string, section: VodPageSection, gen: string, kind: VodPageKind, n: number, validate: (x: unknown) => x is T): Promise<LoadResult<T>>;
   /** Removes the section's page files of every generation except `keepGen` (null: all). */
   removePages(playlistId: string, section: VodPageSection, keepGen: string | null): Promise<number>;
   /** Deletes every section of one playlist (and its page files). Resolves the number of files removed. */
@@ -81,9 +81,12 @@ export function catalogueFileName(playlistId: string, section: CatalogueSection)
   return 'cat.' + playlistId + '.' + section + '.json';
 }
 
-export function pageFileName(playlistId: string, section: VodPageSection, gen: string, kind: 'i' | 'n', n: number): string {
+/** Page kinds: item rows, search names, and (series, 2026-11-29) cast lines for the actor search. */
+export type VodPageKind = 'i' | 'n' | 'c';
+
+export function pageFileName(playlistId: string, section: VodPageSection, gen: string, kind: VodPageKind, n: number): string {
   if (!PLAYLIST_ID_RE.test(playlistId) || (section !== 'movie' && section !== 'series') || !GEN_RE.test(gen) ||
-      (kind !== 'i' && kind !== 'n') || !(n >= 0 && n < 100000 && Math.floor(n) === n)) {
+      (kind !== 'i' && kind !== 'n' && kind !== 'c') || !(n >= 0 && n < 100000 && Math.floor(n) === n)) {
     throw new Error('invalid page');
   }
   return 'cat.' + playlistId + '.' + section + '.' + gen + '-' + kind + n + '.json';
@@ -266,7 +269,7 @@ export function createCatalogueStore(files: FileStore, limits: CatalogueLimits, 
       return saveAs(name, playlistId, section + '.' + gen + '-' + kind + n, data);
     },
 
-    loadPage: function <T>(playlistId: string, section: VodPageSection, gen: string, kind: 'i' | 'n', n: number, validate: (x: unknown) => x is T): Promise<LoadResult<T>> {
+    loadPage: function <T>(playlistId: string, section: VodPageSection, gen: string, kind: VodPageKind, n: number, validate: (x: unknown) => x is T): Promise<LoadResult<T>> {
       let name: string;
       try { name = pageFileName(playlistId, section, gen, kind, n); } catch (e) { return Promise.reject(e); }
       return loadAs(name, playlistId, section + '.' + gen + '-' + kind + n, validate);

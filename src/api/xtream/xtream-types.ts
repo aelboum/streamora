@@ -254,6 +254,8 @@ export interface XtreamSeries {
   genre: string;
   /** epoch seconds (last_modified), null when unknown. */
   updated: number | null;
+  /** Comma-separated cast from the list ('' when none). */
+  cast: string;
 }
 export interface XtreamMediaInfo {
   name: string;
@@ -402,7 +404,9 @@ export function parseSeries(x: unknown): XtreamSeries | null {
   return {
     seriesId: id, name: name, cover: imageUrl(r.cover), categoryId: catOf(r),
     rating: toRating(r.rating, r.rating_5based), year: toYear([r.year, r.releaseDate, r.release_date, name]),
-    genre: str(r.genre, 120), updated: upd !== null && upd > 0 ? upd : null
+    genre: str(r.genre, 120), updated: upd !== null && upd > 0 ? upd : null,
+    // 2026-11-29: the series list carries the cast; kept for the actor search (cast pages).
+    cast: str(r.cast, 300)
   };
 }
 

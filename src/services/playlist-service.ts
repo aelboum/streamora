@@ -44,7 +44,7 @@ import type { SecretStore, PlaylistSecret } from '../storage/secret-store.ts';
 import type { HttpClient } from '../api/http-client.ts';
 import type { RetryPolicy, RetryTimers } from '../api/retry.ts';
 import { checkUrl } from '../api/url.ts';
-import { buildXtreamStreamUrl, buildXtreamXmltvUrl, createXtreamClient, normalizeXtreamServer, validCredentials } from '../api/xtream/xtream-client.ts';
+import { buildXtreamStreamUrl, buildXtreamTimeshiftUrl, buildXtreamXmltvUrl, createXtreamClient, normalizeXtreamServer, validCredentials } from '../api/xtream/xtream-client.ts';
 import type { XtreamClient } from '../api/xtream/xtream-client.ts';
 import type { Logger } from '../utils/log.ts';
 import type {
@@ -54,8 +54,10 @@ import { isPlaylistDef, isPlaylistId, isPlaylistList } from '../models/content.t
 import { importM3u } from '../content/m3u-source.ts';
 import { importXtream } from '../content/xtream-source.ts';
 import type { ImportHandle, ImportProgress, ImportResult, SourceImport } from '../content/import-types.ts';
-import { decodeLive, isLivePayload } from '../content/catalogue-codec.ts';
-import { credentialsFromUrl, resolveTemplate } from '../content/credential-template.ts';
+import { decodeLive, filterLive, hiddenSignature, isLivePayload, isLiveViewPayload } from '../content/catalogue-codec.ts';
+import type { LivePayload } from '../content/catalogue-codec.ts';
+import { createCategoryPrefsStore } from '../content/category-prefs.ts';
+import { credentialsFromUrl, resolveTemplate, xtreamFromLink } from '../content/credential-template.ts';
 import type { PlaylistCredentials } from '../content/credential-template.ts';
 import { cleanText } from '../content/text.ts';
 
@@ -267,6 +269,8 @@ export interface PlaylistService {
   removeAll(): Promise<void>;
   /** Xtream short EPG for one channel (Xtream references only; credentials stay inside the service). */
   shortEpg(id: string, channel: Channel, limit: number): Promise<Programme[] | null>;
+  /** L: the panel's full guide for one channel (get_simple_data_table); null when not available. */
+  epgTable?(id: string, channel: Channel): Promise<Programme[] | null>;
   /**
    * Stage 6: an Xtream API client for an Xtream playlist (null otherwise or without credentials),
    * for the movie/series service. The client holds the credentials internally; callers never see them.
@@ -410,15 +414,54 @@ export function createPlaylistService(o: PlaylistServiceOptions): PlaylistServic
     watchMemory();
   }
 
+  /** F: hidden Live TV categories of this playlist (Manage categories). */
+  const catPrefs = createCategoryPrefsStore(o.kv);
+  function hiddenOf(id: string): string[] { return catPrefs.get(id, 'live').hidden; }
+  /** Cache key: the full list's checksum plus the hidden set (another hidden set = other data). */
+  function viewKey(liveHash: string, hs: string): string { return hs ? liveHash + '|' + hs : liveHash; }
+
+  /**
+   * F: with hidden categories, only the visible channels are read ('livev'). The view is made
+   * from the full list ('live') once, when it is missing or belongs to another list or hidden set,
+   * and kept for the next start. Without hidden categories the full list is read, as before.
+   */
+  function loadVisible(id: string, m: CatalogueMeta, hidden: string[], hs: string): Promise<LiveLoad & { key?: string; chars?: number }> {
+    return o.catalogue.load(id, 'livev', isLiveViewPayload).then(function (v): LiveLoad | Promise<LiveLoad> {
+      if (v.status === 'ok' && v.data.src === m.liveHash && v.data.hs === hs) {
+        const cat = decodeLive(v.data);
+        if (cat) { return { status: 'ok', catalogue: cat, meta: m, ms: 0, chars: v.chars } as LiveLoad; }
+      }
+      return o.catalogue.load(id, 'live', isLivePayload).then(function (l): LiveLoad | Promise<LiveLoad> {
+        if (l.status === 'missing') { return { status: 'inconsistent', reason: 'channel list missing' }; }
+        if (l.status === 'error') { return { status: 'error', message: l.message }; }
+        if (l.status === 'corrupt') { return { status: 'corrupt', reason: l.reason }; }
+        if (l.checksum !== m.liveHash) { return { status: 'inconsistent', reason: 'channel list belongs to an interrupted import' }; }
+        // Only the visible rows are decoded (and so checked): the hidden ones never become objects.
+        const view = filterLive(l.data, hidden, m.liveHash);
+        const cat = decodeLive(view);
+        if (!cat) { return { status: 'corrupt', reason: 'malformed channel rows' }; }
+        log.info('live view made', { id: id, channels: view.r.length, of: l.data.r.length, hidden: hidden.length });
+        // Saved for the next start; a failed save only means it is made again next time.
+        return o.catalogue.save(id, 'livev', view).then(function (s) {
+          return { status: 'ok', catalogue: cat, meta: m, ms: 0, chars: s.ok ? s.chars : Math.round(l.chars * view.r.length / Math.max(1, l.data.r.length)) } as LiveLoad;
+        }, function () {
+          return { status: 'ok', catalogue: cat, meta: m, ms: 0, chars: l.chars } as LiveLoad;
+        });
+      });
+    });
+  }
+
   function loadLiveFromFiles(id: string): Promise<LiveLoad> {
     const t0 = o.now();
     const gen0 = cacheGen;
+    const hidden = hiddenOf(id);
+    const hs = hiddenSignature(hidden);
     return o.catalogue.load<CatalogueMeta>(id, 'meta', isCatalogueMeta).then(function (m): LiveLoad | Promise<LiveLoad> {
       if (m.status === 'error') {
         return { status: 'error', message: m.message };
       }
       // Stage 9: a cached copy whose checksum the stored metadata still names is the same data.
-      if (cached && cached.id === id && m.status === 'ok' && m.data.liveHash === cached.hash) {
+      if (cached && cached.id === id && m.status === 'ok' && viewKey(m.data.liveHash, hs) === cached.hash) {
         if (memoryLow()) {
           releaseCache('low-memory');
         } else {
@@ -429,6 +472,14 @@ export function createPlaylistService(o: PlaylistServiceOptions): PlaylistServic
         releaseCache(m.status === 'ok' ? 'changed' : 'metadata-missing');
       }
       if (lc) { cacheStats.misses++; }
+      if (hs && m.status === 'ok') {
+        const meta = m.data;
+        return loadVisible(id, meta, hidden, hs).then(function (r): LiveLoad {
+          if (r.status !== 'ok') { return r; }
+          if (gen0 === cacheGen && readActive() === id) { keepInCache(id, viewKey(meta.liveHash, hs), r.chars || 0, r.catalogue); }
+          return { status: 'ok', catalogue: r.catalogue, meta: meta, ms: o.now() - t0 };
+        });
+      }
       return o.catalogue.load(id, 'live', isLivePayload).then(function (l): LiveLoad {
         if (l.status === 'missing' && m.status === 'missing') {
           return { status: 'missing' };
@@ -752,14 +803,26 @@ export function createPlaylistService(o: PlaylistServiceOptions): PlaylistServic
     return { ok: true, server: s.origin, secret: { kind: 'xtream', username: cred.username, password: cred.password } };
   }
 
-  /** null = none given; false = invalid. */
+  /** null = none given; false = invalid. EPG-2: up to 8 addresses separated by spaces or new lines,
+   *  each one checked; stored as one string, single spaces between. */
   function validEpg(u: string | undefined | null): string | null | false {
     const t = trim(u);
     if (!t) {
       return null;
     }
-    const c = checkUrl(t, { kind: 'userSource' });
-    return c.ok ? c.href : false;
+    const parts = t.split(/\s+/);
+    if (parts.length > 8) {
+      return false;
+    }
+    const out: string[] = [];
+    for (let i = 0; i < parts.length; i++) {
+      const c = checkUrl(parts[i], { kind: 'userSource' });
+      if (!c.ok) {
+        return false;
+      }
+      if (out.indexOf(c.href) < 0) { out.push(c.href); }
+    }
+    return out.join(' ');
   }
 
   function newId(): string {
@@ -821,15 +884,21 @@ export function createPlaylistService(o: PlaylistServiceOptions): PlaylistServic
         v: 1, importId: at.toString(36), importedAt: at, kind: def.kind, counts: data.counts,
         categories: data.categories, epg: data.epg, liveHash: saved.checksum, warnings: data.warnings.slice(0, 20)
       };
-      return o.catalogue.save(id, 'meta', meta).then(function (m): RefreshResult {
+      return o.catalogue.save(id, 'meta', meta).then(function (m): RefreshResult | Promise<RefreshResult> {
         if (!m.ok) {
           return { ok: false, code: 'storage', message: m.message };
         }
-        return {
+        // F: with hidden categories the visible part is written now, so the next start reads only
+        // that (otherwise it is made from the full list on the first open).
+        const hidden = hiddenOf(id);
+        const viewSaved: Promise<unknown> = hidden.length
+          ? o.catalogue.save(id, 'livev', filterLive(data.payload as LivePayload, hidden, saved.checksum)).then(null, function () { return null; })
+          : Promise.resolve(null);
+        return viewSaved.then(function (): RefreshResult { return {
           ok: true, counts: data.counts, categories: data.categories, unchanged: saved.unchanged,
           overBudget: saved.overBudget, warnings: data.warnings, ms: o.now() - t0,
           fetchMs: tFetched - t0, storeMs: o.now() - tFetched
-        };
+        }; });
       });
     });
   }
@@ -1239,9 +1308,11 @@ export function createPlaylistService(o: PlaylistServiceOptions): PlaylistServic
           if (!cred) {
             return null;
           }
-          ext = ref.ext || (ref.type === 'live' ? def.liveFormat : 'mp4');
+          ext = ref.shift ? 'ts' : ref.ext || (ref.type === 'live' ? def.liveFormat : 'mp4');
           try {
-            url = buildXtreamStreamUrl(def.server, cred, ref.type, ref.id, ext);
+            url = ref.shift && ref.type === 'live'
+              ? buildXtreamTimeshiftUrl(def.server, cred, ref.id, ref.shift.start, ref.shift.durMin)
+              : buildXtreamStreamUrl(def.server, cred, ref.type, ref.id, ext);
           } catch (e) {
             return null;
           }
@@ -1256,7 +1327,8 @@ export function createPlaylistService(o: PlaylistServiceOptions): PlaylistServic
         if (!url) {
           return null;
         }
-        const src: PlaybackSource = { url: url, type: streamType(ext), live: ref.kind === 'url' || ref.type === 'live' };
+        // Catch-up is a recording of a past programme: not live (it can be paused and has an end).
+        const src: PlaybackSource = { url: url, type: streamType(ext), live: ref.kind === 'url' || (ref.type === 'live' && !ref.shift) };
         if (channel.userAgent) { src.userAgent = channel.userAgent; }
         if (channel.referrer) { src.referrer = channel.referrer; }
         return src;
@@ -1268,15 +1340,19 @@ export function createPlaylistService(o: PlaylistServiceOptions): PlaylistServic
       if (!def) {
         return Promise.resolve<EpgSource[]>([]);
       }
+      // EPG-2: the user's guide addresses come after the provider's guides and fill the channels
+      // those leave without data (they used to replace the provider's guide).
+      const extra: EpgSource[] = [];
       if (def.epgUrl) {
-        return Promise.resolve<EpgSource[]>([{ kind: 'xmltv', url: def.epgUrl }]);
+        const us = def.epgUrl.split(' ');
+        for (let u = 0; u < us.length; u++) { if (us[u]) { extra.push({ kind: 'xmltv', url: us[u] }); } }
       }
       return Promise.all([loadMeta(id), o.secrets.get(id).then(null, function () { return null; })]).then(function (r) {
         const meta = r[0];
         const secret = r[1];
         const out: EpgSource[] = [];
         if (!meta) {
-          return out;
+          return extra;
         }
         const cred = secret ? credentialsFor(def, secret) : null;
         for (let i = 0; i < meta.epg.length; i++) {
@@ -1292,8 +1368,19 @@ export function createPlaylistService(o: PlaylistServiceOptions): PlaylistServic
             if (u) { out.push({ kind: 'xmltv', url: u }); }
           }
         }
-        return out;
-      });
+        // EPG-3: an M3U from an Xtream panel (…/get.php?username=…) without the panel's guide in its
+        // header: add the panel's XMLTV export, which matches the panel's own tvg-ids.
+        if (def.kind === 'm3u' && secret && secret.kind === 'm3u' && cred) {
+          const x = xtreamFromLink(secret.url);
+          if (x) {
+            const panel = buildXtreamXmltvUrl(x.server, cred);
+            let have = false;
+            for (let k = 0; k < out.length; k++) { if (out[k].kind === 'xmltv' && (out[k] as { url: string }).url.indexOf('/xmltv.php') >= 0) { have = true; } }
+            if (!have) { out.unshift({ kind: 'xmltv', url: panel }); }
+          }
+        }
+        return out.concat(extra);
+      }).then(null, function () { return extra; });
     },
 
     shortEpg: function (id, channel, limit) {
@@ -1315,7 +1402,8 @@ export function createPlaylistService(o: PlaylistServiceOptions): PlaylistServic
           },
           retry: { attempts: 1, delaysMs: [] }, timers: o.timers
         });
-        return client.shortEpg(ref.id, limit).result.then(function (r): Programme[] | null {
+        // limit 0 (L): the whole table the panel holds for this channel.
+        return (limit > 0 ? client.shortEpg(ref.id, limit) : client.epgTable(ref.id)).result.then(function (r): Programme[] | null {
           if (!r.ok) {
             return null;
           }
@@ -1330,6 +1418,8 @@ export function createPlaylistService(o: PlaylistServiceOptions): PlaylistServic
         });
       }, function () { return null; });
     },
+
+    epgTable: function (id, channel) { return this.shortEpg(id, channel, 0); },
 
     meta: function (id) {
       return isPlaylistId(id) ? loadMeta(id) : Promise.resolve(null);

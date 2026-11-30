@@ -8,7 +8,7 @@ import { mapKeyCode } from '../../src/navigation/keys.ts';
 import { createKeyRouter } from '../../src/navigation/key-router.ts';
 import { DEFAULT_CAPABILITIES, engineCapabilities } from '../../src/player/engine.ts';
 import { createAvplayEngine } from '../../src/player/avplay-engine.ts';
-import { createMemoryPolicy, GUIDE_FLOOR_MB, LIVE_CACHE_MAX_CHARS, UNMEASURED_LIVE_CACHE_MAX_CHARS, WORK_FLOOR_MB } from '../../src/app/memory-policy.ts';
+import { createMemoryPolicy, GUIDE_FLOOR_MB, LIVE_CACHE_MAX_CHARS, TIZEN_GUIDE_FLOOR_MB, UNMEASURED_LIVE_CACHE_MAX_CHARS, WORK_FLOOR_MB } from '../../src/app/memory-policy.ts';
 import { createIdbFileStore } from '../../src/app/platform/idb-file-store.ts';
 import { androidApiLevel, createAndroidPlatform } from '../../src/app/platform/android-platform.ts';
 import { createMemoryKeyStore } from '../../src/app/platform/memory-stores.ts';
@@ -85,15 +85,16 @@ test('CP1 capabilities: AVPlay reports today\'s behaviour; engines without capab
 
 // ---------------------------------------------------------------- memory policy
 
-test('CP1 memory: Tizen and Android are measured with the unchanged 150 / 200 MB floors', () => {
+test('CP1 memory: Tizen and Android are measured; work floor 150 MB; guide floor 120 MB on Samsung (A), 200 MB on Android', () => {
   let free = 300;
   for (const name of ['tizen', 'android']) {
     const m = createMemoryPolicy({ name, memory: () => ({ availableMB: free, totalMB: 1300 }) });
     assert.equal(m.measured, true);
     assert.equal(m.workFloorMB, 150);
-    assert.equal(m.guideFloorMB, 200);
+    assert.equal(m.guideFloorMB, name === 'tizen' ? 120 : 200);
     assert.equal(WORK_FLOOR_MB, 150);
     assert.equal(GUIDE_FLOOR_MB, 200);
+    assert.equal(TIZEN_GUIDE_FLOOR_MB, 120);
     assert.equal(m.liveCacheMaxChars, LIVE_CACHE_MAX_CHARS);
     free = 300;
     assert.equal(m.freeMB(), 300);

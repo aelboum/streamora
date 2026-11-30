@@ -39,6 +39,8 @@ export interface VodScreenDeps {
   lifecycle: Lifecycle;
   engine: PlaybackEngine | null;
   openText: OpenText;
+  /** Live search keyboard panel for the Movies / Series search (optional). */
+  openLiveText?: OpenLiveText;
   now: () => number;
   setTimer: (fn: () => void, ms: number) => unknown;
   clearTimer: (h: unknown) => void;
@@ -49,12 +51,13 @@ export interface VodScreenDeps {
 }
 
 import type { CategoryPrefsStore } from '../content/category-prefs.ts';
+import type { OpenLiveText } from './live-keyboard-overlay.ts';
 
 export function registerVodScreens(router: Router, d: VodScreenDeps): void {
   router.register('vod-browse', function (p, nav) {
     return createVodBrowseScreen({
       doc: d.doc, t: d.t, playlists: d.playlists, vod: d.vod, now: d.now, setTimer: d.setTimer, clearTimer: d.clearTimer,
-      openText: d.openText, log: d.log.child('vod'), parental: d.parental, myList: d.myList, memoryMB: d.memoryMB, minFreeMB: d.minFreeMB, catPrefs: d.catPrefs
+      openText: d.openText, openLiveText: d.openLiveText, log: d.log.child('vod'), parental: d.parental, myList: d.myList, memoryMB: d.memoryMB, minFreeMB: d.minFreeMB, catPrefs: d.catPrefs
     }, p as unknown as VodBrowseParams, nav);
   });
   router.register('vod-details', function (p, nav) {

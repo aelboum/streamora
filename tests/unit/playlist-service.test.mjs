@@ -324,8 +324,16 @@ test('EPG references: header URL with placeholders resolved, user override, Xtre
     { kind: 'xmltv', url: 'http://provider.example:8080/xmltv.php?username=demo_user&password=' + PASS },
     { kind: 'xmltv', url: 'http://epg.example.org/guide.xml.gz' }
   ]);
+  // EPG-2: the user's addresses (several allowed) come after the provider's guides instead of replacing them.
   await env.svc.update(p.id, { epgUrl: 'https://my-epg.example.org/all.xml' });
-  assert.deepEqual(await env.svc.resolveEpgSources(p.id), [{ kind: 'xmltv', url: 'https://my-epg.example.org/all.xml' }]);
+  assert.deepEqual((await env.svc.resolveEpgSources(p.id)).map((s) => s.url), [
+    'http://provider.example:8080/xmltv.php?username=demo_user&password=' + PASS, 'http://epg.example.org/guide.xml.gz', 'https://my-epg.example.org/all.xml'
+  ]);
+  assert.equal((await env.svc.update(p.id, { epgUrl: ' https://a.example.org/nl.xml.gz\n  https://b.example.org/uk.xml https://a.example.org/nl.xml.gz ' })).ok, true);
+  assert.equal(env.svc.get(p.id).epgUrl, 'https://a.example.org/nl.xml.gz https://b.example.org/uk.xml', 'trimmed, de-duplicated, one space between');
+  assert.deepEqual((await env.svc.resolveEpgSources(p.id)).slice(2).map((s) => s.url), ['https://a.example.org/nl.xml.gz', 'https://b.example.org/uk.xml']);
+  assert.equal((await env.svc.update(p.id, { epgUrl: 'https://a.example.org/nl.xml not-a-url' })).ok, false, 'every address is checked');
+  assert.equal((await env.svc.update(p.id, { epgUrl: Array.from({ length: 9 }, (_, i) => 'https://e' + i + '.example.org/g.xml').join(' ') })).ok, false, 'at most 8');
   const envX = setup(xtreamRoute());
   const x = (await envX.svc.add(XT_INPUT)).playlist;
   await envX.svc.refresh(x.id).result;

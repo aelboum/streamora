@@ -35,9 +35,25 @@ import type { KeyRouter } from '../navigation/key-router.ts';
 import { TIZEN_KEY_NAMES } from '../navigation/keys.ts';
 import { createDiagnosticsScreen } from '../screens/diagnostics-screen.ts';
 import { createAboutScreen } from '../screens/about-screen.ts';
+import { createAiSettingsScreen } from '../screens/ai-settings-screen.ts';
+import { createPhonePairScreen, keyPurpose, PHONE_PAIR_SCREEN } from '../screens/ai-phone-pair-screen.ts';
+import type { PairPurpose } from '../screens/ai-phone-pair-screen.ts';
+import { createEpgCloudClient, EPG_CLOUD_STAGING_ORIGIN } from '../api/epg-cloud-client.ts';
+import { createEpgActivation } from '../services/epg-activation.ts';
+import { createEpgActivateScreen, EPG_ACTIVATE_SCREEN } from '../screens/epg-activate-screen.ts';
+import { createPairPanel } from '../components/pair-panel.ts';
+import type { PairPanelEvents } from '../components/pair-panel.ts';
+import { m3uPurpose, M3U_PAIR_KIND, xtreamPurpose, XTREAM_PAIR_KIND } from '../screens/playlist-pair.ts';
+import type { M3uDetails, XtreamDetails } from '../screens/playlist-pair.ts';
+import { pairingCryptoAvailable } from '../ai/pairing/pair-crypto.ts';
+import { createAiEngine } from '../ai/ai-engine.ts';
+import type { AiEngine } from '../ai/ai-engine.ts';
 import { createResumeToast } from '../screens/resume-toast.ts';
 import type { ResumeToastParams } from '../screens/resume-toast.ts';
 import { createResumeLive } from '../services/resume-live.ts';
+import { createReminderStore } from '../services/reminders.ts';
+import type { Reminder, ReminderStore } from '../services/reminders.ts';
+import type { ConfirmParams } from '../screens/confirm-dialog.ts';
 import type { DiagnosticsSection } from '../screens/diagnostics-screen.ts';
 import type { StorageReport } from '../services/playlist-service.ts';
 import { formatDateTime } from '../screens/format.ts';
@@ -45,6 +61,30 @@ import { createExitDialog } from '../screens/exit-dialog.ts';
 import { registerPlaylistScreens } from '../screens/playlist-screens.ts';
 import { createTranslator } from '../i18n/strings.ts';
 import { createEpgService } from '../services/epg-service.ts';
+import { LANGUAGE_COUNTRY, channelCountryFn } from '../content/guide-countries.ts';
+import { createEpgCloudSync } from '../services/epg-cloud-sync.ts';
+import type { CloudSyncResult } from '../services/epg-cloud-sync.ts';
+
+/** EPG-2: free extra TV guides per country, on unless switched off in Settings. */
+const KV_FREE_GUIDES = 'epg.free-guides';
+/** The UI language as saved in Settings (config override), else the start-up default. */
+/** B: country of the TV's own language setting ("nl-NL" → "NL"), '' when unknown. */
+function deviceCountry(platform: { info(): { language?: string } }): string {
+  let lang = '';
+  try { lang = platform.info().language || ''; } catch (e) { lang = ''; }
+  const m = /^([a-z]{2,3})(?:[-_]([A-Za-z]{2}))?/i.exec(lang);
+  if (!m) { return ''; }
+  return m[2] ? m[2].toUpperCase() : (LANGUAGE_COUNTRY[m[1].toLowerCase()] || '');
+}
+
+function uiLangNow(kv: KeyValueStore, fallback: string): string {
+  const c = kv.get<Record<string, unknown> | null>('config', function (x): x is Record<string, unknown> | null { return !!x && typeof x === 'object'; }, null);
+  const ui = c && typeof c.ui === 'object' && c.ui ? (c.ui as Record<string, unknown>) : null;
+  return ui && typeof ui.language === 'string' ? ui.language : fallback;
+}
+function freeGuidesOn(kv: KeyValueStore): boolean {
+  return kv.get<boolean>(KV_FREE_GUIDES, function (x): x is boolean { return typeof x === 'boolean'; }, true);
+}
 import { createVodService } from '../services/vod-service.ts';
 import type { VodService } from '../services/vod-service.ts';
 import { registerVodScreens } from '../screens/vod-screens.ts';
@@ -77,6 +117,9 @@ import type { AccountInfo, AccountInfoStore } from '../services/account-info.ts'
 import { subscriptionLines } from '../screens/subscription-text.ts';
 import type { DiagLog } from '../storage/diag-log.ts';
 import { registerLiveScreens, textOpener } from '../screens/live-screens.ts';
+import { createLiveKeyboardOverlay, LIVE_KEYBOARD, openLiveText } from '../screens/live-keyboard-overlay.ts';
+import type { LiveKeyboardParams, OpenLiveText } from '../screens/live-keyboard-overlay.ts';
+import { uiLanguage } from '../i18n/languages.ts';
 import type { TextInputState } from '../screens/text-entry-overlay.ts';
 
 export interface AppDeps {
@@ -129,6 +172,8 @@ export interface AppContext {
   /** True while a text field owns the remote keys (system IME). */
   textInput: TextInputState;
   lifecycle: Lifecycle;
+  /** AI-02: AI Intelligence Engine (idle until the user enables it; nothing depends on it). */
+  ai: AiEngine;
   /** Start-up findings for diagnostics (capabilities missing, config fixes). */
   warnings: string[];
   startedAt: number;
@@ -138,7 +183,7 @@ export interface AppContext {
  * Stage 7E: free memory (MB) below which a guide download is stopped on the TV. Measured on the
  * UE50MU6100: about 420 MB free at Live TV start; the app stopped responding at about 120 MB.
  */
-// CP1: GUIDE_FLOOR_MB in memory-policy.ts (200 MB, measured platforms only).
+// CP1: guide floor in memory-policy.ts (Samsung 120 MB since A, Android 200 MB; measured platforms only).
 
 /**
  * Stage 9: the decoded live catalogue of the active playlist stays in memory after Live TV closes,
@@ -249,7 +294,17 @@ export function createAppContext(deps: AppDeps): AppContext {
         // Stage 7E: stop a guide download before the TV runs out of memory (see epg-service.ts).
         minFreeMB: memory.guideFloorMB
       },
-      memoryMB: memory.freeMB
+      memoryMB: memory.freeMB,
+      // EPG-2: free country guides (epgshare01) for the channels the playlist's guides leave empty.
+      freeGuides: function () { return freeGuidesOn(kv); },
+      // EPG-3: the app language's country guide first (Dutch app → Dutch guide with Kijkwijzer).
+      preferCountry: function () { return (LANGUAGE_COUNTRY[uiLangNow(kv, config.ui.language)] || '') + ',' + deviceCountry(platform); },
+      // F: hidden Live TV categories get no guide (trimmed on hide, refreshed when shown again).
+      hiddenOf: function (pid: string) { return createCategoryPrefsStore(kv).get(pid, 'live').hidden; },
+      // L: with few channels shown, the panel guide per channel instead of its huge full export.
+      perChannel: true,
+      // O-app: official Moroccan schedules (Medi 1 TV, SNRT, Chada) when Moroccan channels are shown.
+      officialGuides: true
     })
     : null;
   const vod = playlists && catalogue ? createVodService({ playlists: playlists, catalogue: catalogue, kv: kv, now: deps.now, log: log.child('vod') }) : null;
@@ -293,6 +348,13 @@ export function createAppContext(deps: AppDeps): AppContext {
     platform: platform, build: deps.build, log: log, config: config, kv: kv,
     catalogue: catalogue, secrets: secrets, pin: pin, parental: pin ? createParental(pin, kv, deps.now) : null, http: http, playlists: playlists, epg: epg, vod: vod, lists: lists, myList: myList, catPrefs: catPrefs, memory: memory, diag: diag, accounts: accounts, progress: progress, trackPrefs: trackPrefs, engine: engine,
     textInput: { active: false }, lifecycle: lifecycle,
+    // AI-02: created idle; provider credentials live in the platform key store (ai_key_* /
+    // ai_session_*), switches, consent and routes in KV ai.settings, the cache in the file store
+    // (ai-cache.json). All off by default.
+    ai: createAiEngine({
+      kv: kv, keyStore: platform.keyStore, files: platform.fileStore, xhrFactory: platform.xhrFactory,
+      log: log.child('ai'), now: deps.now, setTimer: deps.setTimer, clearTimer: deps.clearTimer
+    }),
     warnings: warnings, startedAt: startedAt
   };
 }
@@ -365,6 +427,7 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
 
   router.register('diagnostics', function (_params, nav) {
     let storageRep: StorageReport | null = null; // DI-1.1: last read-only report for this screen
+    let disk: string = ctx.platform.storage ? 'reading…' : 'unknown'; // device storage (free of total)
     return createDiagnosticsScreen(doc, {
       title: 'Diagnostics · build ' + ctx.build.version + ' (' + ctx.build.mode + ')',
       lines: function () {
@@ -379,7 +442,8 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
           { label: 'Secure key store', value: yesNo(caps.secureKeyStore) },
           { label: 'WebCrypto', value: yesNo(caps.webCrypto) },
           { label: 'Remote keys', value: yesNo(caps.keyRegistration) },
-          { label: 'Free memory', value: mem.availableMB >= 0 ? mem.availableMB + ' MB' : 'unknown' },
+          { label: 'Free memory', value: mem.availableMB >= 0 ? mem.availableMB + ' MB of ' + mem.totalMB + ' MB' : 'unknown' },
+          { label: 'Free storage', value: disk },
           { label: 'Network', value: ctx.lifecycle.online() ? 'online' : 'offline' },
           { label: 'Warnings', value: ctx.warnings.length ? ctx.warnings.join('; ') : 'none' }
         ];
@@ -395,8 +459,17 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
       },
       // DI-1.1: read-only storage report (fresh reads only; see PlaylistService.storageReport).
       refresh: function () {
-        if (!ctx.playlists) { return Promise.resolve(); }
-        return ctx.playlists.storageReport().then(function (r) { storageRep = r; }, function () { storageRep = null; });
+        const diskRead = ctx.platform.storage ? ctx.platform.storage().then(function (units) {
+          const parts: string[] = [];
+          for (let i = 0; i < units.length; i++) {
+            const u = units[i];
+            parts.push(u.type.toLowerCase() + ' ' + (u.availableMB >= 0 ? u.availableMB + ' MB' : '?') + ' of ' + (u.totalMB >= 0 ? u.totalMB + ' MB' : '?'));
+          }
+          disk = parts.length ? parts.join('; ') : 'unknown';
+          ctx.log.info('diagnostics: storage', { units: parts.join('; '), memory: ctx.platform.memory().availableMB + ' of ' + ctx.platform.memory().totalMB + ' MB' });
+        }, function () { disk = 'unknown'; }) : Promise.resolve();
+        if (!ctx.playlists) { return diskRead; }
+        return Promise.all([diskRead, ctx.playlists.storageReport().then(function (r) { storageRep = r; }, function () { storageRep = null; })]).then(function () { /* both read */ });
       },
       sections: function () { return storageDiagnostics(ctx, storageRep, t); }
     }, nav);
@@ -425,6 +498,14 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
     }
     return subscriptionLines(def.kind, info, now(), t, detailed);
   }
+  /** TV guide reminders: stored in KV, checked every 30 s while any is set (no timer otherwise). */
+  const reminderStore = ctx.playlists && ctx.epg ? createReminderStore(ctx.kv, now) : null;
+  const reminders: ReminderStore | null = reminderStore ? {
+    list: reminderStore.list, has: reminderStore.has, remove: reminderStore.remove, due: reminderStore.due,
+    add: function (r: Reminder) { const ok = reminderStore.add(r); if (ok) { armReminders(); } return ok; }
+  } : null;
+  // Assigned once the router and dialogs exist (below); until then adding a reminder only stores it.
+  let armReminders: () => void = function () { /* not started yet */ };
   /** S3: the last-channel start-up option, where Live TV can play (engine + Live TV screens). */
   const resumePlaylists = ctx.playlists;
   const resume = resumePlaylists && ctx.engine && ctx.epg ? createResumeLive({
@@ -471,21 +552,41 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
     router.resetTo('home');
     router.push('settings');
   }
-  // Stage 5 keyboard strategy: the Samsung IME where available, the app keyboard otherwise.
-  const preferIme = ctx.platform.name === 'tizen' && ctx.config.ui.keyboard === 'auto';
+  // Stage 5 keyboard strategy: the system keyboard where available (Samsung IME on Tizen, the
+  // Android keyboard, which also offers Paste), the app keyboard otherwise.
+  const preferIme = (ctx.platform.name === 'tizen' || ctx.platform.name === 'android') && ctx.config.ui.keyboard === 'auto';
   if (ctx.playlists) {
+    // AI-02: the Add M3U / Add Xtream forms show the phone pairing QR code next to the fields.
+    const formPairing = ctx.ai.pairing && pairingCryptoAvailable() ? ctx.ai.pairing : null;
     registerPlaylistScreens(router, {
       doc: doc, playlists: ctx.playlists, t: t, now: now,
       setTimer: tm.setTimer, clearTimer: tm.clearTimer, openText: textOpener(preferIme), live: !!ctx.epg, vod: !!ctx.vod,
-      subscription: function (pid: string) { return subscriptionFor(pid, true); }
+      subscription: function (pid: string) { return subscriptionFor(pid, true); },
+      pairPanel: formPairing ? function (purpose: PairPurpose, ev: PairPanelEvents) {
+        return createPairPanel({
+          doc: doc, t: t, http: formPairing.http, baseUrl: formPairing.baseUrl, purpose: purpose, now: now,
+          setTimer: tm.setTimer, clearTimer: tm.clearTimer, qrMaxPx: 420, embedded: true
+        }, ev);
+      } : undefined
+    });
+  }
+  // Live search (2026-11-29): the docked keyboard panel for the Movies / Series / Live TV search.
+  // Remote-driven; touch screens (Android) keep the text keyboard.
+  const liveText: OpenLiveText | undefined = ctx.platform.name === 'android' ? undefined : openLiveText;
+  if (liveText) {
+    router.register(LIVE_KEYBOARD, function (p, nav) {
+      return createLiveKeyboardOverlay({ doc: doc, t: t, setTimer: tm.setTimer, clearTimer: tm.clearTimer }, p as unknown as LiveKeyboardParams, nav);
     });
   }
   if (ctx.playlists && ctx.epg) {
     registerLiveScreens(router, {
       doc: doc, t: t, playlists: ctx.playlists, epg: ctx.epg, lists: ctx.lists, lifecycle: ctx.lifecycle, engine: ctx.engine,
-      textInput: ctx.textInput, preferIme: preferIme, now: now, setTimer: tm.setTimer, clearTimer: tm.clearTimer, log: ctx.log, parental: ctx.parental,
+      textInput: ctx.textInput, preferIme: preferIme, openLiveText: liveText, touch: ctx.platform.name === 'android', now: now, setTimer: tm.setTimer, clearTimer: tm.clearTimer, log: ctx.log, parental: ctx.parental,
       // Stage 14: Manage categories (not opened below the 150 MB floor).
       catPrefs: ctx.catPrefs, memoryMB: ctx.memory.freeMB, minFreeMB: ctx.memory.workFloorMB,
+      // AI-08: AI info in the TV guide and Live TV (Red key / "AI info"); off until set up.
+      ai: ctx.ai,
+      reminders: reminders,
       // Stage 7E: the focused channel plays in the details column once the focus rested 0.7 s
       // (+0.12 s info delay); the TV's single decoder, so nothing else plays meanwhile.
       preview: { debounceMs: 700 },
@@ -501,7 +602,7 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
     registerVodScreens(router, {
       doc: doc, t: t, playlists: ctx.playlists, vod: ctx.vod, progress: ctx.progress, trackPrefs: ctx.trackPrefs, parental: ctx.parental, myList: ctx.myList, catPrefs: ctx.catPrefs,
       memoryMB: ctx.memory.freeMB, minFreeMB: ctx.memory.workFloorMB,
-      lifecycle: ctx.lifecycle, engine: ctx.engine, openText: textOpener(preferIme),
+      lifecycle: ctx.lifecycle, engine: ctx.engine, openText: textOpener(preferIme), openLiveText: liveText,
       now: now, setTimer: tm.setTimer, clearTimer: tm.clearTimer, log: ctx.log, prepareTimeoutMs: ctx.config.player.prepareTimeoutMs,
       // Stage 7E: real track languages / codecs / bitrates from the file (a few small range requests).
       probe: function (src) { return probeSource(ctx.platform.xhrFactory, src, 8000); }
@@ -518,13 +619,19 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
   }
   if (ctx.playlists) {
     const pl2 = ctx.playlists;
-    router.register('search', function (_p, nav) {
+    router.register('search', function (sp, nav) {
       return createSearchScreen({
         doc: doc, t: t, playlists: pl2, vod: ctx.vod, kv: ctx.kv, openText: textOpener(preferIme),
         // Stage 10: below the live-cache floor the stored lists load one after another.
         memoryMB: ctx.memory.freeMB,
-        minFreeMB: ctx.memory.workFloorMB
-      }, nav);
+        minFreeMB: ctx.memory.workFloorMB,
+        // Live search: the typing pause uses the app's timers.
+        setTimer: tm.setTimer, clearTimer: tm.clearTimer,
+        // 2026-11-30: actor search without AI (Wikidata lookup).
+        http: ctx.http,
+        // AI-09-D: "Ask AI" (only the typed request is sent; off until AI is set up and consented).
+        ai: ctx.ai, lang: uiLanguage(t), now: now
+      }, nav, sp && typeof sp.query === 'string' ? sp.query : '');
     });
     // S1: About screen (read-only): the Settings About rows plus the font licences.
     router.register('about', function (_p, nav) {
@@ -535,9 +642,80 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
         }
       }, nav);
     });
+    // AI-02: Settings → AI Intelligence.
+    router.register('ai-settings', function (_p, nav) {
+      return createAiSettingsScreen({ doc: doc, t: t, ai: ctx.ai, openText: textOpener(preferIme) }, nav);
+    });
+    // AI-02: details with the phone (QR, end-to-end encrypted): an AI provider API key, or an Xtream
+    // login / M3U link for the playlist form (params { kind: 'xtream' | 'm3u', fill }). Only with a
+    // configured relay and a cryptographic random source.
+    const pairing = ctx.ai.pairing;
+    if (pairing && pairingCryptoAvailable()) {
+      router.register(PHONE_PAIR_SCREEN, function (p, nav) {
+        let purpose: PairPurpose;
+        if (p && p.kind === XTREAM_PAIR_KIND) {
+          const fill = typeof p.fill === 'function' ? p.fill as (v: XtreamDetails) => void : function () { /* none */ };
+          purpose = xtreamPurpose(t, fill);
+        } else if (p && p.kind === M3U_PAIR_KIND) {
+          const fillM3u = typeof p.fill === 'function' ? p.fill as (v: M3uDetails) => void : function () { /* none */ };
+          purpose = m3uPurpose(t, fillM3u);
+        } else {
+          const provider = String(p && p.provider || '');
+          const adapter = ctx.ai.registry.adapter(provider);
+          const desc = ctx.ai.registry.descriptor(provider);
+          const valid = adapter && adapter.validKey ? adapter.validKey : function () { return false; };
+          purpose = keyPurpose(t, {
+            provider: provider, providerName: desc ? desc.name : provider, validKey: valid,
+            saveKey: function (key: string) { return ctx.ai.settings.setCredential(provider, 'api-key', key, valid); },
+            onSaved: p && typeof p.onSaved === 'function' ? p.onSaved as () => void : function () { /* none */ }
+          });
+        }
+        return createPhonePairScreen({
+          doc: doc, t: t, http: pairing.http, baseUrl: pairing.baseUrl, purpose: purpose,
+          now: now, setTimer: tm.setTimer, clearTimer: tm.clearTimer
+        }, nav);
+      });
+    }
+    // C8-C2: EliteStream guide service activation (staging), Samsung only (tizen.keymanager is the
+    // verified secure store). Creating the client and service makes no request; the switch is OFF by
+    // default and the service refuses every request while it is OFF. Not connected to the TV guide.
+    const epgClient = ctx.platform.name === 'tizen'
+      ? createEpgCloudClient({ xhrFactory: ctx.platform.xhrFactory, origin: EPG_CLOUD_STAGING_ORIGIN, setTimer: tm.setTimer, clearTimer: tm.clearTimer })
+      : null;
+    const epgActivation = epgClient
+      ? createEpgActivation({ client: epgClient, keyStore: ctx.platform.keyStore, kv: ctx.kv, now: now })
+      : null;
+    // C8-C3: guide data download + cache (test button on the activation screen only; not connected
+    // to the TV guide). Needs the file store; matching against the visible channels happens on the TV.
+    const epgSync = epgClient && epgActivation && ctx.platform.fileStore
+      ? createEpgCloudSync({ client: epgClient, activation: epgActivation, files: ctx.platform.fileStore, kv: ctx.kv, now: now })
+      : null;
+    if (epgActivation) {
+      const ea = epgActivation;
+      const es = epgSync;
+      const download = es ? function (): Promise<CloudSyncResult> {
+        const pid = pl2.activeId();
+        const empty: CloudSyncResult = { ok: false, error: 'bad-data', countries: 0, directoryChannels: 0, localChannels: 0, matched: 0, ambiguous: 0, downloaded: 0, reused: 0, removed: 0, chars: 0, ms: 0 };
+        if (!pid) { return Promise.resolve(empty); }
+        return pl2.loadLive(pid).then(function (l) {
+          if (l.status !== 'ok') { return empty; }
+          const r = es.sync(l.catalogue.channels, channelCountryFn(l.catalogue.categories));
+          return r.then(function (res) {
+            log.info('epg cloud sync', { ok: res.ok, error: res.error || '', status: res.status || 0, countries: res.countries, dir: res.directoryChannels, local: res.localChannels, matched: res.matched, ambiguous: res.ambiguous, downloaded: res.downloaded, reused: res.reused, removed: res.removed, chars: res.chars, ms: res.ms });
+            return res;
+          });
+        });
+      } : undefined;
+      router.register(EPG_ACTIVATE_SCREEN, function (_p, nav) {
+        return createEpgActivateScreen({ doc: doc, t: t, activation: ea, now: now, setTimer: tm.setTimer, clearTimer: tm.clearTimer, download: download }, nav);
+      });
+    }
     router.register('settings', function (_p, nav) {
+      const ea = epgActivation;
       return createSettingsScreen({
         resumeLast: resume ? { get: function () { return resume.enabled(); }, set: function (on: boolean) { resume.setEnabled(on); } } : undefined,
+        freeGuides: ctx.epg ? { get: function () { return freeGuidesOn(ctx.kv); }, set: function (on: boolean) { ctx.kv.set(KV_FREE_GUIDES, on); } } : undefined,
+        epgCloud: ea ? { get: function () { return ea.enabled(); }, set: function (on: boolean) { ea.setEnabled(on); }, open: function () { nav.push(EPG_ACTIVATE_SCREEN); } } : undefined,
         doc: doc, t: t, playlists: pl2, progress: ctx.progress, trackPrefs: ctx.trackPrefs, kv: ctx.kv, parental: ctx.parental,
         language: function () { return lang; }, setLanguage: setLanguage,
         about: aboutLines,
@@ -582,6 +760,37 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
   if (resume) {
     resume.run();
   }
+  // Reminders: when one is due and no dialog is open, "Starting now: <title> on <channel>" with
+  // Watch (Live TV tunes the channel) and Close. Due reminders wait while another dialog is open.
+  let reminderTimer: unknown = null;
+  const pendingReminders: Reminder[] = [];
+  function checkReminders(): void {
+    reminderTimer = null;
+    if (!reminders) { return; }
+    if (!router.overlay()) {
+      const due = reminders.due();
+      for (let i = 0; i < due.length; i++) { pendingReminders.push(due[i]); }
+      const r = pendingReminders.shift();
+      if (r) {
+        log.info('reminder due', { at: r.start });
+        const cp: ConfirmParams = {
+          title: t('rem.title'), paragraphs: [t('rem.text', { title: r.title, channel: r.channel })],
+          buttons: [
+            { label: t('rem.watch'), run: function () { router.push('live-tv', { playlistId: r.playlistId, resume: { channelId: r.channelId } }); } },
+            { label: t('common.close') }
+          ]
+        };
+        router.openOverlay('confirm', cp as unknown as Record<string, unknown>);
+      }
+    }
+    if (pendingReminders.length || reminders.list().length) {
+      reminderTimer = tm.setTimer(checkReminders, pendingReminders.length ? 2000 : 30000);
+    }
+  }
+  if (reminders && router.isRegistered('live-tv') && router.isRegistered('confirm')) {
+    armReminders = function () { if (reminderTimer === null) { reminderTimer = tm.setTimer(checkReminders, 5000); } };
+    if (reminders.list().length) { armReminders(); }
+  }
   log.info('started', { ms: now() - ctx.startedAt, keys: registeredKeys.length });
 
   return {
@@ -590,6 +799,7 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
     writeGate: quiet,
     registeredKeys: registeredKeys,
     stop: function () {
+      if (reminderTimer !== null) { tm.clearTimer(reminderTimer); reminderTimer = null; }
       if (files && files.setWriteGate) { files.setWriteGate(null); }
       detachKeys();
       ctx.lifecycle.dispose();

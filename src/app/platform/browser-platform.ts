@@ -17,7 +17,8 @@ export function createBrowserPlatform(win: PlatformWindow): Platform {
         platformVersion: 'n/a',
         width: win.innerWidth,
         height: win.innerHeight,
-        userAgent: win.navigator.userAgent
+        userAgent: win.navigator.userAgent,
+        language: win.navigator.language || ''
       };
     },
     capabilities: function () {

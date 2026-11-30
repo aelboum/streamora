@@ -16,6 +16,8 @@ interface TizenSystemInfo {
   getAvailableMemory?(): number;
   /** [V] probe 1 */
   getTotalMemory?(): number;
+  /** STORAGE: units with capacity / availableCapacity in bytes. */
+  getPropertyValue?(property: string, onSuccess: (value: unknown) => void, onError?: (e: unknown) => void): void;
 }
 
 interface TizenInputDeviceKey {

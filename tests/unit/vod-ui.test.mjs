@@ -10,6 +10,7 @@ import { createDomHost } from '../../src/app/dom-host.ts';
 import { registerPlaylistScreens } from '../../src/screens/playlist-screens.ts';
 import { registerLiveScreens, textOpener } from '../../src/screens/live-screens.ts';
 import { registerVodScreens } from '../../src/screens/vod-screens.ts';
+import { createLiveKeyboardOverlay, LIVE_KEYBOARD, openLiveText as openLiveTextFn } from '../../src/screens/live-keyboard-overlay.ts';
 import { IME_DONE } from '../../src/screens/text-entry-overlay.ts';
 import { formatTime, seekStep } from '../../src/screens/vod-player-screen.ts';
 import { createVodController } from '../../src/player/vod-controller.ts';
@@ -89,16 +90,21 @@ async function setup(opts = {}) {
   const lifeCbs = [];
   const lifecycle = { on: (cb) => { lifeCbs.push(cb); return () => lifeCbs.splice(lifeCbs.indexOf(cb), 1); } };
   const openText = textOpener(true);
+  // Live search (2026-11-29): the docked keyboard panel for the section searches, where a test asks.
+  const openLiveText = opts.liveText ? openLiveTextFn : undefined;
+  if (opts.liveText) {
+    router.register(LIVE_KEYBOARD, (p, nav) => createLiveKeyboardOverlay({ doc, t, ...timers }, p, nav));
+  }
   registerPlaylistScreens(router, { doc, playlists, t, now, ...timers, openText, live: true, vod: true });
   registerLiveScreens(router, {
-    doc, t, playlists, epg, lists, lifecycle, engine: fe.engine, textInput, preferIme: true, now, ...timers, log,
+    doc, t, playlists, epg, lists, lifecycle, engine: fe.engine, textInput, preferIme: true, openLiveText, now, ...timers, log,
     player: { bufferSec: 2, prepareTimeoutMs: 15000, prepareStallMs: 0, zapDebounceMs: 40, retryDelaysMs: [50, 50, 50] }, parental
   });
   // Stage 11: My List only where a test asks for it (it adds a category row).
   const myList = opts.myList ? createMyList(kv, now) : null;
   // Stage 14: Manage categories only where a test asks for it (it adds a category row too).
   const catPrefs = opts.catPrefs ? createCategoryPrefsStore(kv) : null;
-  registerVodScreens(router, { doc, t, playlists, vod, progress, trackPrefs, parental, myList, catPrefs, memoryMB: opts.memoryMB, minFreeMB: opts.memoryMB ? 150 : 0, lifecycle, engine: fe.engine, openText, now, ...timers, log, prepareTimeoutMs: 15000 });
+  registerVodScreens(router, { doc, t, playlists, vod, progress, trackPrefs, parental, myList, catPrefs, memoryMB: opts.memoryMB, minFreeMB: opts.memoryMB ? 150 : 0, lifecycle, engine: fe.engine, openText, openLiveText, now, ...timers, log, prepareTimeoutMs: 15000 });
   router.register('diagnostics', () => ({ mount() {}, onShow() {}, onHide() {}, onKey: () => false, onBack: () => false, destroy() {} }));
   router.register('home', (_p, nav) => createHomeScreen({ doc, t, playlists, vod, progress, parental, now, ...timers }, nav));
   router.register('pin-dialog', (pp, nav) => createPinDialog({ doc, t, parental, openText }, pp, nav));
@@ -768,6 +774,9 @@ test('Audio & subtitles: sheet lists real tracks, picks apply and are remembered
 });
 
 async function typeSearch(env, q) {
+  // Live search (2026-11-29): the docked keyboard has the focus first; ▲ leads to the query box,
+  // whose OK opens the TV keyboard as before.
+  env.press('up', 8);
   env.press('ok');
   assert.equal(env.router.overlay(), 'text-entry');
   await sleep(5);
@@ -813,12 +822,75 @@ test('Search: channels, movies and series from stored lists, adult left out, rec
   await typeSearch(env, '');
   const chips = () => env.layer().findAll('ss-srch__chip').map((c) => c.textContent);
   assert.deepEqual(chips(), ['adult', 'night', 'news']);
-  env.press('down');
-  env.press('right');
+  env.press('right', 2); // query box → recent searches (beside the keyboard) → second chip
   env.press('ok');
   await until(() => srchRows(env).some((r) => /^Movies/.test(r)), 5000, 'chip re-runs night');
   assert.deepEqual(env.kv.get('search.recent', Array.isArray, []).slice(0, 2), ['night', 'adult']);
   assert.equal(JSON.stringify(env.log.entries()).includes(PASS), false, 'no credentials logged');
+});
+
+/** Types a query into the Search category of the open Movies / Series screen (system keyboard). */
+async function sectionSearch(env, q) {
+  env.press('left');
+  env.press('up', 8);
+  assert.match(focusedCat(env)[0], /^Search/);
+  env.press('ok');
+  assert.equal(env.router.overlay(), 'text-entry');
+  await sleep(5);
+  const input = env.layer().findAll('ss-ime__input')[0];
+  input.value = q;
+  input.dispatch('keydown', { keyCode: IME_DONE });
+}
+
+test('Accent-insensitive search in Movies and Series: "amelie" and "bebe" find the accented titles, shown as stored', async () => {
+  const env = await setup();
+  await openSection(env, 'Movies');
+  await sectionSearch(env, 'amelie');
+  await until(() => cardTitles(env).join() === 'Amélie ✨ 🇫🇷', 5000, 'amelie → Amélie');
+  await sectionSearch(env, 'AMÉLIE');
+  await until(() => cardTitles(env).join() === 'Amélie ✨ 🇫🇷', 5000, 'AMÉLIE → Amélie');
+  await sectionSearch(env, 'long night');
+  await until(() => cardTitles(env).join() === 'The Long Night (2019)', 5000, 'plain search unchanged');
+  env.router.resetTo('playlists');
+  await openSection(env, 'Series');
+  await sectionSearch(env, 'bebe');
+  await until(() => cardTitles(env).join() === 'Bébé & Co 🧸', 5000, 'bebe → Bébé');
+});
+
+test('Live search in Movies: the keyboard panel opens over the categories; the grid narrows while typing', async () => {
+  const env = await setup({ liveText: true });
+  await openSection(env, 'Movies');
+  // The screen layer under the panel (env.layer() is the top layer = the panel once it is open).
+  const browse = () => env.doc.body.childNodes.find((n) => n.attributes && n.attributes['data-layer'] && n.findAll('ss-vod__row').length);
+  const gridTitles = () => [].concat(...browse().findAll('ss-vod__row').filter((r) => r.style.display !== 'none').map((r) => r.findAll('ss-card')))
+    .filter((c) => c.style.visibility !== 'hidden').map((c) => c.findAll('ss-card__title')[0].textContent);
+  env.press('left');
+  env.press('up', 5);
+  assert.deepEqual(focusedCat(env), ['Search']);
+  env.press('ok');
+  assert.equal(env.router.overlay(), LIVE_KEYBOARD, 'docked keyboard panel, not the TV keyboard');
+  const value = () => env.layer().findAll('ss-lkb__value')[0].textContent;
+  env.press('ok'); // "a" (the focus starts on the first key)
+  assert.equal(value(), 'a▏');
+  await until(() => /Searching|·/.test(browse().textContent) && gridTitles().length > 0, 5000, 'results for "a"');
+  assert.equal(env.router.overlay(), LIVE_KEYBOARD, 'the panel stays open while results update');
+  env.press('down', 2); // "m"
+  env.press('ok');
+  assert.equal(value(), 'am▏');
+  await until(() => gridTitles().join() === 'Amélie ✨ 🇫🇷', 5000, 'results narrowed to "am"');
+  // ▶ at the right edge closes the panel and moves to the results.
+  env.press('right', 6);
+  assert.equal(env.router.overlay(), null);
+  assert.deepEqual(focusedCard(env), ['Amélie ✨ 🇫🇷']);
+  // Back from the panel keeps the results; the TV keyboard key still opens the system keyboard.
+  env.press('left');
+  assert.deepEqual(focusedCat(env), ['Search: “am”']);
+  env.press('ok');
+  assert.equal(value(), 'am▏', 'the panel reopens with the query');
+  env.press('down', 6);
+  env.press('right', 5); // "TV keyboard" (last key)
+  env.press('ok');
+  assert.equal(env.router.overlay(), 'text-entry');
 });
 
 test('Search and Settings sections: reachable from Home and the rail', async () => {
@@ -847,17 +919,26 @@ test('Settings: accounts, language, playback languages, clear history (confirmed
   const rowIds = () => env.layer().findAll('ss-set__row').map((r) => r.attributes['data-row']);
   const focused = () => env.layer().findAll('ss-set__row').filter((r) => /is-focused/.test(r.className)).map((r) => r.attributes['data-row'])[0];
   const value = (id) => env.layer().findAll('ss-set__row').find((r) => r.attributes['data-row'] === id).findAll('ss-set__value')[0].textContent;
-  assert.deepEqual(rowIds().slice(0, 6), ['accounts', 'lang-en', 'lang-nl', 'audio', 'subs', 'pin-set']);
+  assert.deepEqual(rowIds().slice(0, 9), ['accounts', 'lang-en', 'lang-nl', 'lang-fr', 'lang-es', 'lang-de', 'audio', 'subs']);
   assert.equal(focused(), 'accounts');
   assert.match(value('accounts'), /^Provider · 1 in total$/);
   env.press('ok');
-  assert.equal(top(env), 'playlists');
+  assert.equal(top(env), 'playlist-details', 'Settings → Accounts opens the active account info page');
   env.press('back');
   assert.equal(top(env), 'settings');
   assert.equal(value('lang-en'), '✓');
   env.press('down', 2);
   env.press('ok');
   assert.deepEqual(env.langCalls, ['nl']);
+  env.press('down');
+  env.press('ok');
+  assert.deepEqual(env.langCalls, ['nl', 'fr']);
+  env.press('down');
+  env.press('ok');
+  env.press('down');
+  env.press('ok');
+  assert.deepEqual(env.langCalls, ['nl', 'fr', 'es', 'de']);
+  assert.match(env.layer().textContent, /Français[\s\S]*Español[\s\S]*Deutsch/, 'each language named in itself');
   // Playback: OK steps through the languages.
   env.press('down');
   assert.equal(focused(), 'audio');
@@ -874,7 +955,7 @@ test('Settings: accounts, language, playback languages, clear history (confirmed
   env.progress.save(env.pl.id, { key: 'm:5001', section: 'movie', title: item.name, sub: '', poster: '', ref: { kind: 'xtream', type: 'movie', id: '5001', ext: 'mkv' }, item, pos: 600000, dur: 6000000, at: 0 });
   env.router.resetTo('home');
   env.router.push('settings');
-  env.press('down', 6);
+  env.press('down', 9);
   assert.equal(value('clear-progress'), '1 unfinished');
   assert.equal(focused(), 'clear-progress');
   env.press('ok');
@@ -998,6 +1079,8 @@ test('Parental PIN: Forgot PIN with the recovery code removes the PIN; Remove PI
   env.router.resetTo('home');
   env.router.push('settings');
   const ids = () => env.layer().findAll('ss-set__row').map((x) => x.attributes['data-row']);
+  // The list shows 11 lines; scroll down until the PIN rows are on screen (five languages above them).
+  for (let i = 0; i < 20 && !(ids().includes('lock-adult') && ids().includes('pin-change')); i++) { env.press('down'); }
   assert.ok(ids().includes('lock-adult') && ids().includes('pin-change'));
   env.router.openOverlay('pin-dialog', { mode: 'verify' });
   env.press('down', 4); // pad → buttons: Forgot PIN?

@@ -1,7 +1,7 @@
 // "Find a category" panel (Stage 7B.1, design 23a / P3 large-catalogue "modal"): a 640-wide opaque
 // side sheet over a scrim, inside the Movies/Series screen (not a router overlay), so it stays on
 // screen while the filter is typed in the text entry (the router shows one overlay at a time).
-// Matching is case-insensitive "contains" on the category names already in memory (the catalogue
+// Matching is case- and accent-insensitive "contains" on the category names already in memory (the catalogue
 // index); nothing is read from storage or the network.
 // Keys (routed by the owning screen while open): ↑↓ move between the filter field and the matches,
 // CH▲▼ page by 9, OK on the field → 'edit' (open the text entry), OK on a match → its index,
@@ -12,14 +12,16 @@ import type { Translate } from '../i18n/strings.ts';
 import type { RemoteKey } from '../navigation/keys.ts';
 import { formatCount } from './format.ts';
 import { h } from '../utils/dom.ts';
+import { searchKey } from '../content/search-text.ts';
 
 const ROWS = 9;
 
 export function matchCategories(names: string[], query: string): number[] {
-  const q = query.toLowerCase();
+  // Accent-insensitive like the title search (search-text.ts): "comedie" finds "Comédie".
+  const q = searchKey(query);
   const out: number[] = [];
   for (let i = 0; i < names.length; i++) {
-    if (!q || names[i].toLowerCase().indexOf(q) >= 0) { out.push(i); }
+    if (!q || searchKey(names[i]).indexOf(q) >= 0) { out.push(i); }
   }
   return out;
 }

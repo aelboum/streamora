@@ -28,6 +28,8 @@ export interface TextEntryDeps {
   t: Translate;
   textInput: TextInputState;
   setTimer: (fn: () => void, ms: number) => unknown;
+  /** Touch screen (Android): the hints say "tap" instead of the remote's OK and TV keyboard. */
+  touch?: boolean;
 }
 
 interface InputLike extends HTMLElement {
@@ -66,7 +68,7 @@ export function createTextEntryOverlay(d: TextEntryDeps, p: KeyboardParams, nav:
     d.textInput.active = on;
     paintField();
     if (hint) {
-      hint.textContent = on ? t('ime.hintTyping') : t('ime.hintButtons');
+      hint.textContent = d.touch ? (on ? t('ime.hintTypingTouch') : t('ime.hintButtonsTouch')) : (on ? t('ime.hintTyping') : t('ime.hintButtons'));
     }
   }
 
@@ -75,7 +77,13 @@ export function createTextEntryOverlay(d: TextEntryDeps, p: KeyboardParams, nav:
       return;
     }
     setEditing(true);
-    try { input.focus(); } catch (e) { setEditing(false); }
+    try { input.focus(); } catch (e) { setEditing(false); return; }
+    // The focus can be refused without an error (Android WebView, when not started by a touch).
+    // Then nobody is typing: give the keys back to the buttons, or Done and Cancel stop working.
+    if (d.doc.activeElement !== (input as unknown as Element)) {
+      setEditing(false);
+      focus.focus('buttons', 0);
+    }
   }
 
   function stopEditing(): void {

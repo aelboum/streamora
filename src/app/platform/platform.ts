@@ -10,6 +10,8 @@ export interface PlatformInfo {
   width: number;
   height: number;
   userAgent: string;
+  /** B: the TV's own language and region ("nl-NL"), '' when unknown. */
+  language?: string;
 }
 
 export interface PlatformCapabilities {
@@ -25,6 +27,13 @@ export interface PlatformCapabilities {
   secureKeyStore: boolean;
   /** WebCrypto PBKDF2 available (crypto.subtle). */
   webCrypto: boolean;
+}
+
+/** One storage unit (internal, USB) in MB. */
+export interface StorageUnitInfo {
+  type: string;
+  totalMB: number;
+  availableMB: number;
 }
 
 export interface MemoryInfo {
@@ -125,6 +134,8 @@ export interface Platform {
   info(): PlatformInfo;
   capabilities(): PlatformCapabilities;
   memory(): MemoryInfo;
+  /** Storage units and their free space; resolves [] when the platform cannot tell. Read-only. */
+  storage?(): Promise<StorageUnitInfo[]>;
   /** Leaves the application (Tizen) or does nothing (browser). */
   exit(): void;
   /** false when hidden (Home key, source change), true when shown again. */
@@ -142,7 +153,7 @@ export interface Platform {
 /** The window surface the platform layer needs. Tests pass a fake. */
 export interface PlatformWindow {
   document: Document;
-  navigator: { userAgent: string; onLine?: boolean };
+  navigator: { userAgent: string; onLine?: boolean; language?: string };
   innerWidth: number;
   innerHeight: number;
   addEventListener?(type: string, cb: () => void): void;

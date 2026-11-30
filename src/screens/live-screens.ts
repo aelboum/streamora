@@ -1,4 +1,5 @@
-// Registers the Stage 5 screens: Live TV, the player and the system-keyboard text entry, and
+// Registers the Stage 5 screens: Live TV, the player, the TV guide, AI info (AI-08) and the
+// system-keyboard text entry, and
 // provides the text-entry choice (Samsung IME preferred, app keyboard as fallback).
 import type { Router } from '../navigation/router.ts';
 import type { PlaylistService } from '../services/playlist-service.ts';
@@ -18,6 +19,11 @@ import { createPlayerScreen } from './player-screen.ts';
 import { createZapHistory } from './live-controls.ts';
 import { createTextEntryOverlay } from './text-entry-overlay.ts';
 import type { TextInputState } from './text-entry-overlay.ts';
+import { AI_INFO_SCREEN, createAiInfoOverlay } from './ai-info-overlay.ts';
+import type { AiInfoAi, AiInfoParams } from './ai-info-overlay.ts';
+import { PROGRAMME_SCREEN, createProgrammeOverlay } from './programme-overlay.ts';
+import type { ProgrammeParams } from './programme-overlay.ts';
+import type { ReminderStore } from '../services/reminders.ts';
 
 import type { CategoryPrefsStore } from '../content/category-prefs.ts';
 
@@ -32,6 +38,10 @@ export interface LiveScreenDeps {
   textInput: TextInputState;
   /** True when the system IME should be used (TV, keyboard setting 'auto'). */
   preferIme: boolean;
+  /** Live search keyboard panel for the Live TV search (optional). */
+  openLiveText?: OpenLiveText;
+  /** Touch screen (Android): text entry hints say "tap". */
+  touch?: boolean;
   now: () => number;
   setTimer: (fn: () => void, ms: number) => unknown;
   clearTimer: (h: unknown) => void;
@@ -44,9 +54,14 @@ export interface LiveScreenDeps {
   catPrefs?: CategoryPrefsStore | null;
   memoryMB?: () => number;
   minFreeMB?: number;
+  /** AI-08: AI programme information (absent = the dialog says AI is not set up). */
+  ai?: AiInfoAi | null;
+  /** TV guide "Remind me" (absent = no reminders). */
+  reminders?: ReminderStore | null;
 }
 
 import type { Parental } from '../services/parental.ts';
+import type { OpenLiveText } from './live-keyboard-overlay.ts';
 
 export type OpenText = (nav: Router, p: KeyboardParams) => void;
 
@@ -64,7 +79,7 @@ export function registerLiveScreens(router: Router, d: LiveScreenDeps): void {
     const pv = d.preview;
     return createLiveTvScreen({
       doc: d.doc, t: d.t, playlists: d.playlists, epg: d.epg, lists: d.lists, now: d.now,
-      setTimer: d.setTimer, clearTimer: d.clearTimer, openText: openText, log: d.log.child('live'), parental: d.parental,
+      setTimer: d.setTimer, clearTimer: d.clearTimer, openText: openText, openLiveText: d.openLiveText, log: d.log.child('live'), parental: d.parental,
       catPrefs: d.catPrefs, memoryMB: d.memoryMB, minFreeMB: d.minFreeMB,
       preview: engine && pv ? function () {
         return createLivePreview({
@@ -102,9 +117,35 @@ export function registerLiveScreens(router: Router, d: LiveScreenDeps): void {
     }, p as unknown as PlayerParams, nav);
   });
   router.register('tv-guide', function (p, nav) {
-    return createTvGuideScreen({ doc: d.doc, t: d.t, epg: d.epg, now: d.now, setTimer: d.setTimer, clearTimer: d.clearTimer }, p as unknown as PlayerParams, nav);
+    const gp = p as unknown as PlayerParams;
+    const engine = d.engine;
+    const pv = d.preview;
+    return createTvGuideScreen({
+      doc: d.doc, t: d.t, epg: d.epg, now: d.now, setTimer: d.setTimer, clearTimer: d.clearTimer, reminders: d.reminders || null,
+      // 2026-11-30: the channel keeps playing full screen behind the (semi-transparent) guide.
+      video: engine && pv ? function () {
+        return createLivePreview({
+          doc: d.doc, t: d.t, engine: engine, lifecycle: d.lifecycle, fullScreen: true,
+          createController: function () {
+            return createLiveController({
+              engine: engine,
+              resolve: function (ch) { return d.playlists.resolvePlayback(gp.playlistId, ch); },
+              setTimer: d.setTimer, clearTimer: d.clearTimer, now: d.now,
+              bufferSec: d.player.bufferSec, prepareTimeoutMs: d.player.prepareTimeoutMs, prepareStallMs: d.player.prepareStallMs,
+              zapDebounceMs: 0, retryDelaysMs: [], log: d.log.child('guide-video')
+            });
+          }
+        });
+      } : null
+    }, gp, nav);
+  });
+  router.register(PROGRAMME_SCREEN, function (p, nav) {
+    return createProgrammeOverlay({ doc: d.doc, t: d.t }, p as unknown as ProgrammeParams, nav);
+  });
+  router.register(AI_INFO_SCREEN, function (p, nav) {
+    return createAiInfoOverlay({ doc: d.doc, t: d.t, ai: d.ai || null }, p as unknown as AiInfoParams, nav);
   });
   router.register('text-entry', function (p, nav) {
-    return createTextEntryOverlay({ doc: d.doc, t: d.t, textInput: d.textInput, setTimer: d.setTimer }, p as unknown as KeyboardParams, nav);
+    return createTextEntryOverlay({ doc: d.doc, t: d.t, textInput: d.textInput, setTimer: d.setTimer, touch: !!d.touch }, p as unknown as KeyboardParams, nav);
   });
 }

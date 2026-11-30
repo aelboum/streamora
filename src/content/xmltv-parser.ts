@@ -4,8 +4,9 @@
 // element being read) is kept between chunks, so memory is bounded by the largest element, not the
 // file. Elements read:
 //   <channel id> <display-name/>… <icon src/> </channel>
-//   <programme start stop channel> <title/> <sub-title/> <desc/> <category/> </programme>
-// Everything else (credits, ratings, episode-num, …) is skipped. Entities (&amp; &lt; &gt; &quot;
+//   <programme start stop channel> <title/> <sub-title/> <desc/> <category/>
+//              <rating><value/></rating> (first one: Kijkwijzer and other age ratings) </programme>
+// Everything else (credits, episode-num, …) is skipped. Entities (&amp; &lt; &gt; &quot;
 // &apos; &#n; &#xh;) and CDATA are decoded; comments, processing instructions and DOCTYPE are
 // skipped. Text is cleaned and capped. Malformed tags are skipped and counted.
 //
@@ -28,6 +29,8 @@ export interface XmltvProgramme {
   subTitle: string;
   desc: string;
   category: string;
+  /** First <rating><value> (e.g. Kijkwijzer "12"); '' when none. */
+  rating: string;
 }
 
 export type XmltvVerdict = 'xmltv' | 'not-xmltv' | 'pending';
@@ -118,7 +121,7 @@ function attrs(tag: string): Record<string, string> {
   return out;
 }
 
-type Field = 'name' | 'title' | 'sub' | 'desc' | 'cat' | '';
+type Field = 'name' | 'title' | 'sub' | 'desc' | 'cat' | 'rating' | '';
 
 export function createXmltvParser(onChannel: (c: XmltvChannel) => void, onProgramme: (p: XmltvProgramme) => void,
   options?: XmltvParserOptions): XmltvParser {
@@ -133,6 +136,7 @@ export function createXmltvParser(onChannel: (c: XmltvChannel) => void, onProgra
   let chan: XmltvChannel | null = null;
   let prog: XmltvProgramme | null = null;
   let field: Field = '';
+  let inRating = false;
   let text = '';
   let textCap = 0;
 
@@ -157,6 +161,7 @@ export function createXmltvParser(onChannel: (c: XmltvChannel) => void, onProgra
       if (field === 'sub' && !prog.subTitle) { prog.subTitle = v; }
       if (field === 'desc' && !prog.desc) { prog.desc = v; }
       if (field === 'cat' && !prog.category) { prog.category = v; }
+      if (field === 'rating' && !prog.rating) { prog.rating = v.substring(0, 8); }
     }
     field = '';
     text = '';
@@ -198,8 +203,10 @@ export function createXmltvParser(onChannel: (c: XmltvChannel) => void, onProgra
     }
     if (closing) {
       if (field && ((field === 'name' && name === 'display-name') || (field === 'title' && name === 'title') ||
-          (field === 'sub' && name === 'sub-title') || (field === 'desc' && name === 'desc') || (field === 'cat' && name === 'category'))) {
+          (field === 'sub' && name === 'sub-title') || (field === 'desc' && name === 'desc') || (field === 'cat' && name === 'category') || (field === 'rating' && name === 'value'))) {
         closeField();
+      } else if (name === 'rating') {
+        inRating = false;
       } else if (name === 'channel' && chan) {
         if (chan.id) {
           sum.channels++;
@@ -220,8 +227,9 @@ export function createXmltvParser(onChannel: (c: XmltvChannel) => void, onProgra
       const a = attrs(raw);
       prog = {
         channel: cleanText(a.channel || '', 128), start: parseXmltvTime(a.start || '', offsetMin), stop: parseXmltvTime(a.stop || '', offsetMin),
-        title: '', subTitle: '', desc: '', category: ''
+        title: '', subTitle: '', desc: '', category: '', rating: ''
       };
+      inRating = false;
       if (selfClosing) { finishProgramme(); }
       return;
     }
@@ -237,6 +245,8 @@ export function createXmltvParser(onChannel: (c: XmltvChannel) => void, onProgra
     if (prog && name === 'sub-title') { openField('sub', maxTitle); }
     if (prog && name === 'desc') { openField('desc', maxDesc); }
     if (prog && name === 'category') { openField('cat', 60); }
+    if (prog && name === 'rating') { inRating = true; }
+    if (prog && inRating && name === 'value' && !prog.rating) { openField('rating', 8); }
   }
 
   function consume(final: boolean): void {

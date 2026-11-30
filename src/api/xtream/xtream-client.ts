@@ -168,6 +168,23 @@ export function buildXtreamStreamUrl(server: string, cred: XtreamCredentials, ty
   return server + '/' + type + '/' + encodeURIComponent(cred.username) + '/' + encodeURIComponent(cred.password) + '/' + id + '.' + ext;
 }
 
+function two(n: number): string { return (n < 10 ? '0' : '') + n; }
+
+/**
+ * Catch-up (timeshift) URL of a past programme on a live channel, Xtream layout:
+ * {server}/timeshift/{user}/{pass}/{minutes}/{YYYY-MM-DD:HH-MM}/{id}.ts. The start is written in
+ * the TV's local time: panels read it in their own time zone, which for most users is the same
+ * (documented limitation). Contains credentials: play time only, never stored or logged.
+ */
+export function buildXtreamTimeshiftUrl(server: string, cred: XtreamCredentials, id: string, startMs: number, durMin: number): string {
+  if (!ID_RE.test(id) || !(durMin > 0 && durMin <= 1440)) {
+    throw new Error('invalid stream reference');
+  }
+  const d = new Date(startMs);
+  const at = d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()) + ':' + two(d.getHours()) + '-' + two(d.getMinutes());
+  return server + '/timeshift/' + encodeURIComponent(cred.username) + '/' + encodeURIComponent(cred.password) + '/' + Math.ceil(durMin) + '/' + at + '/' + id + '.ts';
+}
+
 /** XMLTV endpoint of the panel (consumed by the Stage 5 EPG engine). Contains credentials. */
 export function buildXtreamXmltvUrl(server: string, cred: XtreamCredentials): string {
   return server + '/xmltv.php?username=' + encodeURIComponent(cred.username) + '&password=' + encodeURIComponent(cred.password);

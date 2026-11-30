@@ -29,7 +29,7 @@ import { createFakeEngine } from '../fakes/fake-engine.mjs';
 
 const M3U = readFileSync(new URL('../fixtures/m3u/provider-extended.m3u', import.meta.url), 'utf8');
 const GUIDE = readFileSync(new URL('../fixtures/xmltv/guide.xml', import.meta.url), 'utf8');
-const KEY = { left: 37, up: 38, right: 39, down: 40, ok: 13, back: 10009, chUp: 427, chDown: 428, playPause: 10252 };
+const KEY = { left: 37, up: 38, right: 39, down: 40, ok: 13, back: 10009, chUp: 427, chDown: 428, playPause: 10252, green: 404 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(fn, ms, what) {
   const t0 = Date.now();
@@ -98,10 +98,11 @@ async function setup(opts = {}) {
   const lifecycle = { on: (cb) => { lifeCbs.push(cb); return () => lifeCbs.splice(lifeCbs.indexOf(cb), 1); } };
   registerPlaylistScreens(router, { doc, playlists, t, now: clockNow, ...timers, openText: textOpener(!!opts.ime), live: true });
   registerLiveScreens(router, {
-    doc, t, playlists, epg, lists, lifecycle, engine: fe.engine, textInput, preferIme: !!opts.ime, now: clockNow, ...timers, log,
+    doc, t, playlists, epg, lists, lifecycle, engine: fe.engine, textInput, preferIme: !!opts.ime, touch: !!opts.touch, now: clockNow, ...timers, log,
     player: { bufferSec: 2, prepareTimeoutMs: 15000, zapDebounceMs: 40, retryDelaysMs: [50, 50, 50] },
     preview: opts.preview ? { debounceMs: 60 } : null,
-    parental: opts.parental || null
+    parental: opts.parental || null,
+    ai: opts.ai || null
   });
   router.register('diagnostics', () => ({ mount() {}, onShow() {}, onHide() {}, onKey: () => false, onBack: () => false, destroy() {} }));
   let k = 0;
@@ -167,6 +168,36 @@ test('Live TV: channel list, logos, current programme, channel details, channel 
   env.press('down');
   await sleep(150);
   assert.match(env.layer().findAll('ss-live__info')[0].textContent, /No guide information/, 'missing programme data');
+});
+
+test('AI-08 Live TV: Red and the "AI info" action ask about the programme on now; the answer appears in a dialog', async () => {
+  const calls = [];
+  const ai = {
+    manager: { runTask: (task, req, o) => { calls.push({ task, req, o }); return Promise.resolve({ ok: true, text: 'A lunchtime news special.', provider: 'gemini', model: 'm', usage: { inputTokens: 1, outputTokens: 1 }, cached: false, fallback: false }); } },
+    registry: { descriptor: () => ({ name: 'Google Gemini' }) }
+  };
+  const env = await setup({ ai });
+  await openLive(env);
+  await sleep(150);
+  env.press(403); // Red
+  await sleep(20);
+  assert.equal(env.router.overlay(), 'ai-info');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].task, 'epg.summary', 'the programme has a description');
+  assert.match(calls[0].req.prompt, /^Channel: News One HD\nProgramme: Midday "Special"\nDescription: /);
+  assert.doesNotMatch(calls[0].req.prompt, /secure\.example|demo_user|demo_pass|https?:/, 'nothing from the playlist address');
+  assert.match(env.layer().textContent, /A lunchtime news special\./);
+  env.press('back');
+  assert.equal(env.router.overlay(), null, 'Back closes the dialog');
+  env.press('right');
+  const buttons = env.layer().findAll('ss-live__actions')[0].findAll('ss-button').map((b) => b.textContent);
+  assert.deepEqual(buttons, ['Watch', 'Add to favourites', 'TV guide', 'Update guide', 'AI info']);
+  env.press('right', 4);
+  assert.deepEqual(env.focused().filter((x) => x === 'AI info'), ['AI info']);
+  env.press('ok');
+  await sleep(20);
+  assert.equal(env.router.overlay(), 'ai-info', 'D6: reachable with arrows and OK');
+  assert.equal(calls.length, 2);
 });
 
 test('Live TV: category navigation, Back steps left then leaves', async () => {
@@ -297,6 +328,20 @@ test('Channel search with the app keyboard: name and number; no results; results
   goKey(kl.findIndex((x) => x.action === 'done')); env.press('ok');
   assert.deepEqual(rowNames(env), []);
   assert.match(env.layer().textContent, /No channel matches this search/);
+});
+
+test('Keyboard on a touch screen (Android): the hints say tap, not OK or TV keyboard', async () => {
+  const env = await setup({ ime: true, touch: true });
+  await openLive(env);
+  env.press('back');
+  env.press('up', 3);
+  env.press('ok'); // Search -> system keyboard dialog
+  assert.equal(env.router.overlay(), 'text-entry');
+  await sleep(5);
+  assert.match(env.layer().textContent, /Type with the keyboard\. Tap Done to save\./);
+  assert.equal(/TV keyboard/.test(env.layer().textContent), false);
+  env.press('back'); // leave the field
+  assert.match(env.layer().textContent, /Tap the field to type again\./);
 });
 
 test('Keyboard strategy: Samsung IME preferred, Back closes the IME first, Done/Cancel keys, password input, fallback keeps the text', async () => {
@@ -541,4 +586,66 @@ test('Stage 7F preview: a channel without a logo gets the no-logo class (empty b
   env.fe.picture();
   await sleep(10);
   assert.match(slot(env).className, /is-live/);
+});
+
+// ---------------------------------------------------------------- accent-insensitive channel search
+test('Live TV search is accent-insensitive: "cafe" and "munchen" find "Café TV" and "MÜNCHEN EINS"; names shown as stored', async () => {
+  const m3u = '#EXTM3U url-tvg="http://epg.example.org/guide.xml"\n' +
+    ['News One', 'Café TV', 'MÜNCHEN EINS', 'News Two'].map((n, i) =>
+      '#EXTINF:-1 tvg-id="acc' + i + '" group-title="News",' + n + '\nhttp://s.example/live/acc' + i + '.ts\n').join('');
+  const env = await setup({ m3u });
+  await openLive(env);
+  env.press('back');
+  env.press('up', 3);
+  assert.equal(focusedCat(env).findAll('ss-cat__name')[0].textContent, 'Search');
+  const kl = keyboardLayout(env.t, 'text');
+  const pos = () => Number(env.layer().findAll('is-focused')[0].attributes['data-key']);
+  function goKey(target) {
+    const tr = Math.floor(target / KEY_COLUMNS);
+    while (Math.floor(pos() / KEY_COLUMNS) < tr) env.press('down');
+    while (Math.floor(pos() / KEY_COLUMNS) > tr) env.press('up');
+    while (pos() < target) env.press('right');
+    while (pos() > target) env.press('left');
+  }
+  function search(word) {
+    env.press('ok');
+    assert.equal(env.router.overlay(), 'keyboard');
+    goKey(kl.findIndex((x) => x.action === 'clear')); env.press('ok');
+    for (const c of word) { goKey(kl.findIndex((x) => x.text === c)); env.press('ok'); }
+    goKey(kl.findIndex((x) => x.action === 'done'));
+    env.press('ok');
+  }
+  search('cafe');
+  await until(() => rowNames(env).join() === 'Café TV', 2000, 'cafe → Café TV');
+  env.press('back');
+  search('munchen');
+  await until(() => rowNames(env).join() === 'MÜNCHEN EINS', 2000, 'munchen → MÜNCHEN EINS');
+  env.press('back');
+  search('news');
+  await until(() => rowNames(env).join() === 'News One,News Two', 2000, 'plain search unchanged');
+});
+
+// ---------------------------------------------------------------- TV guide over the playing channel
+test('TV guide (2026-11-30): the channel plays full screen behind a see-through guide; Back returns to the Live TV preview', async () => {
+  const env = await setup({ preview: true });
+  await openLive(env);
+  await until(() => env.fe.loads().length === 1, 2000, 'preview load');
+  const channelUrl = env.fe.loads()[0].url;
+  env.press('green');
+  assert.equal(env.router.stack().slice(-1)[0], 'tv-guide');
+  await until(() => env.fe.loads().length === 2, 2000, 'guide video load');
+  assert.equal(env.fe.loads()[1].url, channelUrl, 'the same channel plays behind the guide');
+  const r = env.fe.rects[env.fe.rects.length - 1];
+  assert.deepEqual(r, [0, 0, 1920, 1080], 'full screen');
+  assert.equal(htmlPlaying(env), true, 'page transparent: the video shows through');
+  assert.equal(env.layer().findAll('ss-guide--video').length, 1, 'see-through guide style');
+  env.fe.prepared();
+  env.fe.picture();
+  await sleep(10);
+  // Back: the guide's player is released, the Live TV preview takes over again.
+  env.press('back');
+  assert.equal(env.router.stack().slice(-1)[0], 'live-tv');
+  await until(() => env.fe.loads().length === 3, 2000, 'preview again');
+  const last = env.fe.rects[env.fe.rects.length - 1];
+  assert.deepEqual([last[2], last[3]], [556, 313], 'back in the preview slot');
 });

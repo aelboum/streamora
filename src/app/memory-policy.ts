@@ -10,8 +10,11 @@ import type { Platform } from './platform/platform.ts';
 
 /** Expensive work stops below this much free memory (Stage 9/10/11/14 floor; your decision). */
 export const WORK_FLOOR_MB = 150;
-/** Guide (XMLTV) downloads stop below this (Stage 7E). */
+/** Guide (XMLTV) downloads stop below this (Stage 7E; Android keeps it). */
 export const GUIDE_FLOOR_MB = 200;
+/** A: Samsung guide floor, lowered at the user's request (the TV ran at 160–200 MB free, so 200
+ *  stopped nearly every download). Below about 100 MB the TV may close the app. */
+export const TIZEN_GUIDE_FLOOR_MB = 120;
 /** Live catalogue kept in memory after Live TV closes, on measured platforms (Stage 9). */
 export const LIVE_CACHE_MAX_CHARS = 8000000;
 /** Without a measurement the cache is kept only for smaller catalogues (≈ 25,000 channels). */
@@ -52,7 +55,7 @@ export function createMemoryPolicy(platform: Pick<Platform, 'name' | 'memory'>):
     measured: measured,
     freeMB: freeMB,
     workFloorMB: measured ? WORK_FLOOR_MB : 0,
-    guideFloorMB: measured ? GUIDE_FLOOR_MB : 0,
+    guideFloorMB: !measured ? 0 : platform.name === 'tizen' ? TIZEN_GUIDE_FLOOR_MB : GUIDE_FLOOR_MB,
     low: function () {
       const mb = freeMB();
       return measured && mb >= 0 && mb < WORK_FLOOR_MB;

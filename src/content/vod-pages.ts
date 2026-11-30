@@ -19,6 +19,7 @@
 import type { CatalogueStore, VodPageSection } from '../storage/catalogue-store.ts';
 import type { Category, VodItem } from '../models/content.ts';
 import { fnv1a32 } from '../utils/bytes.ts';
+import { hasNonAscii, searchKey } from './search-text.ts';
 
 export const VOD_INDEX_VERSION = 2;
 export const PAGE_ITEMS = 1000;
@@ -47,6 +48,9 @@ export interface VodIndexPayload {
   p: string[];
   /** Content hash (incremental updates: an identical list is not rewritten). */
   h: string;
+  /** Cast pages (series, 2026-11-29): one folded cast line per position, aligned with the name
+   *  pages. Absent in lists saved before; the actor search then has no cast to look in. */
+  cp?: number;
 }
 
 interface ItemPage { v: number; r: Row[] }
@@ -82,6 +86,8 @@ export interface VodInput {
   ext: string;
   genre: string;
   adult: boolean;
+  /** Cast as given by the list (series); kept only for the actor search. */
+  cast?: string;
 }
 
 export interface VodPageWriter {
@@ -112,6 +118,10 @@ export function createVodPageWriter(store: CatalogueStore, pid: string, section:
   const checksums: string[] = [];
   let rows: Row[] = [];
   let names: string[] = [];
+  // Series: cast lines (folded) next to the names, written as cast pages with the same boundaries.
+  const withCast = section === 'series';
+  let casts: string[] = [];
+  let castPages = 0;
   let total = 0;
   let itemPages = 0;
   let namePages = 0;
@@ -137,7 +147,7 @@ export function createVodPageWriter(store: CatalogueStore, pid: string, section:
     return [prefixes.length - 1, url.substring(slash + 1)];
   }
 
-  function queue(kind: 'i' | 'n', n: number, data: unknown): void {
+  function queue(kind: 'i' | 'n' | 'c', n: number, data: unknown): void {
     chain = chain.then(function () {
       if (writeError) {
         return;
@@ -168,6 +178,10 @@ export function createVodPageWriter(store: CatalogueStore, pid: string, section:
     if (names.length) {
       queue('n', namePages++, { v: VOD_INDEX_VERSION, n: names.join('\n') });
       names = [];
+    }
+    if (withCast && casts.length) {
+      queue('c', castPages++, { v: VOD_INDEX_VERSION, n: casts.join('\n') });
+      casts = [];
     }
   }
 
@@ -207,6 +221,7 @@ export function createVodPageWriter(store: CatalogueStore, pid: string, section:
       const rating = x.rating !== null && x.rating >= 0 && x.rating <= 10 ? Math.round(x.rating * 10) : -1;
       rows.push([x.id, x.name, ip, ir, x.year !== null && x.year > 0 ? x.year : 0, rating, x.ext, x.genre, (x.adult || cats[cat][2] === 1) ? 1 : 0]);
       names.push(x.name.toLowerCase().replace(/\n/g, ' '));
+      if (withCast) { casts.push(searchKey(String(x.cast || '')).replace(/\n/g, ' ').substring(0, 300)); }
       total++;
       if (rows.length >= PAGE_ITEMS) { flushItems(); }
       if (names.length >= NAME_PAGE) { flushNames(); }
@@ -224,7 +239,9 @@ export function createVodPageWriter(store: CatalogueStore, pid: string, section:
           throw new Error('page write failed');
         }
         const h = fnv1a32(checksums.join(',') + '|' + JSON.stringify(cats) + '|' + prefixes.join('\n'));
-        return { v: VOD_INDEX_VERSION, s: section, g: gen, t: total, ip: itemPages, np: namePages, c: cats, p: prefixes, h: h };
+        const out: VodIndexPayload = { v: VOD_INDEX_VERSION, s: section, g: gen, t: total, ip: itemPages, np: namePages, c: cats, p: prefixes, h: h };
+        if (castPages > 0) { out.cp = castPages; }
+        return out;
       });
     }
   };
@@ -257,8 +274,22 @@ export interface VodView {
   ensure(positions: number[]): Promise<void>;
   /** True when the position's page could not be read (missing or damaged file). */
   failed(pos: number): boolean;
-  /** Incremental search over the name pages; `onProgress` receives the results found so far. */
-  search(query: string, max: number, onProgress?: (sofar: number[]) => void): SearchJob;
+  /** Incremental search over the name pages; `onProgress` receives the results found so far.
+   *  Accent-insensitive: names with non-ASCII characters are compared through `fold` (default
+   *  searchKey, search-text.ts); the query is always folded. */
+  search(query: string, max: number, onProgress?: (sofar: number[]) => void, fold?: (name: string) => string): SearchJob;
+  /** AI-09-D: several title queries in one name-page pass; positions per query (prefix first). */
+  searchMany(queries: string[], maxEach: number): { result: Promise<number[][]>; cancel(): void };
+  /**
+   * 2026-11-30: many titles at once (Wikidata works of a person), fast: a name matches a query when
+   * its normalised words start with it, or do after one short tag (≤ 3 letters, "NL - …"). Queries
+   * must already be normalised by `norm`. One pass over the name pages; a lookup by first word.
+   */
+  startsMany?(queries: string[], norm: (s: string) => string, maxEach: number): { result: Promise<number[][]>; cancel(): void };
+  /** True when this list has cast pages (series saved since 2026-11-29). */
+  hasCast(): boolean;
+  /** Positions whose cast contains the person (all name words, accent-insensitive); [] without cast pages. */
+  searchCast(person: string, max: number): { result: Promise<number[]>; cancel(): void };
   /**
    * Stage 11: title and year of each position (for sorting one category), read page by page in
    * page order; '' / 0 where a page or row could not be read. Keeps no extra pages.
@@ -469,8 +500,11 @@ export function createVodView(store: CatalogueStore, pid: string, idx: VodIndexP
       }
       return chain;
     },
-    search: function (query, max, onProgress) {
-      const words = query.toLowerCase().replace(/^\s+|\s+$/g, '').split(/\s+/);
+    search: function (query, max, onProgress, fold) {
+      // Accent-insensitive (search-text.ts): the query and the names are compared in their folded
+      // form; the stored names and the shown titles are unchanged.
+      const key = fold || searchKey;
+      const words = searchKey(query.replace(/^\s+|\s+$/g, '')).split(/\s+/);
       let cancelled = false;
       const starts: number[] = [];
       const contains: number[] = [];
@@ -483,7 +517,11 @@ export function createVodView(store: CatalogueStore, pid: string, idx: VodIndexP
             return starts.concat(contains).slice(0, max);
           }
           // One name page at a time: the previous page is released before the next is read.
-          const list = r.status === 'ok' ? r.data.n.split('\n') : [];
+          const text = r.status === 'ok' ? r.data.n : '';
+          const raw = text ? text.split('\n') : [];
+          // Only names with a non-ASCII character are folded; a page without any is used as it is
+          // (one native scan of the page text decides).
+          const list = hasNonAscii(text) ? raw.map(function (x) { return hasNonAscii(x) ? key(x) : x; }) : raw;
           const base = k * NAME_PAGE;
           for (let j = 0; j < list.length && starts.length < max; j++) {
             const n = list[j];
@@ -503,6 +541,116 @@ export function createVodView(store: CatalogueStore, pid: string, idx: VodIndexP
       }
       const result = words[0] ? scan(0) : Promise.resolve([]);
       return { result: result, cancel: function () { cancelled = true; } };
+    },
+    hasCast: function () { return typeof idx.cp === 'number' && idx.cp > 0; },
+    searchCast: function (person, max) {
+      const words = searchKey(String(person).replace(/^\s+|\s+$/g, '')).split(/[^a-z0-9؀-ۿ]+/).filter(function (w) { return w.length > 1; });
+      const pages = typeof idx.cp === 'number' ? idx.cp : 0;
+      const found: number[] = [];
+      let cancelled = false;
+      function scan(k: number): Promise<number[]> {
+        if (cancelled || k >= pages || found.length >= max) { return Promise.resolve(found.slice(0, max)); }
+        return store.loadPage(pid, section, idx.g, 'c', k, isNamePage).then(function (r) {
+          if (cancelled) { return found.slice(0, max); }
+          const list = r.status === 'ok' ? r.data.n.split('\n') : [];
+          const base = k * NAME_PAGE;
+          for (let j = 0; j < list.length && found.length < max; j++) {
+            const c = list[j];
+            if (!c) { continue; }
+            let ok = true;
+            for (let w = 0; w < words.length; w++) { if (c.indexOf(words[w]) < 0) { ok = false; break; } }
+            if (ok) { found.push(base + j); }
+          }
+          return scan(k + 1);
+        });
+      }
+      const result = words.length && pages ? scan(0) : Promise.resolve([]);
+      return { result: result, cancel: function () { cancelled = true; } };
+    },
+    searchMany: function (queries, maxEach) {
+      // AI-09-D: several titles in one pass over the name pages (each title: all its words in the
+      // name, prefix matches first, at most maxEach); same folding as search().
+      const qs: string[][] = [];
+      for (let i = 0; i < queries.length; i++) {
+        const w = searchKey(String(queries[i]).replace(/^\s+|\s+$/g, '')).split(/\s+/);
+        qs.push(w[0] ? w : []);
+      }
+      const starts: number[][] = [];
+      const contains: number[][] = [];
+      for (let i = 0; i < qs.length; i++) { starts.push([]); contains.push([]); }
+      let cancelled = false;
+      function done(): number[][] {
+        const out: number[][] = [];
+        for (let i = 0; i < qs.length; i++) { out.push(starts[i].concat(contains[i]).slice(0, maxEach)); }
+        return out;
+      }
+      function full(): boolean {
+        for (let i = 0; i < qs.length; i++) { if (qs[i].length && starts[i].length < maxEach) { return false; } }
+        return true;
+      }
+      function scan(k: number): Promise<number[][]> {
+        if (cancelled || k >= idx.np || full()) { return Promise.resolve(done()); }
+        return store.loadPage(pid, section, idx.g, 'n', k, isNamePage).then(function (r) {
+          if (cancelled) { return done(); }
+          const text = r.status === 'ok' ? r.data.n : '';
+          const raw = text ? text.split('\n') : [];
+          const list = hasNonAscii(text) ? raw.map(function (x) { return hasNonAscii(x) ? searchKey(x) : x; }) : raw;
+          const base = k * NAME_PAGE;
+          for (let j = 0; j < list.length; j++) {
+            const n = list[j];
+            for (let q = 0; q < qs.length; q++) {
+              const words = qs[q];
+              if (!words.length || starts[q].length >= maxEach) { continue; }
+              let ok = true;
+              for (let w = 0; w < words.length; w++) { if (n.indexOf(words[w]) < 0) { ok = false; break; } }
+              if (!ok) { continue; }
+              if (n.indexOf(words[0]) === 0) { starts[q].push(base + j); } else if (contains[q].length < maxEach) { contains[q].push(base + j); }
+            }
+          }
+          return scan(k + 1);
+        });
+      }
+      const result = qs.length ? scan(0) : Promise.resolve([]);
+      return { result: result, cancel: function () { cancelled = true; } };
+    },
+    startsMany: function (queries, norm, maxEach) {
+      const byFirst: Record<string, number[]> = {};
+      const out: number[][] = [];
+      for (let i = 0; i < queries.length; i++) {
+        out.push([]);
+        const q = queries[i];
+        if (!q) { continue; }
+        const f = 'w' + q.split(' ')[0];
+        (byFirst[f] || (byFirst[f] = [])).push(i);
+      }
+      let cancelled = false;
+      function hit(n: string, base: number): void {
+        const sp = n.indexOf(' ');
+        const cands = byFirst['w' + (sp < 0 ? n : n.substring(0, sp))];
+        if (!cands) { return; }
+        for (let c = 0; c < cands.length; c++) {
+          const qi = cands[c];
+          const q = queries[qi];
+          if (out[qi].length < maxEach && (n === q || n.indexOf(q + ' ') === 0)) { out[qi].push(base); }
+        }
+      }
+      function scan(k: number): Promise<number[][]> {
+        if (cancelled || k >= idx.np) { return Promise.resolve(out); }
+        return store.loadPage(pid, section, idx.g, 'n', k, isNamePage).then(function (r) {
+          if (cancelled) { return out; }
+          const raw = r.status === 'ok' && r.data.n ? r.data.n.split('\n') : [];
+          const base = k * NAME_PAGE;
+          for (let j = 0; j < raw.length; j++) {
+            const n = norm(raw[j]);
+            if (!n) { continue; }
+            hit(n, base + j);
+            const sp = n.indexOf(' ');
+            if (sp > 0 && sp <= 3) { hit(n.substring(sp + 1), base + j); }
+          }
+          return scan(k + 1);
+        });
+      }
+      return { result: queries.length ? scan(0) : Promise.resolve(out), cancel: function () { cancelled = true; } };
     },
     sortKeys: function (positions) {
       const names: string[] = [];

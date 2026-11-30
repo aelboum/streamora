@@ -74,6 +74,10 @@
 
 .ss-details dd {
   width: 760px;
+  /* The rest of the line, so the next label always starts a new line: in a panel wider than
+     1020 px the next dt fitted after the dd and every label slid one place (0.3.5 finding). */
+  width: -webkit-calc(100% - 260px);
+  width: calc(100% - 260px);
   margin: 0 0 12px;
   font-size: 24px;
   color: {{color.text}};
@@ -643,6 +647,63 @@
 }
 
 .ss-srch__box.is-focused { background: #EEF2F8; box-shadow: {{ring}}; }
+
+/* Live search (2026-11-29): query box + docked keyboard on the left, results on the right.
+   184 content edge + 504 + 32 gap + 1104 (4 cards) = 1824 = 1920 − 96 safe area. */
+.ss-srch__body { display: flex; flex-direction: row; align-items: flex-start; }
+.ss-srch__left { width: 504px; flex-shrink: 0; margin-right: 32px; }
+.ss-srch__left .ss-srch__box { width: 504px; padding: 0 24px; }
+.ss-srch__right { width: 1104px; overflow: hidden; }
+.ss-srch__right .ss-srch__message { margin-top: 0; }
+.ss-skb { display: flex; flex-wrap: wrap; width: 504px; margin-top: 24px; }
+.ss-skb__key {
+  width: 76px;
+  height: 64px;
+  margin: 0 8px 8px 0;
+  border-radius: 12px;
+  box-sizing: border-box;
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 30px;
+  line-height: 64px;
+  text-align: center;
+  color: {{color.text}};
+  overflow: hidden;
+}
+.ss-skb__key--action { font-size: 15px; line-height: 18px; padding-top: 14px; }
+.ss-skb__key.is-focused { background: #EEF2F8; color: {{color.bg}}; box-shadow: {{ring}}; }
+/* AI-09-D: the wide "Ask AI" key (eighth row) and the hints for rows above / below the three shown. */
+.ss-skb__key--ai { width: 496px; font-size: 22px; line-height: 64px; padding-top: 0; background: rgba(79, 168, 255, 0.18); }
+.ss-srch__more { margin-top: 12px; font-size: 22px; line-height: 30px; color: {{color.textTertiary}}; }
+.ss-srch__ai { margin-top: 4px; color: {{color.textTertiary}}; }
+
+/* Live keyboard panel (Movies / Series / Live TV search): over the category column, the results
+   beside it stay visible and update while typing. */
+.ss-lkb {
+  position: absolute;
+  left: 136px;
+  top: 120px;
+  width: 552px;
+  padding: 24px;
+  box-sizing: border-box;
+  border-radius: 24px;
+  background: {{color.bg}};
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 12px 48px rgba(0, 0, 0, 0.6);
+}
+.ss-lkb__title { font-size: 26px; font-weight: 600; color: {{color.text}}; margin-bottom: 16px; }
+.ss-lkb__value {
+  height: 72px;
+  padding: 0 24px;
+  border-radius: 36px;
+  background: {{color.glass2}};
+  font-size: 30px;
+  line-height: 72px;
+  color: {{color.text}};
+  white-space: nowrap;
+  overflow: hidden;
+}
+.ss-lkb .ss-skb { margin-top: 20px; }
+.ss-lkb__hint { margin-top: 8px; font-size: 20px; color: {{color.textTertiary}}; }
 .ss-srch__icon { font-size: 44px; margin-right: 20px; }
 .ss-srch__query { font-size: 32px; color: {{color.text}}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ss-srch__query.is-hint { color: {{color.textTertiary}}; }
@@ -824,12 +885,30 @@
 /* ------------------------------------------------------------ TV guide grid (Stage 7B.2 part 4)
    Channel column 320 + 1320 px of time (165 min at 8 px/min) = the 1640 content width. */
 .ss-guide__info {
+  position: relative;
   height: 170px;
   overflow: hidden;
 }
 
-.ss-guide__ichan { font-size: 24px; color: {{color.textTertiary}}; }
-.ss-guide__ititle { margin-top: 6px; font-size: 40px; font-weight: 600; color: {{color.text}}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 2026-11-30: the channel plays full screen behind the guide (AVPlay video plane; the page is made
+   transparent by the preview's ss-playing class). The guide is a dark see-through layer over it. */
+.ss-guide__video { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
+.ss-guide__video .ss-preview { width: 1920px; height: 1080px; margin: 0; border-radius: 0; background: transparent; }
+.ss-guide__video .ss-preview__logo,
+.ss-guide__video .ss-preview__note { display: none; }
+.ss-guide--video { background: linear-gradient(to bottom, rgba(6, 10, 22, 0.78) 0%, rgba(6, 10, 22, 0.66) 40%, rgba(6, 10, 22, 0.80) 100%); }
+.ss-guide--video .ss-guide__chan,
+.ss-guide--video .ss-guide__cell { background: rgba(18, 26, 46, 0.55); }
+.ss-guide--video .ss-guide__cell.is-live { background: rgba(79, 168, 255, 0.24); }
+.ss-guide--video .ss-guide__row.is-current .ss-guide__chan { background: rgba(79, 168, 255, 0.30); }
+.ss-guide--video .ss-guide__cell.is-focused { background: #EEF2F8; }
+
+/* AI-08: "AI info" button, top right of the info panel (reached with ▲ from the first channel). */
+.ss-guide__ai { position: absolute; top: 0; right: 0; }
+.ss-guide__ai .ss-button { min-width: 0; height: 60px; padding: 0 24px; font-size: 22px; line-height: 58px; }
+
+.ss-guide__ichan { margin-right: 280px; font-size: 24px; color: {{color.textTertiary}}; }
+.ss-guide__ititle { margin-top: 6px; margin-right: 280px; font-size: 40px; font-weight: 600; color: {{color.text}}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ss-guide__itime { margin-top: 4px; font-size: 24px; color: {{color.accent}}; }
 .ss-guide__idesc { margin-top: 8px; max-height: 72px; overflow: hidden; font-size: 22px; line-height: 36px; color: {{color.textBody}}; }
 
@@ -938,3 +1017,29 @@
   font-size: 22px;
   color: {{color.textTertiary}};
 }
+
+/* Reminder set (top bar in the accent colour) and catch-up available (dotted bottom line). */
+.ss-guide__cell.is-reminded { box-shadow: inset 0 4px 0 {{color.accent}}; }
+.ss-guide__cell.is-catchup { border-bottom: 3px dotted {{color.accent}}; }
+
+/* Age rating badge (Kijkwijzer: AL, 6, 9, 12, 14, 16, 18), after a programme's time or title. */
+.ss-age {
+  display: inline-block;
+  min-width: 34px;
+  height: 30px;
+  margin-left: 12px;
+  padding: 0 6px;
+  box-sizing: border-box;
+  border-radius: 6px;
+  font-size: 20px;
+  font-weight: bold;
+  line-height: 30px;
+  text-align: center;
+  vertical-align: middle;
+  color: #ffffff;
+  background: #6b7280;
+}
+.ss-age--all { background: #2e9d3e; }
+.ss-age--young { background: #c99a00; }
+.ss-age--teen { background: #e06c00; }
+.ss-age--adult { background: #d32f2f; }

@@ -43,6 +43,7 @@ import type { CategoryPrefs, CategoryPrefsStore } from '../content/category-pref
 import { createCategoryManager } from './category-manager.ts';
 import type { ManagerResult } from './category-manager.ts';
 import type { ConfirmParams } from './confirm-dialog.ts';
+import type { OpenLiveText } from './live-keyboard-overlay.ts';
 
 export interface VodBrowseDeps {
   doc: Document;
@@ -53,6 +54,8 @@ export interface VodBrowseDeps {
   setTimer: (fn: () => void, ms: number) => unknown;
   clearTimer: (h: unknown) => void;
   openText: (nav: Router, p: KeyboardParams) => void;
+  /** Live search: docked keyboard panel with results while typing (optional; else openText). */
+  openLiveText?: OpenLiveText;
   log: Logger;
   /** Stage 7B.2: adult categories and titles need the PIN while locked. */
   parental?: Parental | null;
@@ -519,9 +522,32 @@ export function createVodBrowseScreen(d: VodBrowseDeps, p: VodBrowseParams, nav:
   }
 
   function openSearch(): void {
+    // Live search (2026-11-29): with the docked keyboard panel the results update while typing;
+    // without it (tests, older wiring) the text keyboard hands the query over on Done as before.
+    if (d.openLiveText) {
+      d.openLiveText(nav, {
+        title: t('vod.searchTitle'), value: query, maxLength: 40,
+        onChange: function (q) { runSearch(q, false); },
+        onDone: function (q) {
+          if (q !== query) { runSearch(q, true); return; }
+          if (results.length && catPos === 0) { focus.focus('grid', 0); }
+        },
+        openTv: function (v) { openTextSearch(v); }
+      });
+      return;
+    }
+    openTextSearch(query);
+  }
+
+  function openTextSearch(value: string): void {
     d.openText(nav, {
-      title: t('vod.searchTitle'), value: query, mode: 'text', maxLength: 40,
-      onDone: function (q) {
+      title: t('vod.searchTitle'), value: value, mode: 'text', maxLength: 40,
+      onDone: function (q) { runSearch(q, true); }
+    });
+  }
+
+  /** `focusResults`: move to the first result when it appears (Done); live typing keeps the focus. */
+  function runSearch(q: string, focusResults: boolean): void {
         if (!view || !alive) {
           return;
         }
@@ -530,7 +556,7 @@ export function createVodBrowseScreen(d: VodBrowseDeps, p: VodBrowseParams, nav:
         if (searchJob) { searchJob.cancel(); searchJob = null; }
         query = q.replace(/^\s+|\s+$/g, '');
         results = [];
-        let focused = false;
+        let focused = !focusResults;
         function show(r: number[], running: boolean): void {
           if (!alive || v !== view) {
             return;
@@ -575,8 +601,6 @@ export function createVodBrowseScreen(d: VodBrowseDeps, p: VodBrowseParams, nav:
           show(r, false);
           renderStatus();
         });
-      }
-    });
   }
 
   // Find a category (design 23a): side sheet inside this screen; the filter is typed in the text

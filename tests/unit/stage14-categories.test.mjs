@@ -244,6 +244,12 @@ async function openLive(env, reset) {
   if (reset) { env.router.resetTo('live-tv', { playlistId: env.pl.id }); } else { env.router.push('live-tv', { playlistId: env.pl.id }); }
   await until(() => env.log.entries().filter((e) => e.msg === 'live tv ready').length > n, 20000, 'live tv ready');
 }
+// F: closing the manager after a hide/show reloads the channel list (hidden channels not loaded).
+async function closeAndReload(env) {
+  const n = env.log.entries().filter((e) => e.msg === 'live tv ready').length;
+  env.press('back');
+  await until(() => env.log.entries().filter((e) => e.msg === 'live tv ready').length > n, 20000, 'reload after hide/show');
+}
 const catNames = (env) => env.layer().findAll('ss-cat').filter((c) => c.style.display !== 'none').map((c) => c.findAll('ss-cat__name')[0].textContent);
 const catCounts = (env) => env.layer().findAll('ss-cat').filter((c) => c.style.display !== 'none').map((c) => c.findAll('ss-cat__count')[0].textContent);
 const sheet = (env) => env.layer().findAll('ss-catman')[0];
@@ -279,10 +285,10 @@ test('Stage 14 Live TV: Manage categories row; hide, move, saved at once; column
   assert.deepEqual(sheetRows(env), ['Group 0 [hidden]', 'Group 2', '⇅  Group 1']);
   env.press('ok'); // put down: saved
   assert.equal(env.catPrefs.get(env.pl.id, 'live').order.length, 3);
-  env.press('back'); // close
+  await closeAndReload(env); // close: the hidden category's channels are no longer loaded
   assert.equal(sheetOpen(env), false);
   assert.deepEqual(catNames(env), ['Search', 'Favourites', 'Recently watched', 'All channels', 'Manage categories', 'Group 2', 'Group 1']);
-  assert.equal(catCounts(env)[3], '30', 'All channels still counts every channel');
+  assert.equal(catCounts(env)[3], '20', 'F: All channels counts only the visible channels');
   env.press('down'); // Group 2
   await until(() => chanNames(env)[0] === 'Channel 3', 2000, 'group 2 channels');
   env.press('ok'); // into the channels
@@ -293,8 +299,8 @@ test('Stage 14 Live TV: Manage categories row; hide, move, saved at once; column
   env.press('chUp'); // zapping stays inside the shown category
   await until(() => /\/6\.ts$/.test(lastLoad(env)), 2000, 'zap to 6');
   env.fe.prepared(); env.fe.picture();
-  env.press(49); // "1": Channel 1 is in the hidden Group 0 — number entry still finds it
-  await until(() => /\/1\.ts$/.test(lastLoad(env)), 3000, 'number entry to 1');
+  env.press(50); // "2": Channel 2 (Group 1, visible); F: hidden Group 0's channels are not loaded
+  await until(() => /\/2\.ts$/.test(lastLoad(env)), 3000, 'number entry to 2');
   env.fe.prepared(); env.fe.picture();
   env.press('back');
   assert.equal(top(env), 'live-tv');
@@ -313,9 +319,9 @@ test('Stage 14 Live TV: hiding the shown category falls back to All; Restore def
   env.press('up'); // Manage categories
   env.press('ok');
   env.press('ok'); // hide Group 0 (the shown one)
-  env.press('back');
+  await closeAndReload(env);
   assert.deepEqual(catNames(env).slice(4), ['Manage categories', 'Group 1', 'Group 2']);
-  await until(() => chanNames(env)[1] === 'Channel 2', 2000, 'All channels shown');
+  await until(() => chanNames(env)[0] === 'Channel 2' && chanNames(env)[1] === 'Channel 3', 2000, 'All channels shown (visible only)');
   assert.match(env.layer().findAll('ss-cat').filter((c) => /is-focused/.test(c.className))[0].textContent, /Manage categories/, 'focus back on the row');
   env.press('ok'); // open again
   env.press('up'); // Restore defaults
@@ -335,7 +341,9 @@ test('Stage 14 Live TV: hiding the shown category falls back to All; Restore def
   assert.doesNotMatch(env.layer().textContent, /Restore defaults\?/);
   env.press('down');
   env.press('ok'); // hide Group 0 again
-  env.press('back');
+  const reloads = env.log.entries().filter((e) => e.msg === 'live tv ready').length;
+  env.press('back'); // same hidden set as loaded: no reload needed
+  assert.equal(env.log.entries().filter((e) => e.msg === 'live tv ready').length, reloads, 'unchanged hidden set: no reload');
   assert.deepEqual(catNames(env).slice(4), ['Manage categories', 'Group 1', 'Group 2']);
   // A second account has its own (default) categories; removing the first removes only its prefs.
   const other = (await env.playlists.add({ name: 'Other', kind: 'm3u', url: 'https://other.example.org/list.m3u' })).playlist;
@@ -370,7 +378,7 @@ test('Stage 14 Live TV: below 150 MB the manager does not open (message, retry l
   env2.press('ok');
   env2.press('ok'); // hide Group 0: not stored
   assert.match(sheet(env2).textContent, /Not saved: the TV storage is full/);
-  env2.press('back');
+  await closeAndReload(env2);
   assert.deepEqual(catNames(env2).slice(4), ['Manage categories', 'Group 1', 'Group 2'], 'applies until the app closes');
   assert.deepEqual(env2.catPrefs.get(env2.pl.id, 'live'), emptyPrefs());
   env.fe.engine.stop();

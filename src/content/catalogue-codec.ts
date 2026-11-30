@@ -206,6 +206,58 @@ export function isLivePayload(x: unknown): x is LivePayload {
   return !!p && typeof p === 'object' && p.v === LIVE_FORMAT_VERSION && isArr(p.c) && isArr(p.p) && isArr(p.u) && isArr(p.r);
 }
 
+/**
+ * F: the visible part of a live catalogue (section 'livev'). The same payload with the rows of
+ * hidden categories left out; every category is kept (the category manager lists hidden ones
+ * too), with its channel count in the full list (`n`). `src` = checksum of the full 'live' file it
+ * was made from, `hs` = hiddenSignature() of the hidden categories it leaves out.
+ */
+export interface LiveViewPayload extends LivePayload {
+  src: string;
+  hs: string;
+  n: number[];
+}
+
+export function isLiveViewPayload(x: unknown): x is LiveViewPayload {
+  const p = x as LiveViewPayload;
+  return isLivePayload(x) && typeof p.src === 'string' && typeof p.hs === 'string' && isArr(p.n) && p.n.length === p.c.length;
+}
+
+/** Order-independent signature of a set of hidden category ids; '' when none is hidden. */
+export function hiddenSignature(hidden: string[]): string {
+  if (!hidden.length) { return ''; }
+  const seen: Record<string, boolean> = {};
+  const ids: string[] = [];
+  for (let i = 0; i < hidden.length; i++) {
+    if (!seen['k' + hidden[i]]) { seen['k' + hidden[i]] = true; ids.push(hidden[i]); }
+  }
+  ids.sort();
+  return ids.length + '-' + fnv1a32(ids.join('\u0001'));
+}
+
+/** F: the view payload without the rows of the hidden categories (no row is copied). */
+export function filterLive(p: LivePayload, hidden: string[], src: string): LiveViewPayload {
+  const off: Record<string, boolean> = {};
+  for (let i = 0; i < hidden.length; i++) { off['k' + hidden[i]] = true; }
+  const drop: boolean[] = [];
+  const n: number[] = [];
+  for (let c = 0; c < p.c.length; c++) {
+    drop.push(!!(isArr(p.c[c]) && off['k' + p.c[c][0]]));
+    n.push(0);
+  }
+  const rows: Row[] = [];
+  for (let r = 0; r < p.r.length; r++) {
+    const row = p.r[r];
+    const ci = isArr(row) ? row[3] : -1;
+    if (typeof ci === 'number' && ci >= 0 && ci < n.length) {
+      n[ci]++;
+      if (drop[ci]) { continue; }
+    }
+    rows.push(row);
+  }
+  return { v: p.v, c: p.c, p: p.p, u: p.u, r: rows, src: src, hs: hiddenSignature(hidden), n: n };
+}
+
 const SECTIONS: Record<string, Section> = { live: 'live', movie: 'movie', series: 'series' };
 
 /** Expands the stored payload into model objects. null when any row is malformed (file treated as corrupt). */
@@ -258,8 +310,11 @@ export function decodeLive(p: LivePayload): LiveCatalogue | null {
     counts[r[3]]++;
     channels.push(ch);
   }
+  // F: a view payload keeps the full-list counts, so hidden categories still show theirs.
+  const full = (p as LiveViewPayload).n;
+  const useFull = isArr(full) && full.length === categories.length;
   for (let k = 0; k < categories.length; k++) {
-    categories[k].count = counts[k];
+    categories[k].count = useFull && typeof full[k] === 'number' ? full[k] : counts[k];
   }
   return { categories: categories, channels: channels };
 }

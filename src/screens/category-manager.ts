@@ -6,6 +6,8 @@
 //   ↑↓ move the focus (the first row is "Restore defaults"), CH▲▼ page by 9,
 //   OK on a category = hide / show, ► = pick it up; while picked up ↑↓ (CH▲▼) move it and
 //   OK, ◄ or Back put it down; OK on "Restore defaults" = 'restore' (the screen asks first);
+//   ◄► on the top row move between "Restore defaults" and "Hide all" / "Show all" (G: every
+//   category hidden, or every category shown again; saved at once like a single hide/show);
 //   Back = 'close'.
 // Each hide/show and each put-down returns 'changed'; the screen saves at once and reports with
 // note(). Only ids and row positions are held (category-prefs.ts editor); released on close.
@@ -55,11 +57,14 @@ interface Row { root: HTMLElement; name: HTMLElement; state: HTMLElement; count:
 export function createCategoryManager(doc: Document, t: Translate): CategoryManager {
   let input: ManagerInput | null = null;
   let ed: CategoryEditor | null = null;
-  let pos = -1; // -1 = "Restore defaults"
+  let pos = -1; // -1 = the top row ("Restore defaults" or "Hide all" / "Show all")
+  let top = 0; // on the top row: 0 = Restore defaults, 1 = Hide all / Show all
   let carrying = false;
   let isOpenNow = false;
   const sub = h(doc, 'div', { className: 'ss-sheet__sub' });
   const restore = h(doc, 'div', { className: 'ss-catman__restore', text: t('cat.restore') });
+  const all = h(doc, 'div', { className: 'ss-catman__restore ss-catman__all', text: t('cat.hideAll') });
+  const topRow = h(doc, 'div', { className: 'ss-catman__top' }, [restore, all]);
   const noteEl = h(doc, 'div', { className: 'ss-catman__note' });
   const hint = h(doc, 'div', { className: 'ss-catman__hint' });
   const list = createVirtualList<Row>(doc, {
@@ -83,21 +88,24 @@ export function createCategoryManager(doc: Document, t: Translate): CategoryMana
   });
   const element = h(doc, 'div', { className: 'ss-find ss-catman is-hidden' }, [
     h(doc, 'div', { className: 'ss-find__scrim' }),
-    h(doc, 'div', { className: 'ss-sheet' }, [h(doc, 'div', { className: 'ss-sheet__title', text: t('cat.title') }), sub, restore, list.element, noteEl, hint])
+    h(doc, 'div', { className: 'ss-sheet' }, [h(doc, 'div', { className: 'ss-sheet__title', text: t('cat.title') }), sub, topRow, list.element, noteEl, hint])
   ]);
 
   function renderSub(): void {
     if (!ed || !input) { return; }
     sub.textContent = t('cat.sub', { section: input.section, n: formatCount(ed.size()), h: formatCount(ed.hiddenCount()) });
+    all.textContent = allHidden() ? t('cat.showAll') : t('cat.hideAll');
   }
+  function allHidden(): boolean { return !!ed && ed.size() > 0 && ed.hiddenCount() >= ed.size(); }
   function renderHint(): void {
-    hint.textContent = carrying ? t('cat.hintMoving') : pos < 0 ? t('cat.hintRestore') : t('cat.hint');
+    hint.textContent = carrying ? t('cat.hintMoving') : pos < 0 ? (top === 1 ? (allHidden() ? t('cat.hintShowAll') : t('cat.hintHideAll')) : t('cat.hintRestore')) : t('cat.hint');
   }
   function focusAt(next: number): void {
     if (pos >= 0) { list.setFocused(pos, false); }
     pos = next;
     if (pos >= 0) { list.setFocused(pos, true); }
-    restore.className = 'ss-catman__restore' + (pos < 0 ? ' is-focused' : '');
+    restore.className = 'ss-catman__restore' + (pos < 0 && top === 0 ? ' is-focused' : '');
+    all.className = 'ss-catman__restore ss-catman__all' + (pos < 0 && top === 1 ? ' is-focused' : '');
     renderHint();
   }
   function start(p: CategoryPrefs, at: number): void {
@@ -105,6 +113,7 @@ export function createCategoryManager(doc: Document, t: Translate): CategoryMana
     ed = createCategoryEditor(input.provider, input.listed, p);
     carrying = false;
     pos = -1;
+    if (at < 0 && top === 1) { /* stays on Hide all / Show all */ } else { top = 0; }
     list.reset();
     list.setCount(ed.size());
     renderSub();
@@ -166,7 +175,18 @@ export function createCategoryManager(doc: Document, t: Translate): CategoryMana
         focusAt(pos - 1);
       } else if ((k === 'chDown' || k === 'chUp') && n) {
         focusAt(Math.max(0, Math.min(n - 1, pos + (k === 'chDown' ? ROWS : -ROWS))));
+      } else if ((k === 'left' || k === 'right') && pos < 0) {
+        top = k === 'right' ? 1 : 0;
+        focusAt(-1);
       } else if (k === 'ok') {
+        if (pos < 0 && top === 1) {
+          if (!ed.size()) { return null; }
+          ed.setAll(!allHidden());
+          list.refresh();
+          renderSub();
+          renderHint();
+          return 'changed';
+        }
         if (pos < 0) { return ed.isDefault() ? null : 'restore'; }
         ed.toggle(pos);
         list.refresh();

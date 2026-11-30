@@ -190,10 +190,10 @@ test('bounded cost: 2,000 parses well under a second on the PC (one pass, ≤ 30
   assert.ok(Date.now() - t0 < 1000, 'took ' + (Date.now() - t0) + ' ms');
 });
 
-test('the local parser stays out of the app; AI-09-D uses the intent only for the AI search', () => {
-  // AI-09-D: the search screen reads AI answers as SearchIntents (search-intent.ts); the local
-  // parser (search-parser.ts) is not used by the app, and the lists / channel index know neither.
-  for (const f of ['src/screens/search-screen.ts', 'src/content/vod-pages.ts', 'src/content/channel-index.ts', 'src/app/bootstrap.ts', 'src/ai/tasks.ts', 'src/ai/ai-manager.ts']) {
+test('the local parser is used only by the search screen (to recognise requests); lists and AI core stay independent', () => {
+  // 2026-11-29: the search screen uses the local parser to recognise a request in the normal search
+  // (and as the offline fallback); the lists, the channel index and the AI core know neither.
+  for (const f of ['src/content/vod-pages.ts', 'src/content/channel-index.ts', 'src/app/bootstrap.ts', 'src/ai/tasks.ts', 'src/ai/ai-manager.ts']) {
     const src = readFileSync(new URL('../../' + f, import.meta.url), 'utf8');
     assert.equal(/search-parser/.test(src), false, f);
   }

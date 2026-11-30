@@ -32,6 +32,8 @@ export interface LivePreviewDeps {
   lifecycle?: Lifecycle | null;
   /** A controller that tunes after the focus has rested (its zap debounce). */
   createController: () => LiveController;
+  /** 2026-11-30: full-screen video (the TV guide plays the channel behind itself). */
+  fullScreen?: boolean;
 }
 
 export interface LivePreview {
@@ -92,7 +94,7 @@ export function createLivePreview(d: LivePreviewDeps): LivePreview {
   }
 
   function placeGround(): void {
-    rect = layoutRect(slot);
+    rect = (d.fullScreen ? FULL : layoutRect(slot));
     const r = rect;
     const parts: Rect[] = [
       { x: 0, y: 0, w: 1920, h: r.y },
@@ -175,7 +177,7 @@ export function createLivePreview(d: LivePreviewDeps): LivePreview {
       if (ch.id === current) { return; }
       current = ch.id;
       if (!ctl) {
-        rect = layoutRect(slot);
+        rect = (d.fullScreen ? FULL : layoutRect(slot));
         d.engine.setRect(rect.x, rect.y, rect.w, rect.h);
         const c = d.createController();
         ctl = c;

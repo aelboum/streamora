@@ -25,6 +25,10 @@ import { foldAccents } from './epg-fallback.ts';
 export const REQUEST_CANDIDATES_MAX = 5000;
 export const REQUEST_RESULTS_MAX = 40;
 export const GUIDE_RESULTS_MAX = 40;
+/** Year requests: titles with the year in the name that are read (one item page each, scattered). */
+export const YEAR_NAMED_MAX = 40;
+/** Year requests: candidates from the period / "new" categories (contiguous, few page reads). */
+export const YEAR_CATEGORY_MAX = 2000;
 const PAGE = 1000; // vod-pages PAGE_ITEMS
 
 export interface CategoryFacets { genres: IntentGenre[]; countries: string[]; languages: string[] }
@@ -161,6 +165,8 @@ export interface PlannerView {
   item(pos: number): VodItem | null;
   ensure(positions: number[]): Promise<void>;
   search(query: string, max: number, onProgress?: (sofar: number[]) => void, fold?: (name: string) => string): { result: Promise<number[]>; cancel(): void };
+  /** Several queries in one name-page pass (optional: year requests use it when present). */
+  searchMany?(queries: string[], maxEach: number): { result: Promise<number[][]>; cancel(): void };
 }
 
 export interface RequestHit { pos: number; item: VodItem }
@@ -201,17 +207,36 @@ export function runRequest(view: PlannerView, intent: SearchIntent, cancelled: (
   // "Latest movies" (only newest, no category / title words): the provider's "new" categories, each
   // with an equal share of the candidate limit (one large "NEW ADDED" must not hide the others).
   let perCategory = REQUEST_CANDIDATES_MAX;
-  if (!pick.wanted && !intent.words.length && intent.sort === 'newest') {
+  if (!pick.wanted && !intent.words.length && intent.sort === 'newest' && intent.yearFrom === null && intent.yearTo === null) {
     const ids = newestCategoryIds(view.categories);
     if (ids.length) {
       pick = { ids: ids, unmatched: [], wanted: true };
       perCategory = Math.ceil(REQUEST_CANDIDATES_MAX / ids.length);
     }
   }
+  // "Movies 2024" (only a year range): the categories the provider names by period
+  // ("GERMANY 2024-2026", "NUEVO 2024/2026", "SERIES 2026", "1980 & ÄLTER"), plus the "new"
+  // categories for recent years; the year filter then keeps the requested years only.
+  // Most titles also carry the year in their name ("Title (2024)"): one name-page pass for the
+  // requested years (at most 10) adds them from every category.
+  let yearNames: string[] = [];
+  if (!pick.wanted && !intent.words.length && (intent.yearFrom !== null || intent.yearTo !== null)) {
+    const thisYear = new Date().getFullYear();
+    const ids = yearCategoryIds(view.categories, intent.yearFrom, intent.yearTo, thisYear);
+    const hi = intent.yearTo !== null ? intent.yearTo : thisYear;
+    const lo = intent.yearFrom !== null ? intent.yearFrom : hi - 9;
+    if (hi - lo <= 9 && typeof view.searchMany === 'function') {
+      for (let y = hi; y >= lo; y--) { yearNames.push(String(y)); }
+    }
+    if (ids.length || yearNames.length) {
+      pick = { ids: ids, unmatched: [], wanted: true };
+      perCategory = ids.length ? Math.ceil(REQUEST_CANDIDATES_MAX / ids.length) : 0;
+    }
+  }
   const res: RequestResult = { hits: [], pick: pick, capped: false, total: 0, unread: 0, matched: 0, needsNarrowing: false, examined: 0, usedNameSearch: false };
   let candidates: Promise<number[]>;
   if (pick.wanted) {
-    if (!pick.ids.length) { return Promise.resolve(res); }
+    if (!pick.ids.length && !yearNames.length) { return Promise.resolve(res); }
     const seen: Record<string, boolean> = {};
     const list: number[] = [];
     for (let i = 0; i < pick.ids.length; i++) {
@@ -227,6 +252,31 @@ export function runRequest(view: PlannerView, intent: SearchIntent, cancelled: (
     // Fewer candidates than titles in the chosen categories: a partial check (always reported).
     if (list.length < res.total) { res.capped = true; }
     candidates = Promise.resolve(list);
+    if (yearNames.length && view.searchMany) {
+      // Titles with the year in their name come first (precise); the period categories fill up.
+      // TV cost: name matches are spread over the whole list (one item page each), so only the first
+      // YEAR_NAMED_MAX are read (enough to fill the row, ≈ 3–5 s on the TV instead of reading ~100
+      // pages); the period categories (contiguous runs, few pages) fill up to YEAR_CATEGORY_MAX.
+      const many = view.searchMany(yearNames, YEAR_NAMED_MAX);
+      if (onJob) { onJob(many); }
+      res.usedNameSearch = true;
+      candidates = many.result.then(function (lists) {
+        const out: number[] = [];
+        const had: Record<string, boolean> = {};
+        for (let i = 0; i < lists.length && out.length < YEAR_NAMED_MAX; i++) {
+          for (let j = 0; j < lists[i].length && out.length < YEAR_NAMED_MAX; j++) {
+            const p = lists[i][j];
+            if (!had['p' + p]) { had['p' + p] = true; out.push(p); }
+          }
+        }
+        const limit = out.length + YEAR_CATEGORY_MAX;
+        for (let i = 0; i < list.length && out.length < limit; i++) {
+          if (!had['p' + list[i]]) { had['p' + list[i]] = true; out.push(list[i]); }
+        }
+        if (list.length > YEAR_CATEGORY_MAX) { res.capped = true; }
+        return out;
+      }, function () { return list.slice(0, YEAR_CATEGORY_MAX); });
+    }
   } else if (intent.words.length) {
     res.usedNameSearch = true;
     res.total = -1;
@@ -291,6 +341,45 @@ export function sortHits(hits: RequestHit[], intent: SearchIntent): void {
 // "RÉCEMMENT AJOUTER [FR]", "NUEVO 2024/2026 [ES]", "افلام جديدة", "SRS - NEW ADDED [EN]".
 const NEW_WORDS: Record<string, boolean> = { 'new': true, 'nouveau': true, 'nouveaux': true, 'recemment': true, 'nuevo': true, 'nuevos': true, 'nieuw': true, 'nieuwe': true, 'neu': true, 'neue': true };
 const NEW_AR = 'جديد';
+
+/**
+ * The years a category name covers, from the provider's naming (verified 2026-11-29):
+ * "2024-2026", "2024/2026", "1990-2023" → range; "SERIES 2026" → that year;
+ * "1980 & ÄLTER" / "and older" / "et avant" → up to that year. null when the name has no period.
+ */
+export function categoryYears(name: string): [number, number] | null {
+  const s = foldAccents(String(name || '').toLowerCase());
+  const r = /\b((?:19|20)\d\d)\s*[-\/–]\s*((?:19|20)\d\d)\b/.exec(s);
+  if (r) {
+    const a = parseInt(r[1], 10);
+    const b = parseInt(r[2], 10);
+    return a <= b ? [a, b] : [b, a];
+  }
+  const y = /\b((?:19|20)\d\d)\b/.exec(s);
+  if (!y) { return null; }
+  const n = parseInt(y[1], 10);
+  if (/\b(alter|aelter|older|avant|antes|ouder)\b|&\s*(alter|older)/.test(s)) { return [1900, n]; }
+  return [n, n];
+}
+
+/** Categories whose period overlaps the requested years (+ the "new" ones for recent years). */
+export function yearCategoryIds(categories: Category[], from: number | null, to: number | null, thisYear: number): string[] {
+  const lo = from !== null ? from : 1900;
+  const hi = to !== null ? to : 9999;
+  const out: string[] = [];
+  for (let i = 0; i < categories.length; i++) {
+    const c = categories[i];
+    if (c.adult) { continue; }
+    const yrs = categoryYears(c.name);
+    if (yrs && yrs[0] <= hi && yrs[1] >= lo) { out.push(c.id); }
+  }
+  // Recently added titles are mostly recent: for the last two years the "new" categories count too.
+  if (hi >= thisYear - 2) {
+    const fresh = newestCategoryIds(categories);
+    for (let i = 0; i < fresh.length; i++) { if (out.indexOf(fresh[i]) < 0) { out.push(fresh[i]); } }
+  }
+  return out;
+}
 
 /** The non-adult categories whose name marks new / recently added titles. */
 export function newestCategoryIds(categories: Category[]): string[] {

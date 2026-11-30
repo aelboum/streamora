@@ -73,11 +73,12 @@ html, body {
   align-items: center;
 }
 
-/* "elitestream" wordmark image (brand-assets.ts, 72 px high source shown at 36 px). */
+/* "ELITE / STREAM PLAYER" wordmark image (brand-assets.ts, 112 px high source shown at 56 px;
+   two lines since 2026-11-30, so taller than the old one-line "elitestream"). */
 .ss-wordmark {
   display: block;
   flex-shrink: 0;
-  height: 36px;
+  height: 56px;
   width: auto;
   margin-left: 14px;
 }

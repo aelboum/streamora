@@ -58,7 +58,8 @@ function env() {
   const timers = [];
   const setTimer = (fn, ms) => { const hd = { fn, ms, done: false }; timers.push(hd); return hd; };
   const clearTimer = (hd) => { if (hd) hd.done = true; };
-  const fire = () => { const due = timers.filter((x) => !x.done); due.forEach((x) => { x.done = true; x.fn(); }); return due.length; };
+  // The typing-pause timers only (the 1.5 s "understand a request" timer has its own test).
+  const fire = () => { const due = timers.filter((x) => !x.done && x.ms === TYPE_PAUSE_MS); due.forEach((x) => { x.done = true; x.fn(); }); return due.length; };
   let textOpts = null;
   const pushed = [];
   const nav = { isRegistered: () => true, push: (n, p) => { pushed.push([n, p]); return true; }, resetTo: () => true, stack: () => ['search'] };

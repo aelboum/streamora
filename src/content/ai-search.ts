@@ -67,7 +67,8 @@ const TITLE_STOP: Record<string, boolean> = {};
 ('the a an of and le la les l un une des de du d et el los las y del il lo gli i e der die das den dem ein eine und het een van en')
   .split(' ').forEach(function (w) { TITLE_STOP[w] = true; });
 
-function titleWords(s: string): string {
+/** Lenient title words: folded, punctuation and small words dropped (also used for Wikidata titles). */
+export function titleWords(s: string): string {
   const words = searchKey(s).replace(/[^a-z0-9؀-ۿ]+/g, ' ').split(' ');
   const out: string[] = [];
   for (let i = 0; i < words.length; i++) {

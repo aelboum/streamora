@@ -890,6 +890,19 @@
   overflow: hidden;
 }
 
+/* 2026-11-30: the channel plays full screen behind the guide (AVPlay video plane; the page is made
+   transparent by the preview's ss-playing class). The guide is a dark see-through layer over it. */
+.ss-guide__video { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
+.ss-guide__video .ss-preview { width: 1920px; height: 1080px; margin: 0; border-radius: 0; background: transparent; }
+.ss-guide__video .ss-preview__logo,
+.ss-guide__video .ss-preview__note { display: none; }
+.ss-guide--video { background: linear-gradient(to bottom, rgba(6, 10, 22, 0.78) 0%, rgba(6, 10, 22, 0.66) 40%, rgba(6, 10, 22, 0.80) 100%); }
+.ss-guide--video .ss-guide__chan,
+.ss-guide--video .ss-guide__cell { background: rgba(18, 26, 46, 0.55); }
+.ss-guide--video .ss-guide__cell.is-live { background: rgba(79, 168, 255, 0.24); }
+.ss-guide--video .ss-guide__row.is-current .ss-guide__chan { background: rgba(79, 168, 255, 0.30); }
+.ss-guide--video .ss-guide__cell.is-focused { background: #EEF2F8; }
+
 /* AI-08: "AI info" button, top right of the info panel (reached with ▲ from the first channel). */
 .ss-guide__ai { position: absolute; top: 0; right: 0; }
 .ss-guide__ai .ss-button { min-width: 0; height: 60px; padding: 0 24px; font-size: 22px; line-height: 58px; }

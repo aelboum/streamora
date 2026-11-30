@@ -627,6 +627,8 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
         minFreeMB: ctx.memory.workFloorMB,
         // Live search: the typing pause uses the app's timers.
         setTimer: tm.setTimer, clearTimer: tm.clearTimer,
+        // 2026-11-30: actor search without AI (Wikidata lookup).
+        http: ctx.http,
         // AI-09-D: "Ask AI" (only the typed request is sent; off until AI is set up and consented).
         ai: ctx.ai, lang: uiLanguage(t), now: now
       }, nav, sp && typeof sp.query === 'string' ? sp.query : '');

@@ -15,6 +15,9 @@ import { createKeyValueStore } from '../../src/storage/kv-store.ts';
 import { createMemoryFileStore, createMemoryKeyStore, createMemoryLocalStore } from '../../src/app/platform/memory-stores.ts';
 import { createLogger } from '../../src/utils/log.ts';
 import { createSearchScreen } from '../../src/screens/search-screen.ts';
+import { castQuery, cleanName, parseCastAnswer, yearAgrees } from '../../src/content/wikidata-cast.ts';
+import relay, { castName, castSparql } from '../../relay/src/worker.js';
+import { titleWords } from '../../src/content/ai-search.ts';
 import { searchKeyLayout } from '../../src/components/search-keyboard.ts';
 import { createTranslator } from '../../src/i18n/strings.ts';
 import { createFakeDocument } from '../fakes/fake-dom.mjs';
@@ -123,7 +126,7 @@ async function vodView(section, cats, rows) {
   return createVodView(store, 'p1', idx);
 }
 
-async function env(ai) {
+async function env(ai, http) {
   const doc = createFakeDocument();
   const kv = createKeyValueStore(createMemoryLocalStore(), createLogger(50));
   const channels = [{ id: 'c0', num: 1, name: 'News One', categoryId: 'k', adult: false, streamRef: { kind: 'url', url: 'http://x/0' } }];
@@ -137,6 +140,7 @@ async function env(ai) {
     { cat: '1', name: 'Les Tuche 3', year: 2018 },
     { cat: '2', name: 'Lupin III', year: 2019 },
     { cat: '2', name: 'Night Action', year: 2020 },
+    { cat: '2', name: 'Some Film (2024)', year: 2024 },
     { cat: '3', name: 'Brand New Film', year: 2026 },
     { cat: '3', name: 'Older New Film', year: 2024 },
     { cat: '4', name: 'Nouveau Film', year: 2025 }
@@ -156,7 +160,7 @@ async function env(ai) {
   const pushed = [];
   const textOpts = [];
   const nav = { isRegistered: () => true, push: (n, p) => { pushed.push([n, p]); return true; }, resetTo: () => true, stack: () => ['search'] };
-  const screen = createSearchScreen({ doc, t: EN, playlists, vod, kv, openText: (_n, o) => { textOpts.push(o); }, setTimer, clearTimer, ai, lang: 'en', now: () => NOW }, nav);
+  const screen = createSearchScreen({ doc, t: EN, playlists, vod, kv, openText: (_n, o) => { textOpts.push(o); }, setTimer, clearTimer, ai, lang: 'en', now: () => NOW, http: http || null }, nav);
   const root = doc.createElement('div');
   screen.mount({ element: root, show() {}, hide() {}, remove() {} });
   const keys = searchKeyLayout(EN, { ai: !!ai });
@@ -390,4 +394,231 @@ test('screen: suggested titles not in the catalogue → the filters\' results, m
   await settle();
   assert.equal(e.labels()[0], 'Results from AI · 3');
   assert.match(e.aiNote(), /None of the suggested titles is in your catalogue; showing the closest results\./);
+});
+
+// ---------------------------------------------------------------- normal search understands requests
+test('normal search: a typed request is understood automatically after a pause (AI); titles alone are not sent', async () => {
+  const calls = [];
+  const e = await env({ manager: { runTask: (task, req) => { calls.push(req.prompt); return ok({ type: 'movie', sort: 'newest' }); } } });
+  e.type('latest movies');
+  assert.equal(calls.length, 0, 'not while typing');
+  await new Promise((r) => setTimeout(r, 30)); // the 1.5 s pause (fake timer fires at once)
+  await settle();
+  assert.deepEqual(calls, ['UI language: English\nRequest: latest movies']);
+  assert.equal(e.labels()[0], 'Results from AI · 3');
+  const e2 = await env({ manager: { runTask: (task, req) => { calls.push(req.prompt); return ok({}); } } });
+  e2.type('intouchables');
+  await new Promise((r) => setTimeout(r, 30));
+  await settle();
+  assert.equal(calls.length, 1, 'a plain title is not sent to the AI');
+});
+
+test('normal search without AI: requests like "latest movies" / "comedy films" use the local planner (offline)', async () => {
+  const e = await env(null);
+  e.type('latest movies');
+  await new Promise((r) => setTimeout(r, 30));
+  await settle();
+  assert.equal(e.labels()[0], 'Matches for your request · 3');
+  assert.deepEqual(e.titles(0), ['Brand New Film', 'Nouveau Film', 'Older New Film']);
+  const e2 = await env(null);
+  e2.type('comedy films');
+  await new Promise((r) => setTimeout(r, 30));
+  await settle();
+  assert.equal(e2.labels()[0], 'Matches for your request · 3', 'the FR comedy category');
+});
+
+test('normal search with AI failing (quota): the local reading is used silently', async () => {
+  const e = await env({ manager: { runTask: () => Promise.resolve({ ok: false, code: 'quota' }) } });
+  e.type('latest movies');
+  await new Promise((r) => setTimeout(r, 30));
+  await settle();
+  assert.equal(e.labels()[0], 'Matches for your request · 3');
+  assert.doesNotMatch(e.aiNote(), /did not work/);
+});
+
+test('year-only requests ("movies 2024"): the provider\'s period categories (+ "new" for recent years), year filtered', async () => {
+  const { categoryYears, yearCategoryIds } = await import('../../src/content/search-planner.ts');
+  assert.deepEqual(categoryYears('VOD - GERMANY 2024-2026 [DE]'), [2024, 2026]);
+  assert.deepEqual(categoryYears('VOD - NUEVO 2024/2026 [ES]'), [2024, 2026]);
+  assert.deepEqual(categoryYears('SRS - SERIES 2026 [FR]'), [2026, 2026]);
+  assert.deepEqual(categoryYears('VOD - GERMANY 1980 & ÄLTER [DE]'), [1900, 1980]);
+  assert.equal(categoryYears('VOD - NETFLIX [FR]'), null);
+  assert.equal(categoryYears('VOD - TOP 100 IMDB [DE]'), null, 'a number that is not a year');
+  const cats = ['VOD - GERMANY 2024-2026 [DE]', 'VOD - GERMANY 1990-2023 [DE]', 'VOD - NEW ADDED [EN]', 'VOD - NETFLIX [FR]']
+    .map((n, i) => ({ id: String(i), name: n, section: 'movie', count: 1, adult: false }));
+  assert.deepEqual(yearCategoryIds(cats, 2024, 2024, 2026), ['0', '2'], 'recent year: period + "new" categories');
+  assert.deepEqual(yearCategoryIds(cats, 2010, 2010, 2026), ['1'], 'older year: period categories only');
+  // Offline (no AI): "movies 2024" finds the 2024 title in the "new" categories.
+  const e = await env(null);
+  e.type('movies 2024');
+  await new Promise((r) => setTimeout(r, 30));
+  await settle();
+  assert.equal(e.labels()[0], 'Matches for your request · 2');
+  assert.deepEqual(e.titles(0), ['Some Film (2024)', 'Older New Film'], 'the year in the title (any category) + the "new" categories');
+});
+
+test('year request cost: the titles with the year in their name read at most 40 item pages (TV speed)', async () => {
+  const { runRequest, YEAR_NAMED_MAX } = await import('../../src/content/search-planner.ts');
+  const base = createCatalogueStore(createMemoryFileStore(), { budgetChars: 500000000, maxChars: 1000000000 }, () => 1, createLogger(50));
+  let itemReads = 0;
+  const store = Object.assign({}, base, { loadPage: (pid, sec, gen, kind, n, v) => { if (kind === 'i') itemReads++; return base.loadPage(pid, sec, gen, kind, n, v); } });
+  const w = createVodPageWriter(base, 'p1', 'movie', 'g1');
+  const c = w.addCategory('1', 'VOD - OTHERS [EN]', false);
+  // 60,000 titles over 60 item pages; every 750th has "(2024)" in its name (80 matches, one or two per page).
+  for (let i = 0; i < 60000; i++) w.addItem(c, { id: 'm' + i, name: i % 750 === 0 ? 'Title ' + (i / 750) + ' (2024)' : 'Other Title', image: '', year: i % 750 === 0 ? 2024 : 2001, rating: null, ext: 'mkv', genre: '', adult: false });
+  const idx = await w.finish();
+  const view = createVodView(store, 'p1', idx);
+  const intent = Object.assign((await import('../../src/content/search-intent.ts')).emptyIntent('local', 'movies 2024'), { type: 'movie', yearFrom: 2024, yearTo: 2024 });
+  const r = await runRequest(view, intent, () => false);
+  assert.equal(r.hits.length, YEAR_NAMED_MAX, JSON.stringify({ ex: r.examined, un: r.unread, m: r.matched, reads: itemReads, first: r.hits.slice(0, 3).map((h) => h.item.name) }));
+  assert.ok(r.hits.every((h) => h.item.year === 2024));
+  assert.ok(itemReads <= YEAR_NAMED_MAX, 'item pages read: ' + itemReads);
+});
+
+test('one search for a request: no "Nothing found" from the title rows; "Searching" at once; results once', async () => {
+  const e = await env(null);
+  e.type('movies 2024');
+  e.fire(); // the typing pause: the title rows search "movies 2024"
+  assert.equal(e.aiNote(), 'Searching your catalogue…', 'said at once');
+  await settle();
+  assert.doesNotMatch(e.root.findAll('ss-srch__message')[0].textContent, /Nothing found/, 'the title rows do not say "nothing found" for a request');
+  await new Promise((r) => setTimeout(r, 30));
+  await settle();
+  assert.equal(e.labels()[0], 'Matches for your request · 2');
+  // A request that matches nothing at all says so once.
+  const e2 = await env(null);
+  e2.type('movies 1901');
+  e2.fire();
+  await new Promise((r) => setTimeout(r, 30));
+  await settle();
+  assert.equal(e2.aiNote(), 'Nothing found for “movies 1901”.');
+  assert.doesNotMatch(e2.root.findAll('ss-srch__message')[0].textContent, /Nothing found/);
+});
+
+test('a person\'s name alone ("omar sy"): no title match, so it is asked as a person after the typing pause', async () => {
+  const calls = [];
+  const e = await env({ manager: { runTask: (task, req) => { calls.push(req.prompt); return ok({ type: 'any', people: ['Omar Sy'], titles: ['Intouchables', 'Lupin'] }); } } });
+  e.type('omar sy');
+  e.fire(); // the short typing pause: title rows only
+  await settle();
+  assert.doesNotMatch(e.root.findAll('ss-srch__message')[0].textContent, /Nothing found/);
+  await new Promise((r) => setTimeout(r, 30)); // the longer pause
+  await settle(80);
+  assert.deepEqual(calls, ['UI language: English\nRequest: omar sy']);
+  assert.match(e.labels()[0], /^Results from AI/);
+  assert.ok(e.titles(0).includes('Intouchables'));
+  // Without AI: the series cast pages.
+  const off = await env(null);
+  off.type('camille cottin');
+  off.fire();
+  await new Promise((r) => setTimeout(r, 30));
+  await settle(80);
+  assert.equal(off.labels()[0], 'Matches for your request · 1');
+  assert.deepEqual(off.titles(0), ['Call My Agent']);
+  // A name found nowhere says so once.
+  const none = await env(null);
+  none.type('robert de niro');
+  none.fire();
+  await new Promise((r) => setTimeout(r, 30));
+  await settle(80);
+  assert.equal(none.aiNote(), 'Nothing found for “robert de niro”.');
+});
+
+// ---------------------------------------------------------------- actor search without AI (Wikidata)
+const wdRow = (id, label, date) => ({ w: { value: 'http://www.wikidata.org/entity/' + id }, l: { value: label }, ...(date ? { d: { value: date + '-01-01T00:00:00Z' } } : {}) });
+
+test('Wikidata: only the cleaned name goes into the query; answers grouped per work, earliest year, newest first', () => {
+  assert.equal(cleanName('robert "de" niro\ \n'), 'robert de niro');
+  const q = castQuery('a" } DROP');
+  assert.ok(q.includes('mwapi:search "a } DROP"'), 'no way out of the string literal');
+  assert.ok(q.includes('wdt:P161'));
+  const works = parseCastAnswer({ results: { bindings: [
+    wdRow('Q1', 'Taxi Driver', '1976'), wdRow('Q1', 'Taxi Driver', '1977'), wdRow('Q2', 'The Irishman', '2019'), wdRow('Q2', 'L\'Irlandais', '2019'), wdRow('Q3', 'No Date'), { w: {} }
+  ] } });
+  assert.deepEqual(works, [{ titles: ['The Irishman', 'L\'Irlandais'], year: 2019 }, { titles: ['Taxi Driver'], year: 1976 }, { titles: ['No Date'], year: null }]);
+  assert.deepEqual(parseCastAnswer('garbage'), []);
+  assert.equal(yearAgrees(2011, 2012), true);
+  assert.equal(yearAgrees(2019, 2021), false);
+  assert.equal(yearAgrees(null, 2021), true);
+});
+
+test('relay /v1/cast: only a clean name is accepted; fixed Wikidata query; compact rows; upstream errors are 502', async () => {
+  const calls = [];
+  const fetcher = async (u, init) => {
+    calls.push({ u: u, init: init });
+    return new Response(JSON.stringify({ results: { bindings: [wdRow('Q1', 'Taxi Driver', '1976'), wdRow('Q2', 'Heat')] } }), { status: 200 });
+  };
+  const get = (q, method) => relay.fetch(new Request('https://pair.elitestreamplayer.com/v1/cast' + q, { method: method || 'GET' }), { CAST_FETCH: fetcher });
+  const ok = await get('?name=Robert%20De%20Niro');
+  assert.equal(ok.status, 200);
+  assert.equal(ok.headers.get('Access-Control-Allow-Origin'), '*');
+  assert.deepEqual(await ok.json(), { v: 1, rows: [['Q1', 'Taxi Driver', '1976-01-01'], ['Q2', 'Heat', '']] });
+  assert.equal(calls.length, 1);
+  assert.ok(calls[0].u.startsWith('https://query.wikidata.org/sparql?format=json&query='));
+  assert.ok(decodeURIComponent(calls[0].u).includes('mwapi:search "robert de niro"'));
+  assert.ok(/EliteStream/.test(calls[0].init.headers['User-Agent']));
+  // Anything that could leave the string literal, or is not a name, is refused before any upstream call.
+  assert.equal((await get('?name=a%22%20%7D%20DROP')).status, 400);
+  assert.equal((await get('?name=')).status, 400);
+  assert.equal((await get('?name=' + 'a'.repeat(61))).status, 400);
+  assert.equal((await get('?name=bob', 'POST')).status, 405);
+  assert.equal(calls.length, 1);
+  assert.equal(castName('  Zoë   Saldaña '), 'zoë saldaña');
+  assert.ok(castSparql('x').includes('wdt:P161'));
+  // Wikidata down or failing: 502, the TV shows "Could not reach…".
+  const bad = await relay.fetch(new Request('https://x/v1/cast?name=bob'), { CAST_FETCH: async () => new Response('', { status: 503 }) });
+  assert.equal(bad.status, 502);
+  const thrown = await relay.fetch(new Request('https://x/v1/cast?name=bob'), { CAST_FETCH: async () => { throw new Error('dns'); } });
+  assert.equal(thrown.status, 502);
+  // The TV reads the compact form.
+  assert.deepEqual(parseCastAnswer({ v: 1, rows: [['Q1', 'Taxi Driver', '1976-02-08'], 'junk'] }), [{ titles: ['Taxi Driver'], year: 1976 }]);
+});
+
+test('startsMany: titles at the start of the name (one short tag allowed), not in the middle', async () => {
+  const v = await vodView('movie', [['1', 'A']], [{ cat: '1', name: 'NL - Taxi Driver (1976)' }, { cat: '1', name: 'Taxi Driver' }, { cat: '1', name: 'Night Taxi Driver' }, { cat: '1', name: 'The Irishman' }]);
+  const lists = await v.startsMany([titleWords('Taxi Driver'), titleWords('The Irishman'), titleWords('Missing')], titleWords, 5).result;
+  assert.deepEqual(lists, [[0, 1], [3], []]);
+});
+
+test('a person\'s name without AI: Wikidata works matched by title and year; only the name is sent', async () => {
+  const urls = [];
+  // The relay's compact answer (relay/src/worker.js GET /v1/cast).
+  const http = { request: (o) => { urls.push(o.url); return { abort() {}, result: Promise.resolve({ ok: true, status: 200, redirect: 'none', data: { v: 1, rows: [
+    ['Q1', 'The Intouchables', '2011-11-02'], ['Q1', 'Intouchables', '2011-11-02'], ['Q2', 'Lupin', '2021-01-08']
+  ] } }) }; } };
+  const e = await env(null, http);
+  e.type('franck dubosc');
+  e.fire();
+  await new Promise((r) => setTimeout(r, 30));
+  await settle(120);
+  assert.equal(urls.length, 1);
+  assert.equal(urls[0], 'https://pair.elitestreamplayer.com/v1/cast?name=franck%20dubosc');
+  assert.equal(e.labels()[0], 'Matches for your request · 2');
+  // "Lupin III" (2019) is not the 2021 "Lupin": the year check keeps only the series.
+  assert.deepEqual(e.titles(0), ['Intouchables', 'Lupin']);
+  // Wikidata unreachable: the series cast is still searched; otherwise "Nothing found".
+  const down = { request: () => ({ abort() {}, result: Promise.resolve({ ok: false, error: { kind: 'network', status: 0, message: '', retryable: true } }) }) };
+  const e2 = await env(null, down);
+  e2.type('camille cottin');
+  e2.fire();
+  await new Promise((r) => setTimeout(r, 30));
+  await settle(120);
+  assert.deepEqual(e2.titles(0), ['Call My Agent']);
+});
+
+test('person lookup notes: Wikidata unreachable, or its titles not in the catalogue, is said plainly', async () => {
+  const down = { request: () => ({ abort() {}, result: Promise.resolve({ ok: false, error: { kind: 'network', status: 0, message: '', retryable: true } }) }) };
+  const e = await env(null, down);
+  e.type('robert de niro');
+  e.fire();
+  await new Promise((r) => setTimeout(r, 30));
+  await settle(120);
+  assert.equal(e.aiNote(), 'Could not reach Wikidata (the film database) to look up robert de niro.');
+  const http = { request: () => ({ abort() {}, result: Promise.resolve({ ok: true, status: 200, redirect: 'none', data: { results: { bindings: [wdRow('Q1', 'Taxi Driver', '1976'), wdRow('Q2', 'Heat', '1995')] } } }) }) };
+  const e2 = await env(null, http);
+  e2.type('robert de niro');
+  e2.fire();
+  await new Promise((r) => setTimeout(r, 30));
+  await settle(120);
+  assert.equal(e2.aiNote(), 'Wikidata lists 2 titles with robert de niro; none of them is in your catalogue.');
 });

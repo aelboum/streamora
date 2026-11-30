@@ -29,7 +29,7 @@ import { createFakeEngine } from '../fakes/fake-engine.mjs';
 
 const M3U = readFileSync(new URL('../fixtures/m3u/provider-extended.m3u', import.meta.url), 'utf8');
 const GUIDE = readFileSync(new URL('../fixtures/xmltv/guide.xml', import.meta.url), 'utf8');
-const KEY = { left: 37, up: 38, right: 39, down: 40, ok: 13, back: 10009, chUp: 427, chDown: 428, playPause: 10252 };
+const KEY = { left: 37, up: 38, right: 39, down: 40, ok: 13, back: 10009, chUp: 427, chDown: 428, playPause: 10252, green: 404 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(fn, ms, what) {
   const t0 = Date.now();
@@ -623,4 +623,29 @@ test('Live TV search is accent-insensitive: "cafe" and "munchen" find "Café TV"
   env.press('back');
   search('news');
   await until(() => rowNames(env).join() === 'News One,News Two', 2000, 'plain search unchanged');
+});
+
+// ---------------------------------------------------------------- TV guide over the playing channel
+test('TV guide (2026-11-30): the channel plays full screen behind a see-through guide; Back returns to the Live TV preview', async () => {
+  const env = await setup({ preview: true });
+  await openLive(env);
+  await until(() => env.fe.loads().length === 1, 2000, 'preview load');
+  const channelUrl = env.fe.loads()[0].url;
+  env.press('green');
+  assert.equal(env.router.stack().slice(-1)[0], 'tv-guide');
+  await until(() => env.fe.loads().length === 2, 2000, 'guide video load');
+  assert.equal(env.fe.loads()[1].url, channelUrl, 'the same channel plays behind the guide');
+  const r = env.fe.rects[env.fe.rects.length - 1];
+  assert.deepEqual(r, [0, 0, 1920, 1080], 'full screen');
+  assert.equal(htmlPlaying(env), true, 'page transparent: the video shows through');
+  assert.equal(env.layer().findAll('ss-guide--video').length, 1, 'see-through guide style');
+  env.fe.prepared();
+  env.fe.picture();
+  await sleep(10);
+  // Back: the guide's player is released, the Live TV preview takes over again.
+  env.press('back');
+  assert.equal(env.router.stack().slice(-1)[0], 'live-tv');
+  await until(() => env.fe.loads().length === 3, 2000, 'preview again');
+  const last = env.fe.rects[env.fe.rects.length - 1];
+  assert.deepEqual([last[2], last[3]], [556, 313], 'back in the preview slot');
 });

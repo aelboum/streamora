@@ -27,9 +27,13 @@ import { createIcon } from '../components/brand.ts';
 import { formatCount } from './format.ts';
 import { clear, h } from '../utils/dom.ts';
 import type { AiSearchAi } from '../content/ai-search.ts';
-import { AI_SEARCH_SETUP, askAiSearch, titleQueries, titleStartsWith } from '../content/ai-search.ts';
+import { AI_SEARCH_SETUP, askAiSearch, titleQueries, titleStartsWith, titleWords } from '../content/ai-search.ts';
 import type { SearchIntent } from '../content/search-intent.ts';
+import { hasFilters } from '../content/search-intent.ts';
+import { parseSearchQuery } from '../content/search-parser.ts';
 import { runRequest } from '../content/search-planner.ts';
+import { lookupCast, yearAgrees } from '../content/wikidata-cast.ts';
+import type { HttpClient } from '../api/http-client.ts';
 
 export interface SearchDeps {
   doc: Document;
@@ -54,12 +58,18 @@ export interface SearchDeps {
   lang?: string;
   /** Clock (tests); defaults to Date.now. */
   now?: () => number;
+  /** 2026-11-30: web requests for the Wikidata actor lookup (search without AI); absent: no lookup. */
+  http?: HttpClient | null;
 }
 
 // Live search (2026-11-29): four cards per row fit beside the docked keyboard (was five).
 export const SEARCH_VISIBLE = 4;
 /** Pause after the last key before the search runs (each new key restarts it and cancels the scan). */
 export const TYPE_PAUSE_MS = 300;
+/** Longer pause after which a typed request ("latest movies") is understood automatically. */
+export const AUTO_ASK_MS = 1000;
+/** Catalogue matches of Wikidata titles read from item pages, at most (TV speed). */
+const WIKIDATA_MAX_READ = 120;
 const MAX_LIVE = 200;
 const MAX_VOD = 40;
 const MAX_RECENT = 8;
@@ -115,6 +125,7 @@ export function createSearchScreen(d: SearchDeps, nav: Router, initialQuery?: st
   const setTimer = d.setTimer || function (fn: () => void, ms: number): unknown { return setTimeout(fn, ms); };
   const clearTimer = d.clearTimer || function (hd: unknown): void { clearTimeout(hd as number); };
   let typeTimer: unknown = null;
+  let askTimer: unknown = null;
   // `typed`: the text in the box (live, per key); `query`: the text the shown results are for.
   let typed = '';
   let query = '';
@@ -343,7 +354,13 @@ export function createSearchScreen(d: SearchDeps, nav: Router, initialQuery?: st
       } else {
         running = false;
         const tail = notes.concat(failed).join(' ');
-        setMessage((out.length || failed.length ? '' : t('search.none', { q: q })) + (tail ? (out.length || failed.length ? '' : ' ') + tail : ''));
+        // 2026-11-30: a name that matches no title ("robert de niro") is asked as a person.
+        const asName = !out.length && !failed.length && !isRequest(q) && nameLike(q);
+        // A request ("movies 1999") is answered by the request row: no "Nothing found" for its words.
+        const none = out.length || failed.length || isRequest(q) || asName ? '' : t('search.none', { q: q });
+        setMessage(none + (tail ? (none ? ' ' : '') + tail : ''));
+        // While typing, the name is asked only after the longer pause (autoAsk), not mid-word.
+        if (asName) { nameMiss = q; if (askTimer === null) { askName(q); } }
       }
       // Results from the TV keyboard / a chip take the focus; live typing keeps it on the keyboard.
       if (out.length && !moved && (zone === 'box' || (zone === 'kb' && !live))) { zone = 'row'; rowIdx = 0; moved = true; }
@@ -413,7 +430,13 @@ export function createSearchScreen(d: SearchDeps, nav: Router, initialQuery?: st
   function openKeyboard(): void {
     d.openText(nav, {
       title: t('search.title'), value: typed || query, mode: 'text', maxLength: 40,
-      onDone: function (q) { if (alive) { stopTyping(); run(q.replace(/^\s+|\s+$/g, '')); } }
+      onDone: function (q) {
+        if (!alive) { return; }
+        stopTyping();
+        const v = q.replace(/^\s+|\s+$/g, '');
+        run(v);
+        autoAsk(v); // a request typed / spoken on the TV keyboard is understood at once
+      }
     });
   }
 
@@ -458,25 +481,34 @@ export function createSearchScreen(d: SearchDeps, nav: Router, initialQuery?: st
     aiMsg.textContent = '';
   }
 
-  /** "Ask AI": sends the typed request (only that text) to the AI, then searches locally. */
-  function askAi(): void {
+  /**
+   * "Ask AI": sends the typed request (only that text) to the AI, then searches locally.
+   * `local` (automatic requests from the normal search): the local parser's reading of the same
+   * text; when the AI is not set up or fails, it is used instead (offline), without an error note.
+   */
+  function askAi(local?: SearchIntent | null): void {
     const ai = d.ai;
-    if (!ai || !def) { return; }
+    if (!def) { return; }
     const q = typed.replace(/^\s+|\s+$/g, '');
     // Empty box: the TV keyboard opens for the request — its microphone key (Samsung remote) lets
     // the user say it; Done sends the spoken / typed text to the AI.
-    if (!q) { openVoice(); return; }
+    if (!q) { if (ai) { openVoice(); } return; }
     stopTyping();
     if (q !== query) { run(q, true); }
     dropAi();
     const my = aiGen;
     aiQuery = q;
+    if (!ai) {
+      if (local) { showAi(local, my, true); }
+      return;
+    }
     aiMsg.textContent = t('search.ai.asking');
     setRows(titleRows);
     paint();
     askAiSearch(ai, q, d.lang || 'en', now(), { setTimer: setTimer, clearTimer: clearTimer }).then(function (r) {
       if (!alive || my !== aiGen) { return; }
       if (!r.ok) {
+        if (local) { showAi(local, my, true); return; }
         aiMsg.textContent = AI_SEARCH_SETUP.indexOf(r.code) >= 0 ? t('search.ai.off')
           : t('search.ai.failed', { reason: t(r.code === 'bad-answer' ? 'ai.err.bad-response' : 'ai.err.' + r.code) });
         return;
@@ -486,17 +518,73 @@ export function createSearchScreen(d: SearchDeps, nav: Router, initialQuery?: st
   }
 
   /**
+   * 2026-11-29: the normal search understands requests ("omar sy movies", "latest movies", "action
+   * movies"): after a typing pause, on Done or on a chip, a text the local parser reads as a request
+   * (type, genre, country, year, newest / best, "with" + name …) is asked automatically — AI when set
+   * up, else the local planner. Plain titles and channel names are not sent anywhere.
+   */
+  /** True when the local parser reads the text as a request (not a plain title / channel name). */
+  let reqMemo = '';
+  let reqMemoIs = false;
+  function isRequest(q: string): boolean {
+    if (!q) { return false; }
+    if (q === reqMemo) { return reqMemoIs; }
+    let is = false;
+    try { is = hasFilters(parseSearchQuery(q, { now: now() })); } catch (e) { is = false; }
+    reqMemo = q;
+    reqMemoIs = is;
+    return is;
+  }
+
+  /** Two to four words without digits ("robert de niro", "omar sy"): could be a person's name. */
+  function nameLike(q: string): boolean {
+    if (/\d/.test(q) || q.replace(/\s+/g, '').length < 5) { return false; }
+    const n = q.split(/\s+/).length;
+    return n >= 2 && n <= 4;
+  }
+
+  /**
+   * 2026-11-30: a name with no title match is searched as a person: the AI suggests their titles
+   * (cast-checked) when set up; otherwise the series cast pages are searched for it (movie lists
+   * carry no cast).
+   */
+  let nameMiss = '';
+  function askName(q: string): void {
+    if (!def || q === aiQuery || typed.replace(/^\s+|\s+$/g, '') !== q) { return; }
+    let it: SearchIntent | null = null;
+    try { it = parseSearchQuery(q, { now: now() }); } catch (e) { it = null; }
+    if (!it) { return; }
+    const person: SearchIntent = JSON.parse(JSON.stringify(it)) as SearchIntent;
+    person.people = [q];
+    person.words = [];
+    aiMsg.textContent = t('search.local.searching');
+    askAi(person);
+  }
+
+  function autoAsk(q: string): void {
+    if (!def || !q || q === aiQuery) { return; }
+    if (q === nameMiss) { askName(q); return; }
+    let local: SearchIntent | null = null;
+    try { local = parseSearchQuery(q, { now: now() }); } catch (e) { local = null; }
+    if (!local || !hasFilters(local)) { return; }
+    askAi(local);
+  }
+
+  /**
    * Runs the AI's request locally: suggested titles first (only those found in the catalogue), then
    * the filters through the planner. One section after the other (no parallel page passes).
    */
-  function showAi(it: SearchIntent, my: number): void {
+  function showAi(it: SearchIntent, my: number, local?: boolean): void {
     const stale = function (): boolean { return !alive || my !== aiGen; };
     if (it.type === 'guide' || it.timeframe) { aiMsg.textContent = t('search.ai.guide'); return; }
-    aiMsg.textContent = t('search.ai.searching');
+    aiMsg.textContent = t(local ? 'search.local.searching' : 'search.ai.searching');
     const titleCards: Card[] = [];
     const filterCards: Card[] = [];
     const seen: Record<string, boolean> = {};
     let capped = false;
+    // What Wikidata said, for the note when nothing is found: '' not asked, 'failed', or 'n:<count>'.
+    let wd = '';
+    const person0 = it.people.length ? it.people[0] : '';
     // Cards of AI-suggested titles still to be checked against the cast (named people only).
     const toCheck: Array<{ card: Card; sec: VodSection; item: VodItem }> = [];
     function add(list: Card[], sec: VodSection, item: VodItem | null, castOf?: string): Card | null {
@@ -563,12 +651,65 @@ export function createSearchScreen(d: SearchDeps, nav: Router, initialQuery?: st
           });
         });
       }
+      // Pass 1a (2026-11-30, without AI): the person's works from Wikidata (movie lists have no
+      // cast), matched by title like the AI's titles, and by year (±1) when both are known.
+      const http = d.http;
+      if (local && http && it.people.length && usable()) {
+        const person = it.people[0];
+        chain = chain.then(function (): Promise<void> | undefined {
+          if (stale()) { return undefined; }
+          aiMsg.textContent = t('search.wd.looking', { name: person });
+          return lookupCast(http, person).result.then(function (lk): Promise<void> | undefined {
+            if (stale()) { return undefined; }
+            aiMsg.textContent = t('search.local.searching');
+            if (!lk.ok) { wd = 'failed'; return undefined; }
+            wd = 'n:' + lk.works.length;
+            if (!lk.works.length) { return undefined; }
+            const works = lk.works;
+            const qs: string[] = [];
+            const qWork: number[] = [];
+            for (let i = 0; i < works.length; i++) {
+              const tq = titleQueries(works[i].titles);
+              for (let j = 0; j < tq.length && j < 3; j++) {
+                if (tq[j].length >= 2 && qs.indexOf(tq[j]) < 0) { qs.push(tq[j]); qWork.push(i); }
+              }
+            }
+            let p: Promise<void> = Promise.resolve();
+            for (let s = 0; s < secs.length; s++) {
+              const sec = secs[s];
+              p = p.then(function () { return viewReady(sec); }).then(function (): Promise<void> | undefined {
+                const v = views[sec];
+                if (stale() || !v || v === 'missing') { return undefined; }
+                const view = v;
+                const job = view.startsMany ? view.startsMany(qs, titleWords, 2) : view.searchMany(qs, 2);
+                return job.result.then(function (lists) {
+                  const pos: number[] = [];
+                  for (let i = 0; i < lists.length; i++) {
+                    for (let j = 0; j < lists[i].length && pos.length < WIKIDATA_MAX_READ; j++) { pos.push(lists[i][j]); }
+                  }
+                  return view.ensure(pos).then(function () {
+                    for (let i = 0; i < lists.length; i++) {
+                      for (let j = 0; j < lists[i].length; j++) {
+                        const item = view.item(lists[i][j]);
+                        // Year check only for one-word titles ("Heat"): longer titles are specific enough, and
+                        // provider years are sometimes off.
+                        if (item && titleStartsWith(item.name, qs[i]) && (qs[i].indexOf(' ') > 0 || yearAgrees(item.year, works[qWork[i]].year))) { add(titleCards, sec, item, person); }
+                      }
+                    }
+                  });
+                });
+              });
+            }
+            return p;
+          });
+        });
+      }
       // Pass 1b (2026-11-29): named people in the series cast (lists saved with cast pages).
       for (let s = 0; s < secs.length && it.people.length && usable(); s++) {
         const sec = secs[s];
         chain = chain.then(function () { return viewReady(sec); }).then(function (): Promise<void> | undefined {
           const v = views[sec];
-          if (stale() || !v || v === 'missing' || !v.hasCast()) { return undefined; }
+          if (stale() || !v || v === 'missing' || typeof v.hasCast !== 'function' || !v.hasCast()) { return undefined; }
           const view = v;
           let p: Promise<void> = Promise.resolve();
           for (let k = 0; k < it.people.length; k++) {
@@ -621,18 +762,29 @@ export function createSearchScreen(d: SearchDeps, nav: Router, initialQuery?: st
     chain.then(function () {
       if (stale()) { return; }
       const cards = titleCards.concat(filterCards).slice(0, AI_MAX_CARDS);
-      const said = understood(it);
+      const said = local ? '' : understood(it);
+      // Offline reading found nothing either: one "Nothing found" (the title rows left it out).
+      if (local && !cards.length) {
+        // Person lookups say what Wikidata answered (unreachable / titles not in the catalogue).
+        if (wd === 'failed') { aiMsg.textContent = t('search.wd.failed', { name: person0 }); return; }
+        if (wd.indexOf('n:') === 0 && wd !== 'n:0') { aiMsg.textContent = t('search.wd.none', { name: person0, n: wd.substring(2) }); return; }
+        aiMsg.textContent = titleRows.length ? '' : t('search.none', { q: aiQuery });
+        return;
+      }
       if (!cards.length) {
         aiMsg.textContent = (it.people.length && !it.titles.length ? t('search.ai.people') : t('search.ai.none')) + (said ? ' ' + said : '');
         return;
       }
-      aiRow = { kind: 'ai', cards: cards, total: cards.length, top: 0, label: t('search.row.ai', { n: formatCount(cards.length) }) };
+      // Offline (local planner, no AI): the row is "Matches for your request".
+      aiRow = { kind: 'ai', cards: cards, total: cards.length, top: 0, label: t(local ? 'search.row.smart' : 'search.row.ai', { n: formatCount(cards.length) }) };
       // Titles were suggested but none is in the catalogue: the filters' results are only the closest.
       const closest = it.titles.length > 0 && !titleCards.length;
       const extra: string[] = [];
       if (closest) { extra.push(t('search.ai.closest')); }
       if (capped) { extra.push(t('search.ai.partial')); }
       aiMsg.textContent = [said].concat(extra).filter(function (x) { return !!x; }).join(' ');
+      // The title rows' "Nothing found for …" does not apply once the request row has results.
+      if (!titleRows.length && !running) { setMessage(''); }
       setRows(titleRows);
       paint();
       if (toCheck.length && d.vod && it.people.length) { checkCast(it.people, toCheck.slice(0, AI_CAST_CHECKS), stale, said); }
@@ -699,6 +851,7 @@ export function createSearchScreen(d: SearchDeps, nav: Router, initialQuery?: st
 
   function stopTyping(): void {
     if (typeTimer !== null) { clearTimer(typeTimer); typeTimer = null; }
+    if (askTimer !== null) { clearTimer(askTimer); askTimer = null; }
   }
 
   /** Live search: every key changes `typed`; the search runs after a short pause. */
@@ -709,8 +862,16 @@ export function createSearchScreen(d: SearchDeps, nav: Router, initialQuery?: st
     paint();
     typeTimer = setTimer(function () {
       typeTimer = null;
-      if (alive) { run(q, true); }
+      if (!alive) { return; }
+      run(q, true);
+      // A request is answered by the request row shortly: say so at once (one search, not two).
+      if (isRequest(q) && q !== aiQuery) { aiMsg.textContent = t('search.local.searching'); }
     }, TYPE_PAUSE_MS);
+    // A longer pause: a request ("latest movies") is understood automatically.
+    askTimer = setTimer(function () {
+      askTimer = null;
+      if (alive && typed.replace(/^\s+|\s+$/g, '') === q) { autoAsk(q); }
+    }, AUTO_ASK_MS);
   }
 
   function pressKey(): void {
@@ -757,7 +918,7 @@ export function createSearchScreen(d: SearchDeps, nav: Router, initialQuery?: st
         if (zone === 'rail') { if (!rail.select(railIdx)) { zone = 'kb'; paint(); } return true; }
         if (zone === 'box') { if (def) { openKeyboard(); } return true; }
         if (zone === 'kb') { pressKey(); return true; }
-        if (zone === 'chips') { stopTyping(); run(recent[chipIdx]); return true; }
+        if (zone === 'chips') { stopTyping(); run(recent[chipIdx]); autoAsk(recent[chipIdx]); return true; }
         const row = rows[rowIdx];
         const c = row ? row.cards[cardIdx[rowIdx]] : null;
         // Live search: a query is added to the recent searches once one of its results is opened.

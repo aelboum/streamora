@@ -280,6 +280,12 @@ export interface VodView {
   search(query: string, max: number, onProgress?: (sofar: number[]) => void, fold?: (name: string) => string): SearchJob;
   /** AI-09-D: several title queries in one name-page pass; positions per query (prefix first). */
   searchMany(queries: string[], maxEach: number): { result: Promise<number[][]>; cancel(): void };
+  /**
+   * 2026-11-30: many titles at once (Wikidata works of a person), fast: a name matches a query when
+   * its normalised words start with it, or do after one short tag (≤ 3 letters, "NL - …"). Queries
+   * must already be normalised by `norm`. One pass over the name pages; a lookup by first word.
+   */
+  startsMany?(queries: string[], norm: (s: string) => string, maxEach: number): { result: Promise<number[][]>; cancel(): void };
   /** True when this list has cast pages (series saved since 2026-11-29). */
   hasCast(): boolean;
   /** Positions whose cast contains the person (all name words, accent-insensitive); [] without cast pages. */
@@ -606,6 +612,45 @@ export function createVodView(store: CatalogueStore, pid: string, idx: VodIndexP
       }
       const result = qs.length ? scan(0) : Promise.resolve([]);
       return { result: result, cancel: function () { cancelled = true; } };
+    },
+    startsMany: function (queries, norm, maxEach) {
+      const byFirst: Record<string, number[]> = {};
+      const out: number[][] = [];
+      for (let i = 0; i < queries.length; i++) {
+        out.push([]);
+        const q = queries[i];
+        if (!q) { continue; }
+        const f = 'w' + q.split(' ')[0];
+        (byFirst[f] || (byFirst[f] = [])).push(i);
+      }
+      let cancelled = false;
+      function hit(n: string, base: number): void {
+        const sp = n.indexOf(' ');
+        const cands = byFirst['w' + (sp < 0 ? n : n.substring(0, sp))];
+        if (!cands) { return; }
+        for (let c = 0; c < cands.length; c++) {
+          const qi = cands[c];
+          const q = queries[qi];
+          if (out[qi].length < maxEach && (n === q || n.indexOf(q + ' ') === 0)) { out[qi].push(base); }
+        }
+      }
+      function scan(k: number): Promise<number[][]> {
+        if (cancelled || k >= idx.np) { return Promise.resolve(out); }
+        return store.loadPage(pid, section, idx.g, 'n', k, isNamePage).then(function (r) {
+          if (cancelled) { return out; }
+          const raw = r.status === 'ok' && r.data.n ? r.data.n.split('\n') : [];
+          const base = k * NAME_PAGE;
+          for (let j = 0; j < raw.length; j++) {
+            const n = norm(raw[j]);
+            if (!n) { continue; }
+            hit(n, base + j);
+            const sp = n.indexOf(' ');
+            if (sp > 0 && sp <= 3) { hit(n.substring(sp + 1), base + j); }
+          }
+          return scan(k + 1);
+        });
+      }
+      return { result: queries.length ? scan(0) : Promise.resolve(out), cancel: function () { cancelled = true; } };
     },
     sortKeys: function (positions) {
       const names: string[] = [];

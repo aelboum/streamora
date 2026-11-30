@@ -30,6 +30,7 @@ import type { ProgrammeParams } from './programme-overlay.ts';
 import type { ReminderStore } from '../services/reminders.ts';
 import type { VodPlayerParams } from './vod-details-screen.ts';
 import { clear, h } from '../utils/dom.ts';
+import type { LivePreview } from './live-preview.ts';
 
 export interface TvGuideDeps {
   doc: Document;
@@ -40,6 +41,11 @@ export interface TvGuideDeps {
   clearTimer: (h: unknown) => void;
   /** Programme reminders (absent = no "Remind me"). */
   reminders?: ReminderStore | null;
+  /**
+   * 2026-11-30: a full-screen player for the channel the guide was opened on; it keeps playing
+   * behind the semi-transparent guide (absent: no video, as before).
+   */
+  video?: (() => LivePreview) | null;
 }
 
 const DAY = 86400000;
@@ -275,10 +281,23 @@ export function createTvGuideScreen(d: TvGuideDeps, p: PlayerParams, nav: Router
     timer = d.setTimer(tick, 60000);
   }
 
+  // 2026-11-30: the channel the guide was opened on plays full screen behind the guide.
+  const video = d.video ? d.video() : null;
+  const playPos = pos;
+  function startVideo(): void {
+    if (!video || !list.length) { return; }
+    const ch = idx.channels[list[playPos]];
+    if (ch) { video.show(ch, !ch.adult); }
+  }
+
   return {
     mount: function (layer: HostLayer) {
       const grid = h(d.doc, 'div', { className: 'ss-guide__grid' }, [rowsBox, nowLine]);
-      (layer.element as HTMLElement).appendChild(h(d.doc, 'div', { className: 'ss-live ss-guide' }, [
+      if (video) {
+        (layer.element as HTMLElement).appendChild(video.ground);
+        (layer.element as HTMLElement).appendChild(h(d.doc, 'div', { className: 'ss-guide__video' }, [video.slot]));
+      }
+      (layer.element as HTMLElement).appendChild(h(d.doc, 'div', { className: 'ss-live ss-guide' + (video ? ' ss-guide--video' : '') }, [
         h(d.doc, 'div', { className: 'ss-live__header' }, [h(d.doc, 'div', { className: 'ss-live__title', text: t('guide.title') }), status]),
         h(d.doc, 'div', { className: 'ss-guide__info' }, [aiBox, infoChan, infoTitle, infoTime, infoDesc]),
         h(d.doc, 'div', { className: 'ss-guide__head' }, [h(d.doc, 'div', { className: 'ss-guide__corner' }), ruler]),
@@ -290,9 +309,15 @@ export function createTvGuideScreen(d: TvGuideDeps, p: PlayerParams, nav: Router
         d.epg.load(p.playlistId).then(function () { if (alive) { paint(); } });
       }
       paint();
+      // The video starts in onShow: the router mounts a new screen before hiding the previous one,
+      // whose preview would otherwise stop the TV's single decoder right after this one started it.
     },
-    onShow: function () { if (timer === null) { tick(); } },
-    onHide: function () { if (timer !== null) { d.clearTimer(timer); timer = null; } },
+    onShow: function () { if (timer === null) { tick(); } startVideo(); },
+    onHide: function () {
+      if (timer !== null) { d.clearTimer(timer); timer = null; }
+      // The player / another screen takes the decoder.
+      if (video) { video.stop(); }
+    },
     onKey: function (e: RemoteKeyEvent) {
       if (!list.length) { return false; }
       if (e.key === 'red') {
@@ -335,6 +360,7 @@ export function createTvGuideScreen(d: TvGuideDeps, p: PlayerParams, nav: Router
     destroy: function () {
       alive = false;
       if (timer !== null) { d.clearTimer(timer); timer = null; }
+      if (video) { video.destroy(); }
     }
   };
 }

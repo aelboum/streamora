@@ -12,6 +12,7 @@
 //   GET  /v1/s/<sid>/status   phone: state only, never the envelope
 //   POST /v1/s/<sid>          phone: body = envelope {v:1, epk, n, c} (≤ 2048 bytes), once per session
 //   POST /v1/s/<sid>/cancel   TV cancel
+//   GET  /v1/cast?name=<p>    actor search (works of a person, from Wikidata; see below)
 // Everything else is served from ./public (the phone page) by the static-assets binding.
 
 export const TTL_MS = 5 * 60000;
@@ -50,10 +51,82 @@ export function validEnvelope(o) {
   return typeof o.c === 'string' && o.c.length >= 24 && o.c.length <= 1600 && B64URL_RE.test(o.c);
 }
 
+// 2026-11-30: actor search for the TV. Older TVs (Tizen 3.0) do not trust the certificate chain
+// query.wikidata.org now uses (Let's Encrypt via ISRG Root YE/X2/X1), so the TV asks here instead:
+//   GET /v1/cast?name=<person>  → {v:1, rows:[[workId, title, date], …]}
+// Only a person's name is accepted; the Worker builds the fixed query itself (it is not an open
+// proxy). Answers are cached at the edge for a day.
+export const CAST_MAX_NAME = 60;
+const CAST_LANGS = ['en', 'fr', 'nl', 'de', 'es'];
+const CAST_UA = 'EliteStreamCastLookup/1.0 (https://pair.elitestreamplayer.com)';
+
+/** The name for the query: letters, spaces, dots, apostrophes and hyphens only; '' when unusable. */
+export function castName(raw) {
+  const s = String(raw || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  if (!s || s.length > CAST_MAX_NAME || !/^[\p{L}\p{M} .'-]+$/u.test(s)) { return ''; }
+  return s;
+}
+
+export function castSparql(name) {
+  return 'SELECT ?w ?l ?d WHERE { ' +
+    'SERVICE wikibase:mwapi { bd:serviceParam wikibase:endpoint "www.wikidata.org"; wikibase:api "EntitySearch"; ' +
+    'mwapi:search "' + name + '"; mwapi:language "en"; mwapi:limit "3". ?p wikibase:apiOutputItem mwapi:item. } ' +
+    '?p wdt:P31 wd:Q5. ?w wdt:P161 ?p. ?w rdfs:label ?l. ' +
+    'FILTER(LANG(?l) IN ("' + CAST_LANGS.join('","') + '")) OPTIONAL { ?w wdt:P577 ?d. } } LIMIT 4000';
+}
+
+/** SPARQL JSON → compact rows [workId, title, date]. */
+export function compactCast(json) {
+  const b = json && json.results && Array.isArray(json.results.bindings) ? json.results.bindings : [];
+  const rows = [];
+  const seen = {};
+  for (let i = 0; i < b.length; i++) {
+    const w = b[i].w && b[i].w.value, l = b[i].l && b[i].l.value, d = b[i].d && b[i].d.value;
+    if (typeof w !== 'string' || typeof l !== 'string') { continue; }
+    const row = [w.replace(/^.*\//, ''), l.substring(0, 120), typeof d === 'string' ? d.substring(0, 10) : ''];
+    const k = row.join('\u0001');
+    if (seen[k]) { continue; }
+    seen[k] = true;
+    rows.push(row);
+  }
+  return { v: 1, rows: rows };
+}
+
+async function cast(request, url, fetcher, cache) {
+  if (request.method === 'OPTIONS') { return new Response(null, { status: 204, headers: API_HEADERS }); }
+  if (request.method !== 'GET') { return json(405, { error: 'method' }); }
+  const name = castName(url.searchParams.get('name'));
+  if (!name) { return json(400, { error: 'bad-name' }); }
+  const key = new Request('https://pair.internal/v1/cast?name=' + encodeURIComponent(name));
+  if (cache) {
+    const hit = await cache.match(key);
+    if (hit) { return hit; }
+  }
+  let r;
+  try {
+    r = await fetcher('https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(castSparql(name)), {
+      headers: { 'Accept': 'application/sparql-results+json', 'User-Agent': CAST_UA }
+    });
+  } catch (e) {
+    return json(502, { error: 'upstream' });
+  }
+  if (!r.ok) { return json(502, { error: 'upstream', status: r.status }); }
+  let data;
+  try { data = await r.json(); } catch (e) { return json(502, { error: 'upstream-json' }); }
+  const headers = Object.assign({}, API_HEADERS, { 'Cache-Control': 'public, max-age=86400' });
+  const res = new Response(JSON.stringify(compactCast(data)), { status: 200, headers: headers });
+  if (cache) { await cache.put(key, res.clone()); }
+  return res;
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    const m = /^\/v1\/s\/([^\/]+)(\/status|\/cancel)?$/.exec(url.pathname);
+    if (url.pathname === '/v1/cast') {
+      const cache = typeof caches !== 'undefined' && caches.default ? caches.default : null;
+      return cast(request, url, (env && env.CAST_FETCH) || fetch, cache);
+    }
+    const m =/^\/v1\/s\/([^\/]+)(\/status|\/cancel)?$/.exec(url.pathname);
     if (!m) {
       if (url.pathname.indexOf('/v1/') === 0) { return json(404, { error: 'not-found' }); }
       return env.ASSETS ? env.ASSETS.fetch(request) : new Response('not found', { status: 404 });

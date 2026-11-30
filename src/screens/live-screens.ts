@@ -117,7 +117,27 @@ export function registerLiveScreens(router: Router, d: LiveScreenDeps): void {
     }, p as unknown as PlayerParams, nav);
   });
   router.register('tv-guide', function (p, nav) {
-    return createTvGuideScreen({ doc: d.doc, t: d.t, epg: d.epg, now: d.now, setTimer: d.setTimer, clearTimer: d.clearTimer, reminders: d.reminders || null }, p as unknown as PlayerParams, nav);
+    const gp = p as unknown as PlayerParams;
+    const engine = d.engine;
+    const pv = d.preview;
+    return createTvGuideScreen({
+      doc: d.doc, t: d.t, epg: d.epg, now: d.now, setTimer: d.setTimer, clearTimer: d.clearTimer, reminders: d.reminders || null,
+      // 2026-11-30: the channel keeps playing full screen behind the (semi-transparent) guide.
+      video: engine && pv ? function () {
+        return createLivePreview({
+          doc: d.doc, t: d.t, engine: engine, lifecycle: d.lifecycle, fullScreen: true,
+          createController: function () {
+            return createLiveController({
+              engine: engine,
+              resolve: function (ch) { return d.playlists.resolvePlayback(gp.playlistId, ch); },
+              setTimer: d.setTimer, clearTimer: d.clearTimer, now: d.now,
+              bufferSec: d.player.bufferSec, prepareTimeoutMs: d.player.prepareTimeoutMs, prepareStallMs: d.player.prepareStallMs,
+              zapDebounceMs: 0, retryDelaysMs: [], log: d.log.child('guide-video')
+            });
+          }
+        });
+      } : null
+    }, gp, nav);
   });
   router.register(PROGRAMME_SCREEN, function (p, nav) {
     return createProgrammeOverlay({ doc: d.doc, t: d.t }, p as unknown as ProgrammeParams, nav);

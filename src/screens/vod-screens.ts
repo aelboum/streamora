@@ -20,6 +20,7 @@ import type { Parental } from '../services/parental.ts';
 import type { MyList } from '../services/my-list.ts';
 import type { PlaybackSource } from '../models/content.ts';
 import type { ProbeResult } from '../player/media-probe.ts';
+import type { SubtitleProvider } from '../subtitles/types.ts';
 
 export interface VodScreenDeps {
   doc: Document;
@@ -48,6 +49,8 @@ export interface VodScreenDeps {
   prepareTimeoutMs: number;
   /** Stage 7E: reads a movie's track table (media-probe.ts); absent = engine track info only. */
   probe?: (src: PlaybackSource) => Promise<ProbeResult | null>;
+  /** S3: online subtitle sources for the player's subtitle menu (absent = none). */
+  subtitleProviders?: SubtitleProvider[];
 }
 
 import type { CategoryPrefsStore } from '../content/category-prefs.ts';
@@ -65,7 +68,7 @@ export function registerVodScreens(router: Router, d: VodScreenDeps): void {
   });
   router.register('vod-player', function (p, nav) {
     return createVodPlayerScreen({
-      doc: d.doc, t: d.t, lifecycle: d.lifecycle, setTimer: d.setTimer, clearTimer: d.clearTimer, progress: d.progress, trackPrefs: d.trackPrefs,
+      doc: d.doc, t: d.t, lifecycle: d.lifecycle, setTimer: d.setTimer, clearTimer: d.clearTimer, now: d.now, progress: d.progress, trackPrefs: d.trackPrefs, subtitleProviders: d.subtitleProviders,
       createController: function (playlistId) {
         // Playback has priority: a running movie/series list update is stopped (previous list kept).
         d.vod.abortRefresh();

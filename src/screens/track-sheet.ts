@@ -2,21 +2,45 @@
 // Right-hand panel over the video: "Audio" rows, then "Subtitles" with "Off" first. ▲▼ move over the
 // rows, OK picks (the chosen row gets a ✓), Back closes. Rows come from the engine's track list, so a
 // title with one audio track and no subtitles shows that honestly instead of fake options.
+// S2: the subtitle rows come from the subtitle service (subtitles/service.ts): the file's own tracks
+// first, external subtitles after them, and one check mark at most.
+// S3: an "Online subtitles" part after them (search row, results, what went wrong); the list scrolls
+// so the focused row stays visible.
 import type { MediaTrack } from '../player/engine.ts';
 import type { Translate } from '../i18n/strings.ts';
 import { languageName, uiLanguage } from '../i18n/languages.ts';
 import { bestAudioIds } from '../player/track-info.ts';
 import { createIcon } from '../components/brand.ts';
 import { clear, h } from '../utils/dom.ts';
+import type { SubtitleOption } from '../subtitles/service.ts';
+import { OFF_KEY, embeddedKey } from '../subtitles/service.ts';
+import type { OnlineState } from '../subtitles/online.ts';
+import { SEARCH_KEY, blockedUntil, candidateKey } from '../subtitles/online.ts';
+import type { ProviderError, SubtitleCandidate } from '../subtitles/types.ts';
 
-export interface TrackRow { kind: 'audio' | 'text'; id: number; language: string }
+/** S3: a row of the "Online subtitles" part (search, a result). */
+export interface SheetAction { key: string; label: string; language: string }
+
+/** S3: online results shown at most (best first); a new search can be run from the search row. */
+export const MAX_ONLINE_ROWS = 15;
+
+/**
+ * A row of the sheet. Subtitle rows (S2) also carry the subtitle service's option key
+ * (subtitles/service.ts: OFF_KEY, 'e:<id>' for a track in the file, the key of an external subtitle);
+ * `id` is the engine track id, −1 for Off and for external subtitles.
+ */
+export interface TrackRow { kind: 'audio' | 'text'; id: number; language: string; key: string }
 
 export interface TrackSheet {
   element: HTMLElement;
   isOpen(): boolean;
-  open(tracks: MediaTrack[]): void;
+  /**
+   * `subs`: the subtitle service's rows (S2); without it the subtitle rows come from `tracks`.
+   * `online`: S3 rows of the "Online subtitles" part (none: the part is left out).
+   */
+  open(tracks: MediaTrack[], subs?: SubtitleOption[], online?: SheetAction[]): void;
   /** Re-reads the list while open (selection changed); keeps the focused row. */
-  update(tracks: MediaTrack[]): void;
+  update(tracks: MediaTrack[], subs?: SubtitleOption[], online?: SheetAction[]): void;
   close(): void;
   /** Returns the picked row on OK, 'close' on Back, null for other keys (consumed while open). */
   key(k: string): TrackRow | 'close' | null;
@@ -104,6 +128,87 @@ export function trackLabels(t: Translate, list: MediaTrack[], best: number[]): s
   return out;
 }
 
+/**
+ * S2: row text of an external subtitle (S3 onwards): language, then what the source states (forced,
+ * SDH, format), the release name and the provider. Never guessed.
+ */
+export function externalLabel(t: Translate, o: SubtitleOption): string {
+  const lang = languageName(o.language, uiLanguage(t), true);
+  const parts: string[] = [];
+  if (o.forced) { parts.push(t('vod.forced')); }
+  if (o.hearingImpaired) { parts.push(t('vod.sdh')); }
+  if (o.format && SUB_FORMAT[o.format]) { parts.push(SUB_FORMAT[o.format]); }
+  if (o.name) { parts.push(o.name); }
+  if (o.provider) { parts.push(o.provider); }
+  const main = lang || t('vod.unknownLang');
+  return parts.length ? main + ' · ' + parts.join(' · ') : main;
+}
+
+/** Local time "HH:MM" of an epoch ms (Tizen 3.0: no padStart). */
+function clock(ms: number): string {
+  const d = new Date(ms);
+  const hh = d.getHours();
+  const mm = d.getMinutes();
+  return (hh < 10 ? '0' : '') + hh + ':' + (mm < 10 ? '0' : '') + mm;
+}
+
+/** What a refusal or failure means for the viewer (one short line). */
+export function onlineProblem(t: Translate, e: ProviderError, now: number): string {
+  const until = blockedUntil(e, now);
+  if (e.kind === 'quota') { return until ? t('vod.subsQuotaAt', { t: clock(until) }) : t('vod.subsQuota'); }
+  // A wait longer than a moment says until when (e.g. the hourly search limit), not "a moment".
+  if (e.kind === 'rate-limited') { return until && until - now > 90000 ? t('vod.subsBusyAt', { t: clock(until) }) : t('vod.subsBusy'); }
+  if (e.kind === 'unavailable' || e.kind === 'auth') { return t('vod.subsUnavailable'); }
+  if (e.kind === 'invalid') { return t('vod.subsInvalid'); }
+  return t('vod.subsFailed');
+}
+
+/** S3: row text of an online result (not downloaded yet): language, forced, SDH, AI, release, source. */
+export function candidateLabel(t: Translate, c: SubtitleCandidate, source: string): string {
+  const lang = languageName(c.language, uiLanguage(t), true) || t('vod.unknownLang');
+  const parts: string[] = [];
+  if (c.forced) { parts.push(t('vod.forced')); }
+  if (c.hearingImpaired) { parts.push(t('vod.sdh')); }
+  if (c.aiTranslated) { parts.push(t('vod.subsAi')); }
+  if (c.releaseName) { parts.push(c.releaseName); }
+  parts.push(source);
+  return lang + ' · ' + parts.join(' · ');
+}
+
+/**
+ * S3: the "Online subtitles" rows: the search row (its text says what is going on), then the
+ * results (at most MAX_ONLINE_ROWS). `source` names the provider.
+ */
+export function onlineRows(t: Translate, s: OnlineState, now: number, source: (provider: string) => string): SheetAction[] {
+  let search = t('vod.subsSearch');
+  if (s.phase === 'searching') { search = t('vod.subsSearching'); } else if (s.phase === 'empty') { search = t('vod.subsNone'); } else if (s.phase === 'error' && s.error) {
+    search = onlineProblem(t, s.error, now);
+  }
+  const out: SheetAction[] = [{ key: SEARCH_KEY, label: search, language: '' }];
+  for (let i = 0; i < s.candidates.length && i < MAX_ONLINE_ROWS; i++) {
+    const c = s.candidates[i];
+    const k = candidateKey(c);
+    let label = candidateLabel(t, c, source(c.provider));
+    if (s.busyKey === k) { label = t('vod.subsDownloading') + ' · ' + label; } else if (s.failedKey === k && s.failed) { label = onlineProblem(t, s.failed, now) + ' · ' + label; }
+    out.push({ key: k, label: label, language: c.language });
+  }
+  return out;
+}
+
+/** Subtitle rows from the engine's list alone (callers without a subtitle service). */
+function plainOptions(tracks: MediaTrack[]): SubtitleOption[] {
+  const out: SubtitleOption[] = [];
+  for (let i = 0; i < tracks.length; i++) {
+    const tr = tracks[i];
+    if (tr.kind !== 'text') { continue; }
+    out.push({
+      source: 'embedded', key: embeddedKey(tr.id), trackId: tr.id, language: tr.language, langExact: tr.langExact !== false, format: tr.codec || '',
+      forced: !!tr.forced, hearingImpaired: !!tr.sdh, image: false, name: tr.name || '', provider: '', selected: tr.selected, track: tr
+    });
+  }
+  return out;
+}
+
 export function createTrackSheet(doc: Document, t: Translate): TrackSheet {
   const list = h(doc, 'div', { className: 'ss-tracks__list' });
   const root = h(doc, 'div', { className: 'ss-tracks is-hidden' }, [
@@ -115,17 +220,16 @@ export function createTrackSheet(doc: Document, t: Translate): TrackSheet {
   let focus = 0;
   let open = false;
 
-  function build(tracks: MediaTrack[]): void {
+  function build(tracks: MediaTrack[], given?: SubtitleOption[], online?: SheetAction[]): void {
     clear(list);
     rows = [];
     els = [];
     const audio: MediaTrack[] = [];
+    for (let i = 0; i < tracks.length; i++) { if (tracks[i].kind === 'audio') { audio.push(tracks[i]); } }
+    // Embedded subtitle rows first (file order), then external ones (S2: subtitles/service.ts).
+    const subs = given || plainOptions(tracks);
     const text: MediaTrack[] = [];
-    for (let i = 0; i < tracks.length; i++) { (tracks[i].kind === 'audio' ? audio : text).push(tracks[i]); }
-    if (!audio.length && !text.length) {
-      list.appendChild(h(doc, 'div', { className: 'ss-tracks__empty', text: t('vod.noTracks') }));
-      return;
-    }
+    for (let i = 0; i < subs.length; i++) { const tr = subs[i].track; if (subs[i].source === 'embedded' && tr) { text.push(tr); } }
     function row(r: TrackRow, label: string, selected: boolean): void {
       const el = h(doc, 'div', { className: 'ss-tracks__row' + (selected ? ' is-selected' : '') }, [
         h(doc, 'div', { className: 'ss-tracks__name', text: label }),
@@ -135,44 +239,69 @@ export function createTrackSheet(doc: Document, t: Translate): TrackSheet {
       els.push(el);
       list.appendChild(el);
     }
+    function onlinePart(): void {
+      if (!online || !online.length) { return; }
+      list.appendChild(h(doc, 'div', { className: 'ss-tracks__head', text: t('vod.subsOnline') }));
+      for (let i = 0; i < online.length; i++) { row({ kind: 'text', id: -1, language: online[i].language, key: online[i].key }, online[i].label, false); }
+    }
+    if (!audio.length && !subs.length) {
+      list.appendChild(h(doc, 'div', { className: 'ss-tracks__empty', text: t('vod.noTracks') }));
+      onlinePart();
+      return;
+    }
     if (audio.length) {
       list.appendChild(h(doc, 'div', { className: 'ss-tracks__head', text: t('vod.audio') }));
       const al = trackLabels(t, audio, bestAudioIds(audio));
       for (let i = 0; i < audio.length; i++) {
-        row({ kind: 'audio', id: audio[i].id, language: audio[i].language }, al[i], audio[i].selected);
+        row({ kind: 'audio', id: audio[i].id, language: audio[i].language, key: '' }, al[i], audio[i].selected);
       }
     }
     list.appendChild(h(doc, 'div', { className: 'ss-tracks__head', text: t('vod.subs') }));
+    // One check mark at most among the subtitle rows: the service marks one source only.
     let anyOn = false;
-    for (let i = 0; i < text.length; i++) { if (text[i].selected) { anyOn = true; } }
-    row({ kind: 'text', id: -1, language: '' }, t('vod.subsOff'), !anyOn);
+    for (let i = 0; i < subs.length; i++) { if (subs[i].selected) { anyOn = true; } }
+    row({ kind: 'text', id: -1, language: '', key: OFF_KEY }, t('vod.subsOff'), !anyOn);
     const tl = trackLabels(t, text, []);
-    for (let i = 0; i < text.length; i++) {
-      row({ kind: 'text', id: text[i].id, language: text[i].language }, tl[i], text[i].selected);
+    let n = 0;
+    for (let i = 0; i < subs.length; i++) {
+      const o = subs[i];
+      const label = o.source === 'embedded' && o.track ? tl[n++] : externalLabel(t, o);
+      row({ kind: 'text', id: o.trackId, language: o.language, key: o.key }, label, o.selected);
     }
+    onlinePart();
   }
 
   function paint(): void {
     for (let i = 0; i < els.length; i++) {
       els[i].className = els[i].className.replace(/ ?is-focused/g, '') + (i === focus ? ' is-focused' : '');
     }
+    // S3: keep the focused row in view (the list can be longer than the panel).
+    const el = els[focus];
+    if (!el || typeof el.offsetTop !== 'number' || typeof list.clientHeight !== 'number' || !list.clientHeight) { return; }
+    // The list is position: relative (vod.css), so a row's offsetTop is measured from the list.
+    const top = el.offsetTop;
+    const margin = 90;
+    if (top - margin < list.scrollTop) { list.scrollTop = Math.max(0, top - margin); } else if (top + el.offsetHeight + margin > list.scrollTop + list.clientHeight) {
+      list.scrollTop = top + el.offsetHeight + margin - list.clientHeight;
+    }
   }
 
   return {
     element: root,
     isOpen: function () { return open; },
-    open: function (tracks) {
-      build(tracks);
+    open: function (tracks, subs, online) {
+      build(tracks, subs, online);
+      if (typeof list.scrollTop === 'number') { list.scrollTop = 0; }
       focus = 0;
       for (let i = 0; i < els.length; i++) { if (/is-selected/.test(els[i].className)) { focus = i; break; } }
       open = true;
       root.className = 'ss-tracks';
       paint();
     },
-    update: function (tracks) {
+    update: function (tracks, subs, online) {
       if (!open) { return; }
       const f = focus;
-      build(tracks);
+      build(tracks, subs, online);
       focus = Math.max(0, Math.min(els.length - 1, f));
       paint();
     },

@@ -74,6 +74,13 @@ export function normLang(code: string): string {
   return i >= 0 ? TABLE[i][0] : base;
 }
 
+/** S3: ISO 639-1 (two letters) for a known language ("nld", "dut", "nl" → "nl"); '' when it has none or is unknown. */
+export function iso639_1(code: string): string {
+  const c = normLang(code);
+  const i = Object.prototype.hasOwnProperty.call(CANON, c) ? CANON[c] : -1;
+  return i >= 0 ? TABLE[i][1] : '';
+}
+
 /** Canonical code for a value that may be AVPlay's 2-letter truncation: only unambiguous ones are folded. */
 export function normLangLoose(code: string): string {
   const base = String(code || '').toLowerCase().replace(/[^a-z-]/g, '').split('-')[0];

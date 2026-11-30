@@ -26,8 +26,12 @@ export function memoryStorage() {
   };
 }
 
-/** Durable Object namespace stand-in: one PairSession per name, requests serialised per object. */
-export function memoryNamespace() {
+/**
+ * Durable Object namespace stand-in: one object per name (PairSession by default). `serialise`
+ * runs one request at a time per object; false lets requests interleave at every await, as a real
+ * Durable Object does while it waits on fetch() (used for SubsGate's concurrency tests).
+ */
+export function memoryNamespace(Cls = PairSession, env = {}, serialise = true) {
   const objects = new Map();
   return {
     objects,
@@ -35,11 +39,12 @@ export function memoryNamespace() {
     get(id) {
       if (!objects.has(id)) {
         const storage = memoryStorage();
-        objects.set(id, { storage, obj: new PairSession({ storage }, {}), queue: Promise.resolve() });
+        objects.set(id, { storage, obj: new Cls({ storage }, env), queue: Promise.resolve() });
       }
       const o = objects.get(id);
       return {
         fetch(url, init) {
+          if (!serialise) { return o.obj.fetch(new Request(url, init)); }
           const run = o.queue.then(() => o.obj.fetch(new Request(url, init)));
           o.queue = run.catch(() => undefined);
           return run;

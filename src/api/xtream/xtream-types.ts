@@ -269,6 +269,8 @@ export interface XtreamMediaInfo {
   durationSec: number | null;
   poster: string;
   backdrop: string;
+  /** S3: TMDB id stated by the provider (tmdb_id / tmdb), only when it is a plain number. */
+  tmdbId?: number | null;
 }
 export interface XtreamVodInfo extends XtreamMediaInfo { ext: string }
 export interface XtreamEpisode {
@@ -421,8 +423,17 @@ function mediaInfo(i: Record<string, unknown>, fallbackName: string): XtreamMedi
     rating: toRating(i.rating, i.rating_5based),
     durationSec: toDuration(i.duration_secs, i.duration),
     poster: imageUrl(i.movie_image) || imageUrl(i.cover_big) || imageUrl(i.cover),
-    backdrop: firstImage(i.backdrop_path)
+    backdrop: firstImage(i.backdrop_path),
+    tmdbId: toTmdb(i.tmdb_id !== undefined && i.tmdb_id !== null && i.tmdb_id !== '' ? i.tmdb_id : i.tmdb)
   };
+}
+
+/** S3: a TMDB id as the provider states it; anything but a positive whole number is ignored. */
+export function toTmdb(v: unknown): number | null {
+  const s = typeof v === 'number' ? String(v) : typeof v === 'string' ? v.replace(/^\s+|\s+$/g, '') : '';
+  if (!/^\d{1,9}$/.test(s)) { return null; }
+  const n = parseInt(s, 10);
+  return n > 0 ? n : null;
 }
 
 /** get_vod_info. null when the response is not an object. */
@@ -436,7 +447,7 @@ export function parseVodInfo(x: unknown): XtreamVodInfo | null {
   const m = mediaInfo(info, str(data.name, MAX_NAME));
   return {
     name: m.name, plot: m.plot, genre: m.genre, director: m.director, cast: m.cast, year: m.year, rating: m.rating,
-    durationSec: m.durationSec, poster: m.poster, backdrop: m.backdrop, ext: toExt(data.container_extension)
+    durationSec: m.durationSec, poster: m.poster, backdrop: m.backdrop, tmdbId: m.tmdbId, ext: toExt(data.container_extension)
   };
 }
 

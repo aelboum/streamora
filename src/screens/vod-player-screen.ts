@@ -30,7 +30,7 @@ import { createTrackSheet } from './track-sheet.ts';
 import { OFF_KEY, createSubtitleService, embeddedKey } from '../subtitles/service.ts';
 import type { SubtitleService } from '../subtitles/service.ts';
 import type { SubtitleProvider } from '../subtitles/types.ts';
-import { createOnlineSubtitles } from '../subtitles/online.ts';
+import { createOnlineSubtitles, preferenceAfterPick, searchLanguages } from '../subtitles/online.ts';
 import { OPENSUBTITLES_ID, OPENSUBTITLES_NAME } from '../subtitles/opensubtitles.ts';
 import { onlineRows } from './track-sheet.ts';
 import type { SheetAction } from './track-sheet.ts';
@@ -154,12 +154,9 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, _nav
     providers: d.subtitleProviders || [],
     service: subtitles,
     title: function () { return p.subs || null; },
+    // The saved subtitle language (or the interface language) plus English; one request.
     languages: function () {
-      const out: string[] = [];
-      const pref = d.trackPrefs ? iso639_1(d.trackPrefs.get().text) : '';
-      const cand = [pref, uiLanguage(t), 'en'];
-      for (let i = 0; i < cand.length; i++) { if (cand[i] && out.indexOf(cand[i]) < 0) { out.push(cand[i]); } }
-      return out;
+      return searchLanguages(d.trackPrefs ? iso639_1(d.trackPrefs.get().text) : '', uiLanguage(t));
     },
     durationMs: function () { return ctl.state().durationMs; },
     tracks: function () { return ctl.tracks(); },
@@ -167,9 +164,12 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, _nav
     setTimer: d.setTimer,
     clearTimer: d.clearTimer,
     onChange: function () { refreshSheet(); },
+    // An online pick never replaces a saved subtitle language (picking English keeps NL).
     onSelected: function (language: string) {
       textApplied = true;
-      if (d.trackPrefs) { d.trackPrefs.set({ text: language }); }
+      if (!d.trackPrefs) { return; }
+      const next = preferenceAfterPick(d.trackPrefs.get().text, language);
+      if (next) { d.trackPrefs.set({ text: next }); }
     },
     providerName: function (id: string) { return id === OPENSUBTITLES_ID ? OPENSUBTITLES_NAME : id; }
   });

@@ -10,9 +10,9 @@ import { memoryNamespace } from '../../relay/local-relay.mjs';
 import { parseVodInfo, toTmdb } from '../../src/api/xtream/xtream-types.ts';
 import { iso639_1 } from '../../src/i18n/languages.ts';
 import { createOpenSubtitlesProvider, installId, onlineQuery, searchTitle, confidenceOf, OPENSUBTITLES_ID } from '../../src/subtitles/opensubtitles.ts';
-import { createOnlineSubtitles, SEARCH_KEY, candidateKey, externalKey } from '../../src/subtitles/online.ts';
+import { createOnlineSubtitles, SEARCH_KEY, candidateKey, externalKey, searchLanguages, visibleCandidates, preferenceAfterPick, byLanguage } from '../../src/subtitles/online.ts';
 import { createSubtitleService } from '../../src/subtitles/service.ts';
-import { onlineRows, candidateLabel, onlineProblem, MAX_ONLINE_ROWS } from '../../src/screens/track-sheet.ts';
+import { onlineRows, candidateLabel, onlineProblem, MAX_ONLINE_ROWS, ONLINE_RESERVE } from '../../src/screens/track-sheet.ts';
 import { createVodPlayerScreen } from '../../src/screens/vod-player-screen.ts';
 import { createVodController } from '../../src/player/vod-controller.ts';
 import { createTrackPrefs } from '../../src/services/track-prefs.ts';
@@ -342,22 +342,88 @@ test('S3 player: Online subtitles in the real menu — search, pick, the downloa
   // ▼ to "Search online subtitles" (focus starts on the selected audio row), OK.
   key('down'); key('down'); key('down'); key('ok');
   await flush();
-  assert.deepEqual(fp.calls[0].q, { kind: 'movie', languages: ['nl', 'en'], tmdbId: 603 }, 'preferred language first, then the UI language');
-  assert.deepEqual(names().slice(3), ['Search online subtitles', 'English · Rel.A · OpenSubtitles', 'Dutch · Forced · SDH · AI translated · Rel.B · OpenSubtitles']);
-  key('down'); key('ok');
-  assert.equal(names()[4], 'Downloading… · English · Rel.A · OpenSubtitles');
+  assert.equal(fp.calls.length, 1, 'one request');
+  assert.deepEqual(fp.calls[0].q, { kind: 'movie', languages: ['nl', 'en'], tmdbId: 603 }, 'saved NL preference: Dutch and English, nothing else');
+  // Dutch first, English as an alternative (2026-12-01).
+  assert.deepEqual(names().slice(3), ['Search online subtitles', 'Dutch · Forced · SDH · AI translated · Rel.B · OpenSubtitles', 'English · Rel.A · OpenSubtitles']);
+  // Pick the English alternative.
+  key('down'); key('down'); key('ok');
+  assert.equal(names()[5], 'Downloading… · English · Rel.A · OpenSubtitles');
   fp.finish({ ok: true, text: SRT, format: 'srt' });
   await flush();
   assert.deepEqual(trackCalls().pop(), { op: 'track', kind: 'text', id: -1 }, 'embedded subtitles off');
   assert.deepEqual(lines(), [], 'embedded cue gone at once');
-  assert.equal(trackPrefs.get().text, 'eng', 'the preference is the language of the subtitle now shown');
+  assert.equal(trackPrefs.get().text, 'nld', 'picking English keeps the saved NL preference');
   // Downloaded: now a subtitle row like any other (S2 label: language · format · release · source).
   assert.deepEqual(names(), ['English', 'Off', 'Dutch', 'English · SRT · Rel.A · OpenSubtitles', 'Search online subtitles', 'Dutch · Forced · SDH · AI translated · Rel.B · OpenSubtitles']);
   const checked = root.findAll('ss-tracks__row').map((r) => /is-selected/.test(r.className));
   assert.deepEqual(checked, [true, false, false, true, false, false], 'one subtitle row marked');
   for (let i = 0; i < 110; i++) { pos += 100; clock.advance(100); }
   assert.deepEqual(lines(), ['Online one']);
+  // The Dutch result still works as before: picked, shown, preference stays NL.
+  key('down'); key('down'); key('ok');
+  assert.match(names()[5], /^Downloading… · Dutch/);
+  fp.finish({ ok: true, text: SRT.replace('Online one', 'Online een'), format: 'srt' });
+  await flush();
+  assert.deepEqual(root.findAll('ss-tracks__row').map((r) => /is-selected/.test(r.className)).filter(Boolean).length, 2, 'audio row + the Dutch subtitle row');
+  assert.match(names().filter((n, i) => /is-selected/.test(root.findAll('ss-tracks__row')[i].className))[1], /^Dutch · Forced · SDH · SRT/);
+  assert.equal(trackPrefs.get().text, 'nld');
   key('back');
   screen.destroy();
   assert.equal(clock.pending(), 0);
+});
+
+test('2026-12-01: NL preference searches NL + EN only (one request); Dutch first; English kept visible; duplicates removed; preference kept', async () => {
+  // Languages: the saved language (or the interface language) plus English, never others.
+  assert.deepEqual(searchLanguages('nl', 'nl'), ['nl', 'en']);
+  assert.deepEqual(searchLanguages('nl', 'fr'), ['nl', 'en'], 'a French interface adds no French search');
+  assert.deepEqual(searchLanguages('en', 'nl'), ['en']);
+  assert.deepEqual(searchLanguages('', 'de'), ['de', 'en']);
+  assert.deepEqual(searchLanguages('', ''), ['en']);
+  // The real adapter through the real Worker: one request with both codes; Dutch ranked first even when
+  // an English one is trusted (higher confidence) and more downloaded.
+  const { env, upstream } = relayEnv({
+    search: () => Response.json({ data: [
+      { attributes: { language: 'en', release: 'EN.trusted', download_count: 9000, from_trusted: true, files: [{ file_id: 701 }] } },
+      { attributes: { language: 'nl', release: 'NL.a', download_count: 10, files: [{ file_id: 702 }] } },
+      { attributes: { language: 'en', release: 'EN.b', download_count: 50, files: [{ file_id: 703 }] } },
+      { attributes: { language: 'nl', release: 'NL.b', download_count: 99, files: [{ file_id: 704 }] } },
+      { attributes: { language: 'nl', release: 'NL.dup', download_count: 99, files: [{ file_id: 704 }] } }
+    ] })
+  });
+  const log = [];
+  const p = provider(env, log);
+  const svc = createSubtitleService({ selectEmbedded() {}, onText() {}, now: () => 0, setTimer: (f, ms) => setTimeout(f, ms), clearTimer: (h) => clearTimeout(h) });
+  let changes = 0;
+  const on = createOnlineSubtitles({
+    providers: [p], service: svc, title: () => ({ kind: 'movie', tmdbId: 603, title: 'Film', year: 2020 }), languages: () => searchLanguages('nl', 'nl'),
+    durationMs: () => 0, tracks: () => [], now: () => Date.UTC(2026, 10, 30, 12), setTimer: (f, ms) => setTimeout(f, ms), clearTimer: (h) => clearTimeout(h),
+    onChange: () => { changes++; }, onSelected() {}, providerName: () => 'OpenSubtitles'
+  });
+  on.activate(SEARCH_KEY);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(log.length, 1, 'one request from the TV');
+  assert.match(log[0], /lang=nl,en&/);
+  assert.equal(upstream.length, 1, 'one provider search');
+  assert.match(upstream[0], /languages=en%2Cnl/);
+  assert.deepEqual(on.state().candidates.map((c) => c.language + ':' + c.id), ['nl:704', 'nl:702', 'en:701', 'en:703'], 'Dutch first, duplicate file listed once');
+  // English stays visible even when Dutch alone would fill the list.
+  const many = [];
+  for (let i = 0; i < 20; i++) { many.push({ provider: 'opensubtitles', id: 'n' + i, language: 'nl', format: 'srt', forced: false, hearingImpaired: false, releaseName: '', fps: null, hashMatch: false, downloads: 0, confidence: 60 }); }
+  for (let i = 0; i < 8; i++) { many.push({ provider: 'opensubtitles', id: 'e' + i, language: 'en', format: 'srt', forced: false, hearingImpaired: false, releaseName: '', fps: null, hashMatch: false, downloads: 0, confidence: 60 }); }
+  const shown = visibleCandidates(many, MAX_ONLINE_ROWS, ONLINE_RESERVE);
+  assert.equal(shown.length, MAX_ONLINE_ROWS);
+  assert.deepEqual([shown.filter((c) => c.language === 'nl').length, shown.filter((c) => c.language === 'en').length], [10, 5]);
+  assert.equal(shown[0].language, 'nl');
+  assert.equal(shown[10].language, 'en', 'Dutch rows first, then the English alternatives');
+  assert.deepEqual(visibleCandidates(many.slice(17), MAX_ONLINE_ROWS, ONLINE_RESERVE).map((c) => c.language).join(''), 'nlnlnl' + 'en'.repeat(8), 'few Dutch: English fills the rest');
+  // Preference rule: a saved NL is never replaced; with none saved the pick sets it (as before).
+  assert.equal(preferenceAfterPick('nld', 'en'), null);
+  assert.equal(preferenceAfterPick('nld', 'nl'), null);
+  assert.equal(preferenceAfterPick('', 'en'), 'en');
+  // byLanguage is stable (Tizen 3.0's sort is not guaranteed to be).
+  const mix = [{ language: 'en', id: '1' }, { language: 'nl', id: '2' }, { language: 'en', id: '3' }, { language: 'nl', id: '4' }];
+  byLanguage(mix, ['nl', 'en']);
+  assert.deepEqual(mix.map((c) => c.id), ['2', '4', '1', '3']);
+  on.destroy();
 });

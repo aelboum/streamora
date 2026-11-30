@@ -216,12 +216,13 @@ export function createOpenSubtitlesProvider(d: OpenSubtitlesDeps): SubtitleProvi
             confidence: confidenceOf(r, by), aiTranslated: r.ai === true
           });
         }
-        // Within one confidence: the preferred language first, then the most downloaded.
+        // The preferred language first (all of it, before the alternatives), then match confidence,
+        // then the most downloaded.
         const order = q.languages;
         out.sort(function (a, b) {
           const la = order.indexOf(a.language.split('-')[0]);
           const lb = order.indexOf(b.language.split('-')[0]);
-          return b.confidence - a.confidence || (la < 0 ? 99 : la) - (lb < 0 ? 99 : lb) || b.downloads - a.downloads;
+          return (la < 0 ? 99 : la) - (lb < 0 ? 99 : lb) || b.confidence - a.confidence || b.downloads - a.downloads;
         });
         return out;
       });

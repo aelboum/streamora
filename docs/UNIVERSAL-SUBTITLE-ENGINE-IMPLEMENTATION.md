@@ -716,7 +716,9 @@ subtitle generation, persistent subtitle storage, cross-user sharing, quota circ
 - Measurements are taken on the TV (`Date.now()`, the engine's `timing()`, DOM state,
   `platform.memory()`).
 - No stream URLs, credentials, key or subtitle text are logged.
-- Runs 2 and 3 are the valid ones:
+- Runs 2, 3 and 5 are the valid ones (run 5 on 2026-11-30 after the search fix, for the switching
+  round trip). The TV runs the release package 0.3.5 again after the tests.
+- Not valid:
   - run 1 stopped at the search row: the suite looked for the English label and the TV runs in
     Dutch (a suite bug, fixed);
   - run 4 was stopped by the relay's search throttle (see quota handling).
@@ -726,7 +728,7 @@ subtitle generation, persistent subtitle storage, cross-user sharing, quota circ
 | 1 | Subtitle search | Menu search, from OK to result rows: **115 ms** (run 2, 1 result), **136 ms** (run 3, 12 results). Direct adapter searches on the TV: 58–448 ms (median about 150 ms). |
 | 2 | Subtitle download | From OK on a result to the subtitle selected: **271 ms** (run 2) and **428 ms** (run 3). Both were served from the relay's stored link (no second quota count). 94,579 and 151,151 characters, 1,341 and 2,189 cues. Embedded subtitles off after the pick: yes (both runs). |
 | 3 | Synchronisation | 60 s of playback per run, every on-screen change compared with the cue's start time, using the engine position read at that moment. Run 2: 24 changes matched, **median 16 ms, max 23 ms**. Run 3: 17 matched, **median 16 ms, max 39 ms**. AVPlay reports its position about once a second; the scheduler bridges the gaps. |
-| 4 | Embedded / online switching | Film with 3 embedded subtitle tracks (French ASS forced, French ASS, English ASS) and 12 online results. Picking an online subtitle switched the engine subtitle off (runs 2 and 3: `engineTextOffAfterPick` true; only one subtitle row marked). **The embedded → online → embedded round trip is still pending:** run 3 measured it, but the log cut its nested result (`[depth]`), and run 4 was stopped by the hourly search limit. To be repeated when the TV is free. |
+| 4 | Embedded / online switching | Film with 3 embedded subtitle tracks (French ASS forced, French ASS, English ASS) and 12 online results. Picking an online subtitle switched the engine subtitle off (runs 2, 3 and 5: `engineTextOffAfterPick` true; only one subtitle row marked). **Run 5 (round trip):** online → embedded English: engine subtitle on, online row no longer marked, **0** online cue lines on screen; embedded → online again: engine subtitle off within **68 ms**. Run 5 also repeated search 139 ms, download 311 ms and sync (17 matched, median 14 ms, max 40 ms). |
 | 5 | Menu scrolling | Run 3: **19 rows**, content 1,690 px in an 884 px list. After ▼ to the last row: `scrollTop` 806, the last row fully visible, focus on it. After ▲ back: `scrollTop` 0, focus on row 0. Run 2 (4 rows): no scrolling needed, all visible. |
 | 6 | Memory | Free system memory (`platform.memory().availableMB`; the TV has no live JS heap figure, probe 2): start 228 / 231 MB; playing 213 / 256; after search 196 / 239; after download 195 / 237; after 60 s with the online subtitle 254 / 255; after closing the player 269 / 271. Swings of ±30 MB follow playback buffering; there is no downward trend and no growth after closing. The lowest value seen was 195 MB, above the 150 MB work floor. The subtitle itself (S1, PC) is about 1 MB and cannot be isolated in these system figures. |
 | 7 | Network failure | Unreachable host: refused at once (8–11 ms, `network`); the row reads "Laden mislukt · OK om opnieuw te proberen" (Dutch UI). Relay without the routes: 30–45 ms, `unavailable`, provider marked unavailable for the session; "Online ondertitels zijn niet beschikbaar". No automatic retries. |
@@ -770,3 +772,37 @@ owner's own TV in the same home could not search ("try again in a moment", for a
     running gate picked up the new code (about 1 minute);
   - existing routes unchanged;
   - the TV runs the release package 0.3.5 again.
+
+### Follow-up: Dutch plus English alternatives (2026-12-01, TV only)
+
+**Owner rule:** with the saved preference NL, search Dutch and English, list Dutch first, keep
+English visible as an alternative, search no other language, and never change the saved preference
+when an English subtitle is picked.
+
+**Found:** the TV already sent one request with `nl,en`. A production search for film 603 returned
+40 rows (9 Dutch, 31 English). But:
+- the 15-row cap could hide every English result;
+- ranking put confidence (the trusted-uploader bonus) before language;
+- an online pick overwrote the saved preference;
+- with another interface language, a third language was searched.
+
+**Changed (`src/subtitles/online.ts`, `src/subtitles/opensubtitles.ts`, `src/screens/track-sheet.ts`,
+`src/screens/vod-player-screen.ts`):**
+- `searchLanguages`: the saved language, or the interface language when none is saved, plus `en`.
+  Still one request.
+- Order: language first, then confidence, then downloads. `byLanguage` applies it after the
+  multi-provider sort, with a stable order on Tizen 3.0.
+- `visibleCandidates`: up to 15 rows; the preferred language takes at most 10 when alternatives
+  exist (`ONLINE_RESERVE` = 5); unused room goes to the other language.
+- `preferenceAfterPick`: an online pick sets the preference only when none is saved.
+- Duplicates (same file id) are listed once, as before.
+
+**Unchanged:** Worker, limits, quota handling, errors; no caching or storage.
+
+**Checks:** 681/681 unit tests (1 new, 1 updated player test), build tests 7/7, type check, Tizen
+compatibility (189 files, 0 findings), release check, Tizen and Android builds. Not deployed and not
+installed.
+
+**Known limit (Worker, unchanged):** the relay passes at most 40 rows in the provider's order. A film
+whose first 40 results are all one language would still show no alternative; fixing that needs a
+Worker change.

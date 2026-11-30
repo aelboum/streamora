@@ -15,7 +15,7 @@ import { clear, h } from '../utils/dom.ts';
 import type { SubtitleOption } from '../subtitles/service.ts';
 import { OFF_KEY, embeddedKey } from '../subtitles/service.ts';
 import type { OnlineState } from '../subtitles/online.ts';
-import { SEARCH_KEY, blockedUntil, candidateKey } from '../subtitles/online.ts';
+import { SEARCH_KEY, blockedUntil, candidateKey, visibleCandidates } from '../subtitles/online.ts';
 import type { ProviderError, SubtitleCandidate } from '../subtitles/types.ts';
 
 /** S3: a row of the "Online subtitles" part (search, a result). */
@@ -23,6 +23,8 @@ export interface SheetAction { key: string; label: string; language: string }
 
 /** S3: online results shown at most (best first); a new search can be run from the search row. */
 export const MAX_ONLINE_ROWS = 15;
+/** Rows kept for alternatives (English) when the preferred language alone would fill the list. */
+export const ONLINE_RESERVE = 5;
 
 /**
  * A row of the sheet. Subtitle rows (S2) also carry the subtitle service's option key
@@ -185,8 +187,10 @@ export function onlineRows(t: Translate, s: OnlineState, now: number, source: (p
     search = onlineProblem(t, s.error, now);
   }
   const out: SheetAction[] = [{ key: SEARCH_KEY, label: search, language: '' }];
-  for (let i = 0; i < s.candidates.length && i < MAX_ONLINE_ROWS; i++) {
-    const c = s.candidates[i];
+  // The preferred language first; English alternatives keep at least ONLINE_RESERVE rows.
+  const shown = visibleCandidates(s.candidates, MAX_ONLINE_ROWS, ONLINE_RESERVE);
+  for (let i = 0; i < shown.length; i++) {
+    const c = shown[i];
     const k = candidateKey(c);
     let label = candidateLabel(t, c, source(c.provider));
     if (s.busyKey === k) { label = t('vod.subsDownloading') + ' · ' + label; } else if (s.failedKey === k && s.failed) { label = onlineProblem(t, s.failed, now) + ' · ' + label; }

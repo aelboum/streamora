@@ -26,6 +26,63 @@ export const SEARCH_KEY = 'act:search';
 /** Whole-search limit on the TV side (the provider adapter has its own request timeout). */
 export const ONLINE_SEARCH_LIMIT_MS = 35000;
 
+/** Always searched next to the viewer's language, as an alternative (2026-12-01 owner rule). */
+export const FALLBACK_LANGUAGE = 'en';
+
+/**
+ * Languages of one online search (ISO 639-1, most preferred first): the saved subtitle language, or
+ * the interface language when none is saved, plus English. Never any other language.
+ * NL saved → ['nl', 'en']; EN saved → ['en'].
+ */
+export function searchLanguages(saved: string, ui: string): string[] {
+  const first = /^[a-z]{2}$/.test(saved) ? saved : /^[a-z]{2}$/.test(ui) ? ui : '';
+  const out: string[] = [];
+  if (first) { out.push(first); }
+  if (out.indexOf(FALLBACK_LANGUAGE) < 0) { out.push(FALLBACK_LANGUAGE); }
+  return out;
+}
+
+/**
+ * Results shown in the menu (at most `max`), in their order (preferred language first). When other
+ * languages have results, the preferred language takes at most `max − reserve` rows, so the
+ * alternatives (English) stay visible; unused room goes to whichever language has more.
+ */
+export function visibleCandidates(list: SubtitleCandidate[], max: number, reserve: number): SubtitleCandidate[] {
+  if (list.length <= max) { return list.slice(); }
+  const firstLang = list[0].language.split('-')[0];
+  const mine: SubtitleCandidate[] = [];
+  const others: SubtitleCandidate[] = [];
+  for (let i = 0; i < list.length; i++) { (list[i].language.split('-')[0] === firstLang ? mine : others).push(list[i]); }
+  const otherRoom = Math.min(others.length, Math.max(reserve, max - mine.length));
+  const mineRoom = Math.min(mine.length, max - otherRoom);
+  return mine.slice(0, mineRoom).concat(others.slice(0, max - mineRoom));
+}
+
+/**
+ * Orders results by the search's language order (preferred first), keeping the providers' order
+ * (confidence, downloads) within a language. Stable on every engine (Tizen 3.0's sort is not).
+ */
+export function byLanguage(list: SubtitleCandidate[], languages: string[]): void {
+  const pos: number[] = [];
+  for (let i = 0; i < list.length; i++) {
+    const l = languages.indexOf(list[i].language.split('-')[0]);
+    pos.push((l < 0 ? 99 : l) * 100000 + i);
+  }
+  const idx: number[] = [];
+  for (let i = 0; i < list.length; i++) { idx.push(i); }
+  idx.sort(function (a, b) { return pos[a] - pos[b]; });
+  const copy = list.slice();
+  for (let i = 0; i < idx.length; i++) { list[i] = copy[idx[i]]; }
+}
+
+/**
+ * The saved subtitle language after an online subtitle was put on screen: set only when none is
+ * saved; a saved language (e.g. NL) is never replaced by an alternative's (e.g. English). null = keep.
+ */
+export function preferenceAfterPick(saved: string, picked: string): string | null {
+  return saved ? null : picked;
+}
+
 export function candidateKey(c: SubtitleCandidate): string { return 'act:c:' + c.provider + ':' + c.id; }
 export function externalKey(c: SubtitleCandidate): string { return 'ext:' + c.provider + ':' + c.id; }
 
@@ -117,6 +174,7 @@ export function createOnlineSubtitles(d: OnlineDeps): OnlineSubtitles {
       cancelSearch = null;
       const list: SubtitleCandidate[] = [];
       for (let i = 0; i < r.candidates.length; i++) { if (!done[candidateKey(r.candidates[i])]) { list.push(r.candidates[i]); } }
+      byLanguage(list, q.languages);
       let err: ProviderError | null = null;
       let anyOk = false;
       for (let i = 0; i < r.reports.length; i++) {

@@ -15,7 +15,8 @@ import { clear, h } from '../utils/dom.ts';
 import type { SubtitleOption } from '../subtitles/service.ts';
 import { OFF_KEY, embeddedKey } from '../subtitles/service.ts';
 import type { OnlineState } from '../subtitles/online.ts';
-import { SEARCH_KEY, blockedUntil, candidateKey, visibleCandidates } from '../subtitles/online.ts';
+import { SEARCH_KEY, EARLIER_KEY, LATER_KEY, SHOW_ALL_KEY, UNCERTAIN_KEY, blockedUntil, candidateKey, visibleCandidates } from '../subtitles/online.ts';
+import type { Timing } from '../subtitles/timing.ts';
 import type { ProviderError, SubtitleCandidate } from '../subtitles/types.ts';
 
 /** S3: a row of the "Online subtitles" part (search, a result). */
@@ -169,6 +170,9 @@ export function onlineProblem(t: Translate, e: ProviderError, now: number): stri
 export function candidateLabel(t: Translate, c: SubtitleCandidate, source: string): string {
   const lang = languageName(c.language, uiLanguage(t), true) || t('vod.unknownLang');
   const parts: string[] = [];
+  // build 2: made for exactly this file (fingerprint), and which film the subtitle belongs to.
+  if (c.hashMatch) { parts.push(t('vod.subsExact')); }
+  if (c.featureTitle) { parts.push(c.featureTitle + (c.featureYear ? ' (' + c.featureYear + ')' : '')); }
   if (c.forced) { parts.push(t('vod.forced')); }
   if (c.hearingImpaired) { parts.push(t('vod.sdh')); }
   if (c.aiTranslated) { parts.push(t('vod.subsAi')); }
@@ -181,20 +185,43 @@ export function candidateLabel(t: Translate, c: SubtitleCandidate, source: strin
  * S3: the "Online subtitles" rows: the search row (its text says what is going on), then the
  * results (at most MAX_ONLINE_ROWS). `source` names the provider.
  */
-export function onlineRows(t: Translate, s: OnlineState, now: number, source: (provider: string) => string): SheetAction[] {
+export function onlineRows(t: Translate, s: OnlineState, now: number, source: (provider: string) => string, timing?: Timing | null): SheetAction[] {
   let search = t('vod.subsSearch');
   if (s.phase === 'searching') { search = t('vod.subsSearching'); } else if (s.phase === 'empty') { search = t('vod.subsNone'); } else if (s.phase === 'error' && s.error) {
     search = onlineProblem(t, s.error, now);
   }
-  const out: SheetAction[] = [{ key: SEARCH_KEY, label: search, language: '' }];
-  // The preferred language first; English alternatives keep at least ONLINE_RESERVE rows.
-  const shown = visibleCandidates(s.candidates, MAX_ONLINE_ROWS, ONLINE_RESERVE);
+  const out: SheetAction[] = [];
+  // build 2: while an online subtitle is on, two rows move it 0.5 s earlier / later.
+  if (timing) {
+    const o = timing.offsetMs / 1000;
+    const shift = (o > 0 ? '+' : o < 0 ? '−' : '') + Math.abs(o).toFixed(1) + ' s';
+    out.push({ key: EARLIER_KEY, label: t('vod.subsEarlier', { s: shift }), language: '' });
+    out.push({ key: LATER_KEY, label: t('vod.subsLater', { s: shift }), language: '' });
+  }
+  out.push({ key: SEARCH_KEY, label: search, language: '' });
+  // 2026-12-01: one result when the evidence is strong enough (the others behind "show all");
+  // otherwise all of them, under a clear "not verified" warning.
+  const collapsed = s.mode === 'single' && !s.showAll;
+  let shown: SubtitleCandidate[];
+  if (collapsed) {
+    shown = [];
+    for (let i = 0; i < s.candidates.length; i++) { if (candidateKey(s.candidates[i]) === s.bestKey) { shown.push(s.candidates[i]); } }
+  } else {
+    // The preferred language first; English alternatives keep at least ONLINE_RESERVE rows.
+    shown = visibleCandidates(s.candidates, MAX_ONLINE_ROWS, ONLINE_RESERVE);
+  }
+  if (s.mode === 'uncertain' && shown.length) { out.push({ key: UNCERTAIN_KEY, label: t('vod.subsUncertain'), language: '' }); }
   for (let i = 0; i < shown.length; i++) {
     const c = shown[i];
     const k = candidateKey(c);
     let label = candidateLabel(t, c, source(c.provider));
+    // The best one of a reliable (not fingerprint-verified) match says so, never "exact".
+    if (k === s.bestKey && !c.hashMatch) { label = label.replace(' · ', ' · ' + t('vod.subsBestMatch') + ' · '); }
     if (s.busyKey === k) { label = t('vod.subsDownloading') + ' · ' + label; } else if (s.failedKey === k && s.failed) { label = onlineProblem(t, s.failed, now) + ' · ' + label; }
     out.push({ key: k, label: label, language: c.language });
+  }
+  if (s.mode === 'single' && (s.showAll || s.candidates.length > shown.length)) {
+    out.push({ key: SHOW_ALL_KEY, label: s.showAll ? t('vod.subsShowLess') : t('vod.subsShowAll', { n: s.candidates.length }), language: '' });
   }
   return out;
 }

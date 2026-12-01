@@ -101,6 +101,8 @@ export interface SubtitleService {
   removeExternal(key: string): void;
   /** Timing nudge of the external subtitle on screen (±500 ms steps); null when none is on. */
   nudge(steps: number): Timing | null;
+  /** build 2: timing of the external subtitle on screen; null when none is on. */
+  externalTiming(): Timing | null;
   /** New title: external subtitles are dropped; the embedded choice follows the new file. */
   reset(): void;
   destroy(): void;
@@ -266,6 +268,9 @@ export function createSubtitleService(d: SubtitleServiceDeps): SubtitleService {
     },
     nudge: function (steps) {
       return sched ? sched.nudge(steps) : null;
+    },
+    externalTiming: function () {
+      return sched ? sched.timing() : null;
     },
     reset: function () {
       stopExternal();

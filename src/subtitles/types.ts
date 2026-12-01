@@ -63,6 +63,16 @@ export interface SubtitleCandidate {
   confidence: number;
   /** S3: the provider states the file is AI or machine translated (shown in the menu). */
   aiTranslated?: boolean;
+  /** build 2: the film (or series) the subtitle belongs to, as the provider states it. */
+  featureTitle?: string;
+  featureYear?: number | null;
+  /**
+   * 2026-12-01 matching evidence: 'id' = the provider states the same TMDB film (or series id and the
+   * same season / episode); 'title' = same title and year only; 'unknown' = the film is not stated.
+   */
+  identity?: 'id' | 'title-exact' | 'title' | 'unknown';
+  /** The uploader is marked trusted by the provider. */
+  trusted?: boolean;
 }
 
 export type ProviderErrorKind = 'network' | 'timeout' | 'rate-limited' | 'quota' | 'auth' | 'invalid' | 'not-found' | 'unavailable';

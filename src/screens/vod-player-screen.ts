@@ -55,6 +55,8 @@ export interface VodPlayerDeps {
   now?: () => number;
   /** S3: online subtitle sources (OpenSubtitles through the relay). Absent or empty: no online part in the menu. */
   subtitleProviders?: SubtitleProvider[];
+  /** Diagnosis of online subtitle searches (public metadata only). Absent: nothing logged. */
+  subtitleLog?: (summary: Record<string, unknown>) => void;
 }
 
 /** Cue text from the engine may carry markup (<i>, <font …>): draw plain lines only. */
@@ -171,10 +173,16 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, _nav
       const next = preferenceAfterPick(d.trackPrefs.get().text, language);
       if (next) { d.trackPrefs.set({ text: next }); }
     },
-    providerName: function (id: string) { return id === OPENSUBTITLES_ID ? OPENSUBTITLES_NAME : id; }
+    providerName: function (id: string) { return id === OPENSUBTITLES_ID ? OPENSUBTITLES_NAME : id; },
+    // build 2: the playing file's fingerprint for exact matches (read on the first search only).
+    fingerprint: function () { return ctl.fingerprint(); },
+    // 2026-12-01: what is known about the video for ranking. The catalogue name may carry a quality
+    // tag ("4K", "FHD"); the frame rate and picture height are not reported by the players yet.
+    video: function () { return { name: p.title, fps: null, height: null }; },
+    report: d.subtitleLog
   });
   function onlineList(): SheetAction[] {
-    return online.available() ? onlineRows(t, online.state(), nowFn(), function (id) { return id === OPENSUBTITLES_ID ? OPENSUBTITLES_NAME : id; }) : [];
+    return online.available() ? onlineRows(t, online.state(), nowFn(), function (id) { return id === OPENSUBTITLES_ID ? OPENSUBTITLES_NAME : id; }, subtitles.externalTiming()) : [];
   }
   function refreshSheet(): void {
     const cur = ctl.tracks();

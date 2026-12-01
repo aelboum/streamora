@@ -80,8 +80,20 @@ test('S3 relay: request validation and the provider query (sorted, lower case, o
     { attributes: { language: 'en', files: [{ file_id: 'x' }] } }
   ] });
   assert.deepEqual(rows, [
-    { id: 1, lang: 'en', hi: false, forced: false, fps: 23.976, release: 'A', dl: 5, trusted: true, ai: false },
-    { id: 2, lang: 'pt-br', hi: true, forced: true, fps: null, release: 'B', dl: 0, trusted: false, ai: true }
+    { id: 1, lang: 'en', hi: false, forced: false, fps: 23.976, release: 'A', dl: 5, trusted: true, ai: false, hash: false, film: null },
+    { id: 2, lang: 'pt-br', hi: true, forced: true, fps: null, release: 'B', dl: 0, trusted: false, ai: true, hash: false, film: null }
+  ]);
+  // build 2: the file fingerprint goes to the provider as moviehash; film details come back per row.
+  assert.equal(q('type=movie&tmdb=603&lang=en&hash=8E245D9679D31E12&iid=' + IID).qs, 'languages=en&moviehash=8e245d9679d31e12&tmdb_id=603&type=movie');
+  assert.equal(q('type=movie&tmdb=603&lang=en&hash=xyz&iid=' + IID), null, 'only 16 hex digits');
+  assert.equal(q('type=movie&tmdb=603&lang=en&hash=8e245d9679d31e1&iid=' + IID), null);
+  const fr = compactSearch({ data: [
+    { attributes: { language: 'en', moviehash_match: true, files: [{ file_id: 9 }], feature_details: { feature_type: 'Movie', title: 'The Last Shot', year: 2025, tmdb_id: 1418297 } } },
+    { attributes: { language: 'en', files: [{ file_id: 10 }], feature_details: { feature_type: 'Episode', title: "Brother's War", year: 2014, tmdb_id: 970845, parent_title: 'Vikings', parent_tmdb_id: 44217, season_number: 2, episode_number: 1 } } }
+  ] });
+  assert.deepEqual(fr.map((r) => [r.hash, r.film]), [
+    [true, { title: 'The Last Shot', year: 2025, tmdb: 1418297, season: null, episode: null }],
+    [false, { title: 'Vikings', year: 2014, tmdb: 44217, season: 2, episode: 1 }]
   ]);
   assert.equal(subtitleFormatOf(SRT), 'srt');
   assert.equal(subtitleFormatOf('﻿WEBVTT\n\n00:01.000 --> 00:02.000\nHi\n'), 'webvtt');

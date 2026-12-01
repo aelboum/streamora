@@ -31,8 +31,9 @@ export const OS_API = 'https://api.opensubtitles.com/api/v1';
 export const DEFAULT_UA = 'EliteStream v0.3.5';
 /** Downloads per UTC day for all viewers together (verified free allowance, owner decisions 11/12). */
 export const DAILY_LIMIT = 100;
-export const PER_INSTALL_DAY = 10;
-export const PER_IP_DAY = 20;
+/** Per-viewer shares of the global allowance per UTC day (2026-12-01: 10/20 ran out while trying several subtitles). */
+export const PER_INSTALL_DAY = 20;
+export const PER_IP_DAY = 40;
 /** Searches per hour per address and per installation (2026-11-30: 60 per address blocked a household). */
 export const SEARCH_PER_IP_HOUR = 600;
 export const SEARCH_PER_INSTALL_HOUR = 120;
@@ -118,7 +119,11 @@ export function subsSearchQuery(sp) {
   }
   if (!langs.length || langs.length > 3) { return null; }
   langs.sort();
+  // File fingerprint (OpenSubtitles movie hash, 16 hex digits), computed on the TV. Optional.
+  const hash = (sp.get('hash') || '').toLowerCase();
+  if (hash && !/^[0-9a-f]{16}$/.test(hash)) { return null; }
   const p = [];
+  if (hash) { p.push(['moviehash', hash]); }
   if (tmdb) {
     if (type === 'movie') { p.push(['tmdb_id', tmdb]); } else { p.push(['parent_tmdb_id', tmdb], ['season_number', String(season)], ['episode_number', String(episode)]); }
   } else {
@@ -142,6 +147,21 @@ export function subsDownloadQuery(sp) {
 
 function str(x, max) { return typeof x === 'string' ? x.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max) : ''; }
 
+function posInt(x) { return typeof x === 'number' && x > 0 && x < 1e10 && Math.floor(x) === x ? x : null; }
+
+/** The film a result belongs to: title, year, TMDB id; for episodes the series title / id and S/E. */
+export function featureOf(f) {
+  if (!f || typeof f !== 'object') { return null; }
+  const ep = f.feature_type === 'Episode';
+  return {
+    title: str(ep ? f.parent_title : f.title, 120),
+    year: posInt(f.year),
+    tmdb: posInt(ep ? f.parent_tmdb_id : f.tmdb_id),
+    season: ep ? posInt(f.season_number) : null,
+    episode: ep ? posInt(f.episode_number) : null
+  };
+}
+
 /** Provider search answer → compact rows. Multi-part (CD1/CD2) subtitles are left out. */
 export function compactSearch(json) {
   const rows = [];
@@ -164,7 +184,10 @@ export function compactSearch(json) {
       release: str(a.release, 120),
       dl: typeof a.download_count === 'number' && a.download_count > 0 ? Math.floor(a.download_count) : 0,
       trusted: a.from_trusted === true,
-      ai: a.ai_translated === true || a.machine_translated === true
+      ai: a.ai_translated === true || a.machine_translated === true,
+      // build 2: exact file match, and the film the subtitle belongs to (so the TV can drop other films).
+      hash: a.moviehash_match === true,
+      film: featureOf(a.feature_details)
     });
   }
   return rows;

@@ -103,7 +103,93 @@ export function onlineQuery(t: OnlineTitle, languages: string[]): SubtitleQuery 
   return q;
 }
 
-interface Row { id: number; lang: string; hi: boolean; forced: boolean; fps: number | null; release: string; dl: number; trusted: boolean; ai: boolean }
+/** The film a result belongs to (relay featureOf); null when the provider states none. */
+export interface Film { title: string; year: number | null; tmdb: number | null; season: number | null; episode: number | null }
+interface Row {
+  id: number; lang: string; hi: boolean; forced: boolean; fps: number | null; release: string; dl: number; trusted: boolean; ai: boolean;
+  hash?: boolean; film?: Film | null;
+}
+
+/** Exact file match (same movie hash, and the film agrees): ranked first within its language. */
+export const EXACT_CONFIDENCE = 95;
+
+const ARTICLES: Record<string, boolean> = { the: true, a: true, an: true, de: true, het: true, een: true, le: true, la: true, les: true, el: true, los: true, las: true, der: true, die: true, das: true };
+const FOLD: Record<string, string> = {
+  'à': 'a', 'á': 'a', 'â': 'a', 'ã': 'a', 'ä': 'a', 'å': 'a', 'æ': 'ae', 'ç': 'c', 'è': 'e', 'é': 'e', 'ê': 'e', 'ë': 'e', 'ì': 'i', 'í': 'i', 'î': 'i', 'ï': 'i',
+  'ñ': 'n', 'ò': 'o', 'ó': 'o', 'ô': 'o', 'õ': 'o', 'ö': 'o', 'ø': 'o', 'ù': 'u', 'ú': 'u', 'û': 'u', 'ü': 'u', 'ý': 'y', 'ÿ': 'y', 'ß': 'ss', 'œ': 'oe'
+};
+
+/** Title words: lower case, accents folded, punctuation dropped, articles left out. */
+export function titleWords(s: string): string[] {
+  const low = String(s || '').toLowerCase().replace(/[àáâãäåæçèéêëìíîïñòóôõöøùúûüýÿßœ]/g, function (c) { return FOLD[c] || c; });
+  const parts = low.replace(/&/g, ' and ').replace(/[^a-z0-9Ͱ-ϿЀ-ӿ]+/g, ' ').split(' ');
+  const out: string[] = [];
+  for (let i = 0; i < parts.length; i++) { if (parts[i] && !ARTICLES[parts[i]]) { out.push(parts[i]); } }
+  return out;
+}
+
+/** Same film title: every word of the shorter title is in the longer one, which has at most 2 more. */
+export function sameTitle(a: string, b: string): boolean {
+  const wa = titleWords(a);
+  const wb = titleWords(b);
+  if (!wa.length || !wb.length) { return true; }
+  const short = wa.length <= wb.length ? wa : wb;
+  const long = wa.length <= wb.length ? wb : wa;
+  if (long.length - short.length > 2) { return false; }
+  for (let i = 0; i < short.length; i++) { if (long.indexOf(short[i]) < 0) { return false; } }
+  return true;
+}
+
+/**
+ * Matching evidence of a result that passed filmMatches: 'id' only when the provider states the same
+ * TMDB film (for episodes: the series id and the same season and episode); 'title' when the title (and
+ * year, if both state one) agree; 'unknown' when the provider states no film.
+ */
+export function identityOf(f: Film | null | undefined, q: SubtitleQuery, hashRow?: boolean): 'id' | 'title-exact' | 'title' | 'unknown' {
+  if (q.tmdbId) {
+    if (f && f.tmdb === q.tmdbId) {
+      if (q.kind !== 'episode') { return 'id'; }
+      return f.season === q.season && f.episode === q.episode ? 'id' : 'title';
+    }
+    // 2026-12-01 ("The Share", 2026): OpenSubtitles often has not linked a new film to its TMDB id
+    // yet, so its results state no id of their own. In an id search they are there BECAUSE the
+    // provider matched our id, so they are the right film. Not so for a fingerprint result: the
+    // fingerprint is searched alongside and can match any film.
+    if ((!f || !f.tmdb) && !hashRow) {
+      if (q.kind !== 'episode' || !f) { return 'id'; }
+      const seOk = (f.season === null || f.season === q.season) && (f.episode === null || f.episode === q.episode);
+      return seOk ? 'id' : 'unknown';
+    }
+    return 'unknown';
+  }
+  if (!f) { return 'unknown'; }
+  if (!f.title || !q.title) { return 'unknown'; }
+  if (q.kind === 'episode' && !(f.season === q.season && f.episode === q.episode)) { return 'unknown'; }
+  // 2026-12-01 ("The Snare", no TMDB id from the IPTV provider): the very same title (all words, not
+  // a part of it) and a stated year within ±1 is strong evidence. Whether it is the ONLY such film
+  // in the answer is checked by the online controller (bestCandidate).
+  // A year OpenSubtitles does not know counts as agreeing ("Way of the Warrior Kid": no year there);
+  // a stated year must be within ±1 of ours.
+  const yearOk = !f.year || (!!q.year && Math.abs(f.year - q.year) <= 1);
+  if (yearOk && titleWords(f.title).join(' ') === titleWords(q.title).join(' ')) { return 'title-exact'; }
+  return 'title';
+}
+
+/**
+ * Whether a result belongs to the searched film. By TMDB id: the film's id (series id for episodes)
+ * and season / episode must agree when stated. By title: the year within ±1 and the same title.
+ * Nothing stated by the provider = kept (never guessed away).
+ */
+export function filmMatches(f: Film | null | undefined, q: SubtitleQuery): boolean {
+  if (!f) { return true; }
+  if (q.kind === 'episode') {
+    if (f.season !== null && typeof q.season === 'number' && f.season !== q.season) { return false; }
+    if (f.episode !== null && typeof q.episode === 'number' && f.episode !== q.episode) { return false; }
+  }
+  if (q.tmdbId) { return !(f.tmdb && f.tmdb !== q.tmdbId); }
+  if (q.year && f.year && Math.abs(f.year - q.year) > 1) { return false; }
+  return !(q.title && f.title && !sameTitle(f.title, q.title));
+}
 interface Quota { remaining: number; resetAt: number }
 
 function isQuota(x: unknown): x is Quota {
@@ -199,8 +285,12 @@ export function createOpenSubtitlesProvider(d: OpenSubtitlesDeps): SubtitleProvi
     status: function () { return { available: st.available, quotaRemaining: st.quotaRemaining, resetAt: st.resetAt, lastError: st.lastError }; },
     search: function (q: SubtitleQuery): Pending<SearchOutcome> {
       let path = '/v1/subs/search?type=' + q.kind;
-      if (q.tmdbId) { path += '&tmdb=' + q.tmdbId; } else if (q.title) { path += '&q=' + encodeURIComponent(q.title) + (q.year ? '&year=' + q.year : ''); }
+      // A title search is sent WITHOUT the year: OpenSubtitles' year filter drops films whose year it
+      // does not know (2026-12-01: "Way of the Warrior Kid", year unknown there). The year is checked
+      // here instead (filmMatches: ±1 when both state one), so no extra request is needed.
+      if (q.tmdbId) { path += '&tmdb=' + q.tmdbId; } else if (q.title) { path += '&q=' + encodeURIComponent(q.title); }
       if (q.kind === 'episode') { path += '&season=' + q.season + '&episode=' + q.episode; }
+      if (q.movieHash && /^[0-9a-f]{16}$/.test(q.movieHash)) { path += '&hash=' + q.movieHash; }
       path += '&lang=' + q.languages.join(',') + '&iid=' + d.installId();
       const p = get(path, SEARCH_TIMEOUT_MS, 200000, function (body) {
         const rows = body.rows;
@@ -210,10 +300,16 @@ export function createOpenSubtitlesProvider(d: OpenSubtitlesDeps): SubtitleProvi
         for (let i = 0; i < rows.length; i++) {
           const r = rows[i];
           if (!isRow(r)) { continue; }
+          const film = r.film && typeof r.film === 'object' ? r.film : null;
+          // A result for another film is left out (title searches mix films; a fingerprint can collide).
+          if (!filmMatches(film, q)) { continue; }
+          const exact = r.hash === true && !!q.movieHash;
           out.push({
             provider: OPENSUBTITLES_ID, id: String(r.id), language: r.lang, format: 'srt', forced: r.forced === true, hearingImpaired: r.hi === true,
-            releaseName: r.release, fps: typeof r.fps === 'number' && r.fps > 0 ? r.fps : null, hashMatch: false, downloads: r.dl > 0 ? r.dl : 0,
-            confidence: confidenceOf(r, by), aiTranslated: r.ai === true
+            releaseName: r.release, fps: typeof r.fps === 'number' && r.fps > 0 ? r.fps : null, hashMatch: exact, downloads: r.dl > 0 ? r.dl : 0,
+            confidence: exact ? EXACT_CONFIDENCE : confidenceOf(r, by), aiTranslated: r.ai === true,
+            featureTitle: film && film.title ? film.title : '', featureYear: film ? film.year : null,
+            identity: identityOf(film, q, r.hash === true), trusted: r.trusted === true
           });
         }
         // The preferred language first (all of it, before the alternatives), then match confidence,

@@ -806,3 +806,71 @@ installed.
 **Known limit (Worker, unchanged):** the relay passes at most 40 rows in the provider's order. A film
 whose first 40 results are all one language would still show no alternative; fixing that needs a
 Worker change.
+
+## Build 2 and intelligent matching (2026-12-01)
+
+Owner: "build 2" (exact matches, the right film, timing), then the matching specification (one best
+result when the evidence is strong, a clear warning otherwise, quota protected). Worker versions
+`f12feec7` (per-viewer shares 20 per installation and 40 per address per day) and `47311fa7`
+(fingerprint and film details). TV: release 0.3.5 installed after each step on the owner's "install".
+
+**Fingerprint (`src/subtitles/moviehash.ts`):**
+- The OpenSubtitles movie hash is computed on the TV from the first and last 64 KB (two byte-range
+  reads, using the probe's reader), only on the first online search of a title.
+- Only the 16-digit hash goes to the relay, which passes it on as `moviehash`. It is never logged.
+- A file without byte ranges (live or HLS) gets no fingerprint; the search runs without it after at
+  most 10 s.
+- The 64-bit sum uses two 32-bit halves (ES5) and is checked against a BigInt reference.
+
+**Right film:**
+- The relay returns per result the film's title, year and TMDB id (series id, season and episode for
+  episodes).
+- The TV drops other films: a different id, or for title searches another title or year.
+- A fingerprint result for another film is dropped (collisions were seen in real data).
+- Title searches are sent without the year, because OpenSubtitles' year filter drops films whose
+  year it does not know ("Way of the Warrior Kid"). The year is checked on the TV instead.
+
+**Match levels (`online.ts`), from evidence, never from a score:**
+- **verified:** fingerprint match and the film agrees ("Exact match").
+- **reliable:** shown as "Best match", never "exact". A full (not forced-only), not machine-translated
+  subtitle with no conflicting frame rate, whose identity is one of:
+  - the same TMDB id (with season and episode for series);
+  - in an id search, a film OpenSubtitles has not linked to an id yet;
+  - the exact same title, a year within ±1 or unknown at OpenSubtitles, and only one such film in the
+    answer.
+- **uncertain:** everything else.
+
+**Ranking and display:**
+- Order: language (saved language, then English), then level, then evidence. The evidence is the
+  fingerprint, identity, frame rate, resolution tag versus the catalogue name, forced, SDH, AI,
+  trusted uploader and downloads.
+- **Single result:** the best reliable or verified result in the saved language, else in English, is
+  shown alone with "Show all N subtitles".
+- **Uncertain:** all results, under "The right subtitle could not be verified · choose one".
+- Equivalent uploads (same language, release, flags and fps) are merged.
+
+**Timing rows:** while an online subtitle is on, "Subtitles earlier / later · now ±x s" move it in
+0.5 s steps (current title only, nothing stored).
+
+**Quota:**
+- Unchanged: one search request (saved language plus English); no download while searching; one
+  download per pick (double presses share it); the global counter and per-viewer shares; no automatic
+  retry; no caching or storage.
+- New: when the TV already knows the allowance is used up, a pick sends nothing and the row shows the
+  reset time.
+
+**Diagnosis:** each online search logs a summary (how it searched; level, identity and flags per top
+result). Public metadata only; it only leaves the TV in dev builds with the log sink.
+
+**Real cases fixed:**
+- "Last Shot" (title search mixed several films);
+- "Way of the Warrior Kid" (no year at OpenSubtitles, twice);
+- "The Snare" (no TMDB id from the IPTV provider).
+
+"The Secret Agent" (2025) cannot be seeked: AVPlay gave no answer to the seek or the start-at
+position, although the server answers byte ranges. Most likely the file has no seek index; there is
+no app-side fix.
+
+**Checks:** 697/697 unit tests (new: `subtitles-build2.test.mjs`, `subtitles-matching.test.mjs` with
+the regression cases), build tests 7/7, tsc, Tizen compatibility (190 files, 0 findings), release
+check, Tizen and Android builds.

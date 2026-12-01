@@ -80,6 +80,21 @@ test('Probe: not a media file, failed reads, a cut-off file and the request budg
   assert.equal(cleanText('FranÃ§ais\u0000junk'), 'Français');
 });
 
+// The TV's XHR (charset=x-user-defined) gives bytes 0x80-0xFF as U+F780-U+F7FF, not as Latin-1.
+const tvForm = (latin1) => latin1.replace(/[\u0080-ÿ]/g, (c) => String.fromCharCode(0xf700 + c.charCodeAt(0)));
+
+test('Probe: names with accents decode from the TV form of the bytes (x-user-defined), same result as Latin-1', async () => {
+  assert.equal(cleanText(tvForm('FranÃ§ais')), 'Français');
+  assert.equal(cleanText(tvForm('Deutsch (HÃ¶rgeschÃ¤digte)')), 'Deutsch (Hörgeschädigte)');
+  assert.equal(cleanText(tvForm('Café')), 'Café', 'not UTF-8: the bytes are read as Latin-1');
+  for (const f of ['lang-end.mp4', 'embedded-subs.mkv']) {
+    const buf = media(f);
+    const plain = await probeWith(fileReader(buf));
+    const tv = await probeWith(async (s, e) => ({ data: tvForm(buf.subarray(s, Math.min(e + 1, buf.length)).toString('latin1')), total: buf.length }));
+    assert.deepEqual(brief(tv), brief(plain), f);
+  }
+});
+
 test('Languages: ISO 639-1 / 639-2 T and B folded; names in the UI language; AVPlay 2-letter values only when unambiguous', () => {
   assert.deepEqual(['dut', 'nl', 'nld', 'fre', 'fra', 'fr', 'ger', 'en', 'pt-BR', 'xyz'].map(normLang), ['nld', 'nld', 'nld', 'fra', 'fra', 'fra', 'deu', 'eng', 'por', 'xyz']);
   assert.deepEqual(['eng', 'fre', 'ara', 'dut', 'tur', 'gre', 'cze', 'nob', 'rum', 'hrv'].map((c) => languageName(c)),

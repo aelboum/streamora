@@ -21,6 +21,7 @@ import type { MyList } from '../services/my-list.ts';
 import type { PlaybackSource } from '../models/content.ts';
 import type { ProbeResult } from '../player/media-probe.ts';
 import type { SubtitleProvider } from '../subtitles/types.ts';
+import type { ChoiceStore } from '../subtitles/memory.ts';
 import type { Fingerprint } from '../subtitles/moviehash.ts';
 
 export interface VodScreenDeps {
@@ -54,6 +55,8 @@ export interface VodScreenDeps {
   fingerprint?: (src: PlaybackSource) => Promise<Fingerprint | null>;
   /** S3: online subtitle sources for the player's subtitle menu (absent = none). */
   subtitleProviders?: SubtitleProvider[];
+  /** 2026-12-01: remembered online subtitle choice per title. */
+  subtitleChoices?: ChoiceStore | null;
 }
 
 import type { CategoryPrefsStore } from '../content/category-prefs.ts';
@@ -73,6 +76,7 @@ export function registerVodScreens(router: Router, d: VodScreenDeps): void {
     return createVodPlayerScreen({
       doc: d.doc, t: d.t, lifecycle: d.lifecycle, setTimer: d.setTimer, clearTimer: d.clearTimer, now: d.now, progress: d.progress, trackPrefs: d.trackPrefs, subtitleProviders: d.subtitleProviders,
       subtitleLog: function (s) { d.log.child('subs').info('subs: search', s); },
+      subtitleChoices: d.subtitleChoices,
       createController: function (playlistId) {
         // Playback has priority: a running movie/series list update is stopped (previous list kept).
         d.vod.abortRefresh();

@@ -631,6 +631,7 @@ export const ES: Record<string, string> = {
   'vod.subsUncertain': 'No se pudo verificar el subtítulo correcto · elige uno',
   'vod.subsShowAll': 'Mostrar los {n} subtítulos',
   'vod.subsShowLess': 'Mostrar solo la mejor coincidencia',
+  'vod.subsLast': 'Última elección: {s}',
   'vod.subsEarlier': 'Subtítulos antes · ahora {s}',
   'vod.subsLater': 'Subtítulos después · ahora {s}',
   'vod.subsUnavailable': 'Subtítulos en línea no disponibles',

@@ -46,7 +46,7 @@ import type { PairPanelEvents } from '../components/pair-panel.ts';
 import { m3uPurpose, M3U_PAIR_KIND, xtreamPurpose, XTREAM_PAIR_KIND } from '../screens/playlist-pair.ts';
 import type { M3uDetails, XtreamDetails } from '../screens/playlist-pair.ts';
 import { pairingCryptoAvailable } from '../ai/pairing/pair-crypto.ts';
-import { createTranslationStore } from '../subtitles/ai-translate.ts';
+import { createTranslationStore, createOnlineCache } from '../subtitles/ai-translate.ts';
 import { createAiEngine } from '../ai/ai-engine.ts';
 import type { AiEngine } from '../ai/ai-engine.ts';
 import { createResumeToast } from '../screens/resume-toast.ts';
@@ -615,6 +615,9 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
       fingerprint: function (src) { return fingerprintSource(ctx.platform.xhrFactory, src, 8000); },
       // S3: OpenSubtitles through the relay Worker (the key stays there; the TV sends public ids only).
       subtitleChoices: createChoiceStore(ctx.kv, now),
+      // Lupin B (owner decision 2026-12-01): a downloaded online subtitle is kept on the USB drive
+      // (EliteStream/Subtitles/o-*.json) and used again without a download; nothing in a cloud store.
+      subtitleCache: createOnlineCache(ctx.platform.externalDrive || null),
       // AI-05: the viewer's own Gemini key through the AI layer (its limits apply); translations are
       // kept only on a USB drive (EliteStream/Subtitles/), never in a cloud store.
       subtitleTranslate: {

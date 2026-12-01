@@ -254,7 +254,8 @@ test('S2 player: embedded ↔ external in the real sheet never draws two sources
   const key = (k) => screen.onKey({ key: k, repeat: false });
   const lines = () => root.findAll('ss-subs__line').map((l) => l.textContent);
   const rows = () => root.findAll('ss-tracks__row');
-  const names = () => rows().map((r) => r.findAll('ss-tracks__name')[0].textContent);
+  // The "Subtitle look" rows at the end are tested in vod-ui.test.mjs.
+  const names = () => rows().map((r) => r.findAll('ss-tracks__name')[0].textContent).filter((n) => !/^(Size|Colour|Background|Position): /.test(n));
   const trackCalls = () => fe.calls.filter((c) => c.op === 'track');
   const advance = (ms) => { for (let i = 0; i < ms; i += 100) { pos += 100; clock.advance(100); } };
   assert.deepEqual(trackCalls(), [], 'no preference: subtitles stay off (unchanged)');
@@ -274,7 +275,7 @@ test('S2 player: embedded ↔ external in the real sheet never draws two sources
   assert.deepEqual(lines(), [], 'Dutch cue gone the moment the external subtitle is picked');
   // AI-05 section 8 (D4): the saved language is the translation target, so a pick in another language keeps it.
   assert.equal(trackPrefs.get().text, 'nld', 'the saved preference is kept (and stays a language)');
-  assert.deepEqual(rows().map((r) => /is-selected/.test(r.className)), [true, false, false, false, true]);
+  assert.deepEqual(rows().map((r) => /is-selected/.test(r.className)), [true, false, false, false, true, false, false, false, false], '(+ the 4 subtitle look rows)');
   fe.emit({ type: 'subtitle', text: 'Late Dutch cue' });
   assert.deepEqual(lines(), [], 'engine cues ignored while the external subtitle is on');
   advance(10500);

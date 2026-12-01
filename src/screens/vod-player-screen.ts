@@ -24,6 +24,7 @@ import type { Translate } from '../i18n/strings.ts';
 import type { ProgressStore } from '../services/progress.ts';
 import type { VodPlayerParams } from './vod-details-screen.ts';
 import type { TrackPrefStore } from '../services/track-prefs.ts';
+import { subStyleClass, SUB_SIZES, SUB_COLORS, SUB_BGS, SUB_POSITIONS } from '../services/track-prefs.ts';
 import { preferredText } from '../services/track-prefs.ts';
 import { autoAudio } from '../player/track-info.ts';
 import { createTrackSheet } from './track-sheet.ts';
@@ -32,8 +33,9 @@ import type { SubtitleService } from '../subtitles/service.ts';
 import type { ChoiceStore } from '../subtitles/memory.ts';
 import type { SubtitleProvider } from '../subtitles/types.ts';
 import { SEARCH_KEY, candidateKey, createOnlineSubtitles, preferenceAfterPick, searchLanguages } from '../subtitles/online.ts';
+import type { OnlineDeps } from '../subtitles/online.ts';
 import { OPENSUBTITLES_ID, OPENSUBTITLES_NAME } from '../subtitles/opensubtitles.ts';
-import { onlineRows, aiRows, aiAutoRows } from './track-sheet.ts';
+import { onlineRows, aiRows, aiAutoRows, lookRows, LOOK_PREFIX } from './track-sheet.ts';
 import type { RangeFetch } from '../player/media-probe.ts';
 import type { MediaTrack } from '../player/engine.ts';
 import type { PlaybackSource } from '../models/content.ts';
@@ -48,7 +50,7 @@ import { iso639_1, languageName, normLangLoose, uiLanguage } from '../i18n/langu
 import { createIcon, setIcon } from '../components/brand.ts';
 import { clear, h } from '../utils/dom.ts';
 import { nextEpisode } from '../content/next-episode.ts';
-import type { Episode } from '../models/content.ts';
+import type { Episode, VodItem } from '../models/content.ts';
 import { progressKey } from '../services/progress.ts';
 
 export interface VodPlayerDeps {
@@ -71,6 +73,8 @@ export interface VodPlayerDeps {
   subtitleChoices?: ChoiceStore | null;
   /** AI-05: AI translation of the online subtitle on screen (absent: no translate row). */
   subtitleTranslate?: SubtitleTranslateDeps | null;
+  /** Lupin B: downloaded online subtitles kept on the USB drive (absent: always downloaded). */
+  subtitleCache?: OnlineDeps['cache'] | null;
 }
 
 /** AI-05 wiring from the app: one AI request, the USB store, whether AI is switched on. */
@@ -118,7 +122,7 @@ export function seekStep(heldMs: number): number {
   return heldMs >= 4000 ? 60000 : heldMs >= 1500 ? 30000 : 10000;
 }
 
-export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, _nav: Router): Screen & { controller(): VodController; subtitles(): SubtitleService } {
+export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, nav: Router): Screen & { controller(): VodController; subtitles(): SubtitleService } {
   const t = d.t;
   const ctl = d.createController(p.playlistId);
   let barTimer: unknown = null;
@@ -161,15 +165,59 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, _nav
   let scrubMs = 0;
   const bTime = h(d.doc, 'div', { className: 'ss-vbar__time' });
   const bLeft = h(d.doc, 'div', { className: 'ss-vbar__time ss-vbar__time--left' });
-  const icons = [createIcon(d.doc, 'replay10', '', 'ss-vbar__icon ss-vbar__icon--small'), createIcon(d.doc, 'pause', '', 'ss-vbar__icon'), createIcon(d.doc, 'forward10', '', 'ss-vbar__icon ss-vbar__icon--small'), createIcon(d.doc, 'subtitles', '', 'ss-vbar__icon ss-vbar__icon--small')];
+  const icons = [createIcon(d.doc, 'replay10', '', 'ss-vbar__icon ss-vbar__icon--small'), createIcon(d.doc, 'pause', '', 'ss-vbar__icon'), createIcon(d.doc, 'forward10', '', 'ss-vbar__icon ss-vbar__icon--small'), createIcon(d.doc, 'subtitles', '', 'ss-vbar__icon ss-vbar__icon--small'), createIcon(d.doc, 'list', '', 'ss-vbar__icon ss-vbar__icon--small')];
   const buttons = [
     h(d.doc, 'div', { className: 'ss-vbar__button ss-vbar__button--small' }, [icons[0]]),
     h(d.doc, 'div', { className: 'ss-vbar__button' }, [icons[1]]),
     h(d.doc, 'div', { className: 'ss-vbar__button ss-vbar__button--small' }, [icons[2]]),
-    h(d.doc, 'div', { className: 'ss-vbar__button ss-vbar__button--small' }, [icons[3]])
+    h(d.doc, 'div', { className: 'ss-vbar__button ss-vbar__button--small' }, [icons[3]]),
+    h(d.doc, 'div', { className: 'ss-vbar__button ss-vbar__button--small' }, [icons[4]])
   ];
+  /** The series of the episode on screen (null for a movie): the Episodes button opens its page. */
+  function seriesItem(): VodItem | null {
+    if (p.series) { return p.series.item; }
+    return p.progress && p.progress.section === 'series' && p.progress.item ? p.progress.item : null;
+  }
+  const hasEpisodes = !!seriesItem();
+  const lastBtn = hasEpisodes ? 4 : 3;
+  /** Episodes button: back to the series page (the one this episode came from, or a new one on it). */
+  function openEpisodes(): void {
+    const item = seriesItem();
+    if (!item) { return; }
+    const st = nav.stack();
+    if (st.length >= 2 && st[st.length - 2] === 'vod-details') { nav.pop(); return; }
+    const ep = p.series ? p.series.episodeId : (p.ref.kind === 'xtream' ? p.ref.id : '');
+    nav.replace('vod-details', { playlistId: p.playlistId, section: 'series', item: item, episodeId: ep });
+  }
   const sheet = createTrackSheet(d.doc, t);
   const subs = h(d.doc, 'div', { className: 'ss-subs' });
+  // Settings > Playback: the subtitle look (size, colour, background, position) for this title.
+  let subLook = d.trackPrefs ? subStyleClass(d.trackPrefs.style()) : '';
+  // A look row was changed in the sheet while no subtitle was on screen: a sample line shows it.
+  let lookSample = false;
+  /** Sheet "Subtitle look" row: the next choice, saved (Settings shows it too) and drawn at once. */
+  function lookStep(key: string): void {
+    const tp = d.trackPrefs;
+    if (!tp) { return; }
+    const s = tp.style();
+    const what = key.substring(LOOK_PREFIX.length);
+    if (what === 'size') { tp.setStyle({ size: nextOf(SUB_SIZES, s.size) }); }
+    if (what === 'color') { tp.setStyle({ color: nextOf(SUB_COLORS, s.color) }); }
+    if (what === 'bg') { tp.setStyle({ bg: nextOf(SUB_BGS, s.bg) }); }
+    if (what === 'pos') { tp.setStyle({ pos: nextOf(SUB_POSITIONS, s.pos) }); }
+    subLook = subStyleClass(tp.style());
+    lookSample = true;
+    paintFocus();
+    drawSample();
+  }
+  function nextOf<T>(list: T[], cur: T): T { return list[(list.indexOf(cur) + 1) % list.length]; }
+  function lookList(): SheetAction[] { return d.trackPrefs ? lookRows(t, d.trackPrefs.style()) : []; }
+  /** The sample line while the sheet is open and no real subtitle is on screen. */
+  function drawSample(): void {
+    if (subsText) { return; }
+    clear(subs);
+    if (lookSample && sheet.isOpen()) { subs.appendChild(h(d.doc, 'div', { className: 'ss-subs__line', text: t('vod.lookSample') })); }
+  }
   let subsText = '';
   // S2: one owner for the subtitle choice (embedded track or external file), so only one source is
   // ever drawn. Embedded tracks behave as before; external subtitles arrive in S3.
@@ -214,6 +262,7 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, _nav
     remembered: function () { return d.subtitleChoices ? d.subtitleChoices.get(choiceKey()) : null; },
     onPicked: function (c) { if (d.subtitleChoices) { d.subtitleChoices.set(choiceKey(), c); } },
     onTiming: function (offsetMs) { if (d.subtitleChoices) { d.subtitleChoices.setOffset(choiceKey(), offsetMs); } },
+    cache: d.subtitleCache || undefined,
     // AI-05: the subtitle on screen is what the translate row works on.
     onShown: function (c, cues, key) {
       aiSrc = { c: c, cues: cues, key: key };
@@ -459,7 +508,7 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, _nav
   }
   function refreshSheet(): void {
     const cur = ctl.tracks();
-    sheet.update(cur, subtitles.options(cur), onlineList());
+    sheet.update(cur, subtitles.options(cur), onlineList(), lookList());
   }
   let tracksRev = 0;
   // Stage 7E: automatic audio (best quality of the chosen language) and subtitle choice, once per
@@ -501,7 +550,7 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, _nav
       buttons[i].className = 'ss-vbar__button' + (i === 1 ? '' : ' ss-vbar__button--small') + (zone === 'buttons' && btn === i ? ' is-focused' : '') +
         (!seekable && (i === 0 || i === 2) ? ' is-disabled' : '');
     }
-    subs.className = 'ss-subs' + (bar.className.indexOf('is-hidden') < 0 ? ' ss-subs--raised' : '');
+    subs.className = 'ss-subs' + subLook + (bar.className.indexOf('is-hidden') < 0 ? ' ss-subs--raised' : '');
   }
 
   function renderSubs(text: string): void {
@@ -510,6 +559,7 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, _nav
     clear(subs);
     const lines = subtitleLines(text);
     for (let i = 0; i < lines.length; i++) { subs.appendChild(h(d.doc, 'div', { className: 'ss-subs__line', text: lines[i] })); }
+    if (!text) { drawSample(); }
   }
 
   function onTracks(): void {
@@ -766,7 +816,7 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, _nav
       bar.appendChild(h(d.doc, 'div', { className: 'ss-vbar__bottom' }, [
         bTrack,
         h(d.doc, 'div', { className: 'ss-vbar__line' }, [bLeft, h(d.doc, 'div', { className: 'ss-vod__spacer' }), bTime]),
-        h(d.doc, 'div', { className: 'ss-vbar__controls' }, [buttons[0], buttons[1], buttons[2], bState, h(d.doc, 'div', { className: 'ss-vod__spacer' }), buttons[3]])
+        h(d.doc, 'div', { className: 'ss-vbar__controls' }, [buttons[0], buttons[1], buttons[2], bState, h(d.doc, 'div', { className: 'ss-vod__spacer' }), buttons[3]].concat(hasEpisodes ? [buttons[4]] : []))
       ]));
       root.appendChild(h(d.doc, 'div', { className: 'ss-player' }, [subs, status, bar, toast, sheet.element, prompt]));
       paintFocus();
@@ -803,7 +853,12 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, _nav
         const r = sheet.key(e.key);
         if (r === 'close') {
           sheet.close();
+          lookSample = false;
+          drawSample();
           showBar(true);
+        } else if (r && r.key.indexOf(LOOK_PREFIX) === 0) {
+          lookStep(r.key);
+          refreshSheet();
         } else if (r && (r.key === TRANSLATE_KEY || r.key === AI_NOTE_KEY)) {
           // AI-05: the viewer starts (or resumes) the translation; the note row does nothing.
           if (r.key === TRANSLATE_KEY) { aiPress(); }
@@ -834,7 +889,7 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, _nav
           if (phase === 'error') {
             ctl.retry();
           } else if (zone === 'buttons') {
-            if (btn === 0) { seekBy(-10000); } else if (btn === 2) { seekBy(10000); } else if (btn === 3) { const cur = ctl.tracks(); sheet.open(cur, subtitles.options(cur), onlineList()); } else { ctl.togglePause(); }
+            if (btn === 0) { seekBy(-10000); } else if (btn === 2) { seekBy(10000); } else if (btn === 3) { const cur = ctl.tracks(); sheet.open(cur, subtitles.options(cur), onlineList(), lookList()); } else if (btn === 4) { openEpisodes(); return true; } else { ctl.togglePause(); }
           } else if (scrubbing) {
             // Jump to the cursor.
             const to = scrubMs;
@@ -854,7 +909,7 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, _nav
         case 'left':
         case 'right':
           if (zone === 'buttons') {
-            btn = Math.max(0, Math.min(3, btn + (e.key === 'left' ? -1 : 1)));
+            btn = Math.max(0, Math.min(lastBtn, btn + (e.key === 'left' ? -1 : 1)));
             paintFocus();
             showBar(true);
             return true;
@@ -903,6 +958,8 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, _nav
       }
       if (sheet.isOpen()) {
         sheet.close();
+        lookSample = false;
+        drawSample();
         showBar(true);
         return true;
       }

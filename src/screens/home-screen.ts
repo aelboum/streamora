@@ -254,6 +254,27 @@ export function createHomeScreen(d: HomeDeps, nav: Router): Screen {
     };
     // S3: a movie resumed from here can still search online subtitles by title and year.
     if (e.section === 'movie' && e.item) { pp.subs = { kind: 'movie', tmdbId: null, title: e.item.name, year: e.item.year || null }; }
+    // Lupin A (2026-12-01): an episode gets its series first (cached per session): season and episode
+    // for the online subtitle search, and the episode list for "next episode". Not found: plays as before.
+    if (e.section === 'series' && e.item && d.vod && e.ref.kind === 'xtream') {
+      const item = e.item;
+      const epId = e.ref.id;
+      const go = function (): void { if (alive) { nav.push('vod-player', pp as unknown as Record<string, unknown>); } };
+      d.vod.seriesDetails(pid, item).then(function (s) {
+        if (s) {
+          for (let a = 0; a < s.seasons.length; a++) {
+            const eps = s.seasons[a].episodes;
+            for (let b = 0; b < eps.length; b++) {
+              if (eps[b].id !== epId) { continue; }
+              pp.subs = { kind: 'episode', tmdbId: (s.details && s.details.tmdbId) || null, title: item.name, year: (s.details && s.details.year) || item.year || null, season: eps[b].season, episode: eps[b].episode };
+              pp.series = { item: item, seasons: s.seasons, episodeId: epId };
+            }
+          }
+        }
+        go();
+      }, go);
+      return;
+    }
     nav.push('vod-player', pp as unknown as Record<string, unknown>);
   }
 

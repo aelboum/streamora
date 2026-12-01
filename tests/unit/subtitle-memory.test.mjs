@@ -16,7 +16,8 @@ import { createVodPlayerScreen } from '../../src/screens/vod-player-screen.ts';
 import { createVodController } from '../../src/player/vod-controller.ts';
 import { createTrackPrefs } from '../../src/services/track-prefs.ts';
 import { createKeyValueStore } from '../../src/storage/kv-store.ts';
-import { createMemoryLocalStore } from '../../src/app/platform/memory-stores.ts';
+import { createMemoryLocalStore, createMemoryExternalDrive } from '../../src/app/platform/memory-stores.ts';
+import { createOnlineCache, onlineFileName } from '../../src/subtitles/ai-translate.ts';
 import { createHttpClient } from '../../src/api/http-client.ts';
 import { createTranslator } from '../../src/i18n/strings.ts';
 import { createLogger } from '../../src/utils/log.ts';
@@ -129,6 +130,61 @@ test('memory: choose + shift once; next time one OK loads it without a search, s
   assert.match(raw, /"used":1/, 'the same file counts once a day');
 });
 
+test('Lupin B: a downloaded subtitle is kept on the USB drive (ASCII) and the remembered choice loads from it without any request', async () => {
+  const calls = { search: 0, download: 0, file: 0 };
+  const SRT_NL = '1\n00:00:10,000 --> 00:00:12,000\nZeg één woord\n';
+  const env = { OPENSUBTITLES_API_KEY: 'K'.repeat(32), SUBS_NOW: () => NOW, SUBS_SLEEP: () => Promise.resolve() };
+  env.SUBS_FETCH = async (url) => {
+    const u = new URL(url);
+    if (u.pathname === '/api/v1/subtitles') { calls.search++; return Response.json({ data: [{ attributes: { language: 'nl', release: 'Rel.8', download_count: 10, files: [{ file_id: 8 }], feature_details: { feature_type: 'Movie', title: 'Film', year: 2025, tmdb_id: 603 } } }] }); }
+    if (u.pathname === '/api/v1/download') { calls.download++; return Response.json({ link: 'https://www.opensubtitles.com/download/X/subfile/8.srt', remaining: 90, reset_time_utc: '2026-12-01T23:59:59.999Z' }); }
+    calls.file++;
+    return new Response(SRT_NL, { status: 200 });
+  };
+  env.SUBS = memoryNamespace(SubsGate, env, false);
+  const kv = createKeyValueStore(createMemoryLocalStore());
+  const store = createChoiceStore(kv, () => NOW);
+  const drive = createMemoryExternalDrive();
+  const cache = createOnlineCache(drive);
+  const KEY = 'pl|movie:604';
+  function session() {
+    const provider = createOpenSubtitlesProvider({ http: createHttpClient({ xhrFactory: workerXhr(env, []) }), base: 'https://pair.elitestreamplayer.com', installId: () => 'abcdefghijklmnopqrstuv', now: () => NOW });
+    const svc = createSubtitleService({ selectEmbedded() {}, onText() {}, now: () => NOW, setTimer: (f, ms) => setTimeout(f, ms), clearTimer: (h) => clearTimeout(h) });
+    const on = createOnlineSubtitles({
+      providers: [provider], service: svc, title: () => ({ kind: 'movie', tmdbId: 603, title: 'Film', year: 2025 }), languages: () => searchLanguages('nl', 'nl'),
+      durationMs: () => 0, tracks: () => [], now: () => NOW, setTimer: (f, ms) => setTimeout(f, ms), clearTimer: (h) => clearTimeout(h), onChange() {}, onSelected() {},
+      providerName: () => 'OpenSubtitles', cache,
+      remembered: () => store.get(KEY), onPicked: (c) => store.set(KEY, c), onTiming: (ms) => store.setOffset(KEY, ms)
+    });
+    return { on, svc };
+  }
+  const settle = () => new Promise((r) => setTimeout(r, 40));
+  const a = session();
+  a.on.activate(SEARCH_KEY);
+  await settle();
+  a.on.activate(a.on.state().bestKey);
+  await settle();
+  assert.deepEqual(calls, { search: 1, download: 1, file: 1 });
+  const name = onlineFileName('opensubtitles', '8');
+  assert.match(name, /^o-[0-9a-f]{16}\.json$/);
+  const kept = drive.peek(name);
+  assert.ok(kept, 'kept on the drive');
+  assert.equal(/[^\x00-\x7f]/.test(kept), false, 'ASCII on the drive');
+  // Next playback: one OK on "Last chosen" loads it from the drive — no search, no download, no file.
+  const b = session();
+  b.on.activate(LAST_KEY);
+  await settle();
+  assert.deepEqual(calls, { search: 1, download: 1, file: 1 }, 'nothing requested');
+  assert.equal(b.svc.active([]).source, 'external');
+  // A damaged copy is ignored: downloaded as before.
+  drive.poke(name, '{"v":1,"provider":"opensubtitles","id":"8","format":"srt","text":');
+  const c = session();
+  c.on.activate(LAST_KEY);
+  await settle();
+  assert.equal(calls.file, 2, 'downloaded again');
+  assert.equal(c.svc.active([]).source, 'external');
+});
+
 test('memory: in the player, picking Off or a subtitle from the file forgets the choice; titles are kept apart', async () => {
   const doc = createFakeDocument();
   const clock = createFakeClock(NOW);
@@ -161,7 +217,8 @@ test('memory: in the player, picking Off or a subtitle from the file forgets the
   fe.picture();
   fe.setTracks([{ kind: 'audio', id: 0, language: 'eng', selected: true }, { kind: 'text', id: 2, language: 'nld' }]);
   const key = (k) => screen.onKey({ key: k, repeat: false });
-  const names = () => root.findAll('ss-tracks__row').map((r) => r.findAll('ss-tracks__name')[0].textContent);
+  // The "Subtitle look" rows at the end are tested in vod-ui.test.mjs.
+  const names = () => root.findAll('ss-tracks__row').map((r) => r.findAll('ss-tracks__name')[0].textContent).filter((n) => !/^(Size|Colour|Background|Position): /.test(n));
   key('down'); key('right'); key('right'); key('ok');
   assert.deepEqual(names(), ['English', 'Off', 'Dutch', 'Last chosen: Dutch · Film (2025) · Rel.5 · OpenSubtitles', 'Search online subtitles']);
   // Off (row 1): this title's choice is forgotten; another title keeps its own.

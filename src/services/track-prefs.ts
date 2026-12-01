@@ -8,9 +8,39 @@ import { normLang, normLangLoose } from '../i18n/languages.ts';
 
 export interface TrackPrefs { audio: string; text: string }
 
+/**
+ * How subtitles look (Settings > Playback), for every subtitle the player draws (embedded, online,
+ * AI-translated). KV "prefs.substyle". m / white / box / low = the look before these settings existed.
+ */
+export interface SubStyle { size: 's' | 'm' | 'l' | 'xl'; color: 'white' | 'yellow'; bg: 'box' | 'shadow' | 'none'; pos: 'low' | 'high' }
+export const SUB_SIZES: Array<SubStyle['size']> = ['s', 'm', 'l', 'xl'];
+export const SUB_COLORS: Array<SubStyle['color']> = ['white', 'yellow'];
+export const SUB_BGS: Array<SubStyle['bg']> = ['box', 'shadow', 'none'];
+export const SUB_POSITIONS: Array<SubStyle['pos']> = ['low', 'high'];
+export const DEFAULT_SUB_STYLE: SubStyle = { size: 'm', color: 'white', bg: 'box', pos: 'low' };
+const STYLE_KEY = 'prefs.substyle';
+
+function isStyle(x: unknown): x is SubStyle {
+  const s = x as SubStyle;
+  return !!s && typeof s === 'object' && SUB_SIZES.indexOf(s.size) >= 0 && SUB_COLORS.indexOf(s.color) >= 0 && SUB_BGS.indexOf(s.bg) >= 0 && SUB_POSITIONS.indexOf(s.pos) >= 0;
+}
+
+/** Class names for the subtitle box (vod.css); the default look adds none. */
+export function subStyleClass(s: SubStyle): string {
+  let c = '';
+  if (s.size !== 'm') { c += ' ss-subs--' + s.size; }
+  if (s.color === 'yellow') { c += ' ss-subs--yellow'; }
+  if (s.bg !== 'box') { c += ' ss-subs--' + (s.bg === 'shadow' ? 'shadow' : 'nobg'); }
+  if (s.pos === 'high') { c += ' ss-subs--high'; }
+  return c;
+}
+
 export interface TrackPrefStore {
   get(): TrackPrefs;
   set(p: Partial<TrackPrefs>): void;
+  /** Subtitle look (DEFAULT_SUB_STYLE when nothing valid is saved). */
+  style(): SubStyle;
+  setStyle(p: Partial<SubStyle>): void;
 }
 
 const KEY = 'prefs.tracks';
@@ -30,6 +60,16 @@ export function createTrackPrefs(kv: KeyValueStore): TrackPrefStore {
       if (typeof p.audio === 'string') { next.audio = normLang(p.audio); }
       if (typeof p.text === 'string') { next.text = normLang(p.text); }
       kv.set(KEY, next);
+    },
+    style: function () { return kv.get<SubStyle>(STYLE_KEY, isStyle, DEFAULT_SUB_STYLE); },
+    setStyle: function (p) {
+      const cur = kv.get<SubStyle>(STYLE_KEY, isStyle, DEFAULT_SUB_STYLE);
+      const next: SubStyle = { size: cur.size, color: cur.color, bg: cur.bg, pos: cur.pos };
+      if (p.size && SUB_SIZES.indexOf(p.size) >= 0) { next.size = p.size; }
+      if (p.color && SUB_COLORS.indexOf(p.color) >= 0) { next.color = p.color; }
+      if (p.bg && SUB_BGS.indexOf(p.bg) >= 0) { next.bg = p.bg; }
+      if (p.pos && SUB_POSITIONS.indexOf(p.pos) >= 0) { next.pos = p.pos; }
+      kv.set(STYLE_KEY, next);
     }
   };
 }

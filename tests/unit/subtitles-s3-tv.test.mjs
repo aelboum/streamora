@@ -329,8 +329,9 @@ test('S3 player: Online subtitles in the real menu — search, pick, the downloa
   fe.picture();
   fe.setTracks([{ kind: 'audio', id: 0, language: 'eng', selected: true }, { kind: 'text', id: 2, language: 'nld' }]);
   const key = (k) => screen.onKey({ key: k, repeat: false });
-  const names = () => root.findAll('ss-tracks__row').map((r) => r.findAll('ss-tracks__name')[0].textContent);
-  const heads = () => root.findAll('ss-tracks__head').map((x) => x.textContent);
+  // The "Subtitle look" part at the end is tested in vod-ui.test.mjs.
+  const names = () => root.findAll('ss-tracks__row').map((r) => r.findAll('ss-tracks__name')[0].textContent).filter((n) => !/^(Size|Colour|Background|Position): /.test(n));
+  const heads = () => root.findAll('ss-tracks__head').map((x) => x.textContent).filter((x) => x !== 'Subtitle look');
   const lines = () => root.findAll('ss-subs__line').map((l) => l.textContent);
   const trackCalls = () => fe.calls.filter((c) => c.op === 'track');
   assert.deepEqual(trackCalls().pop(), { op: 'track', kind: 'text', id: 2 }, 'saved Dutch preference applied to the embedded track (unchanged)');
@@ -360,7 +361,7 @@ test('S3 player: Online subtitles in the real menu — search, pick, the downloa
   // build 2: with an online subtitle on, the timing rows come first in the online part.
   assert.deepEqual(names(), ['English', 'Off', 'Dutch', 'English · SRT · Rel.A · OpenSubtitles', 'Subtitles earlier · now 0.0 s', 'Subtitles later · now 0.0 s',
     'Search online subtitles', 'The right subtitle could not be verified · choose one', 'Dutch · Forced · SDH · AI translated · Rel.B · OpenSubtitles']);
-  const checked = root.findAll('ss-tracks__row').map((r) => /is-selected/.test(r.className));
+  const checked = root.findAll('ss-tracks__row').map((r) => /is-selected/.test(r.className)).slice(0, -4); // without the 4 subtitle look rows
   assert.deepEqual(checked, [true, false, false, true, false, false, false, false, false], 'one subtitle row marked');
   for (let i = 0; i < 110; i++) { pos += 100; clock.advance(100); }
   assert.deepEqual(lines(), ['Online one']);

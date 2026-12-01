@@ -113,9 +113,14 @@ function u32(s: string, i: number): number { return u16(s, i) * 65536 + u16(s, i
 function u64(s: string, i: number): number { return u32(s, i) * 4294967296 + u32(s, i + 4); }
 function fourcc(s: string, i: number): string { return s.substring(i, i + 4); }
 
-/** Printable text from a binary string (UTF-8 decoded where valid), trimmed, at most 60 chars. */
+/**
+ * Printable text from a binary string (UTF-8 decoded where valid), trimmed, at most 60 chars.
+ * The TV's XHR (charset=x-user-defined) hands bytes 0x80-0xFF over as U+F780-U+F7FF: every char is
+ * masked back to its byte first, or accented names ("Français") would not decode.
+ */
 export function cleanText(raw: string): string {
-  let s = raw;
+  let s = '';
+  for (let i = 0; i < raw.length; i++) { s += String.fromCharCode(raw.charCodeAt(i) & 0xff); }
   const nul = s.indexOf('\u0000');
   if (nul >= 0) { s = s.substring(0, nul); }
   try { s = decodeURIComponent(escape(s)); } catch (e) { /* not UTF-8: keep the bytes as Latin-1 */ }

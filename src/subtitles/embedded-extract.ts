@@ -52,6 +52,13 @@ export interface ExtractDeps {
   cancelled(): boolean;
   /** Cues read so far of the total (called after every cue). */
   progress(done: number, total: number): void;
+  /**
+   * Read while translating (speed A): the track's language and the number of cues to read, once, before
+   * the first cue. With onText the result keeps the order the cues arrived in (times filled in, not sorted).
+   */
+  onStart?(language: string, total: number): void;
+  /** Every cue's text as it is read, in the order of the result. */
+  onText?(text: string): void;
 }
 
 // ---------------------------------------------------------------- bytes
@@ -134,18 +141,29 @@ function readBig(r: Reader, off: number, len: number): Promise<string | null> {
   return step(off);
 }
 
-/** Fills in missing end times: the next start (at most MAX_GUESS_MS later), DEFAULT_LAST_MS for the last. */
-function finishTimes(list: Array<{ start: number; end: number; text: string }>): Cue[] {
-  list.sort(function (a, b) { return a.start - b.start; });
-  const out: Cue[] = [];
-  for (let i = 0; i < list.length; i++) {
-    const c = list[i];
+/**
+ * Fills in missing end times: the next start (at most MAX_GUESS_MS later), DEFAULT_LAST_MS for the last.
+ * Sorted by start, unless keepOrder (read while translating: cue i must stay cue i; the next start is
+ * then found in time order, ties by arrival, so the result does not depend on the sort's stability).
+ */
+function finishTimes(list: Array<{ start: number; end: number; text: string }>, keepOrder?: boolean): Cue[] {
+  const idx: number[] = [];
+  for (let i = 0; i < list.length; i++) { idx.push(i); }
+  idx.sort(function (a, b) { return list[a].start - list[b].start || a - b; });
+  const ends: number[] = new Array(list.length);
+  for (let k = 0; k < idx.length; k++) {
+    const c = list[idx[k]];
     let end = c.end;
     if (!(end > c.start)) {
-      const next = i + 1 < list.length ? list[i + 1].start : c.start + DEFAULT_LAST_MS;
+      const next = k + 1 < idx.length ? list[idx[k + 1]].start : c.start + DEFAULT_LAST_MS;
       end = Math.min(next > c.start ? next : c.start + DEFAULT_LAST_MS, c.start + MAX_GUESS_MS);
     }
-    out.push({ startMs: Math.round(c.start), endMs: Math.round(end), text: c.text });
+    ends[idx[k]] = end;
+  }
+  const out: Cue[] = [];
+  for (let k = 0; k < list.length; k++) {
+    const i = keepOrder ? k : idx[k];
+    out.push({ startMs: Math.round(list[i].start), endMs: Math.round(ends[i]), text: list[i].text });
   }
   return out;
 }
@@ -403,6 +421,7 @@ function readBlocks(d: ExtractDeps, r: Reader, seg: number, scale: number, t: Mk
     const start = c.time * ms;
     const durTicks = b.dur >= 0 ? b.dur : c.dur;
     out.push({ start: start, end: durTicks > 0 ? start + durTicks * ms : -1, text: text });
+    if (d.onText) { d.onText(text); }
   }
   function one(c: CueRef): Promise<string> {
     const cl = seg + c.cluster;
@@ -433,7 +452,7 @@ function readBlocks(d: ExtractDeps, r: Reader, seg: number, scale: number, t: Mk
     if (bad) { return Promise.resolve({ ok: false, reason: 'not-utf8' } as ExtractResult); }
     if (i >= refs.length) {
       if (!out.length) { return Promise.resolve({ ok: false, reason: 'empty' } as ExtractResult); }
-      return Promise.resolve({ ok: true, cues: finishTimes(out), language: t.lang, size: r.total(), track: t.num } as ExtractResult);
+      return Promise.resolve({ ok: true, cues: finishTimes(out, !!d.onText), language: t.lang, size: r.total(), track: t.num } as ExtractResult);
     }
     return one(refs[i]).then(function (why): Promise<ExtractResult> | ExtractResult {
       if (why) { return { ok: false, reason: (d.cancelled() ? 'cancelled' : why) as ExtractReason }; }
@@ -442,6 +461,7 @@ function readBlocks(d: ExtractDeps, r: Reader, seg: number, scale: number, t: Mk
       return step();
     });
   }
+  if (d.onStart) { d.onStart(t.lang, refs.length); }
   d.progress(0, refs.length);
   return step();
 }
@@ -595,7 +615,7 @@ function readSamples(d: ExtractDeps, r: Reader, t: Mp4Track): Promise<ExtractRes
     if (gi >= groups.length) {
       if (!out.length) { return Promise.resolve({ ok: false, reason: 'empty' } as ExtractResult); }
       if (out.length > MAX_CUES) { return Promise.resolve({ ok: false, reason: 'too-many' } as ExtractResult); }
-      return Promise.resolve({ ok: true, cues: finishTimes(out), language: t.lang, size: r.total(), track: 0 } as ExtractResult);
+      return Promise.resolve({ ok: true, cues: finishTimes(out, !!d.onText), language: t.lang, size: r.total(), track: 0 } as ExtractResult);
     }
     const g = groups[gi];
     return r.get(g.a, g.b - g.a).then(function (s): Promise<ExtractResult> | ExtractResult {
@@ -606,12 +626,14 @@ function readSamples(d: ExtractDeps, r: Reader, t: Mp4Track): Promise<ExtractRes
         const text = cleanCueText(raw);
         if (!text || i >= t.starts.length) { continue; }
         out.push({ start: t.starts[i] * k, end: (t.starts[i] + t.durs[i]) * k, text: text });
+        if (d.onText) { d.onText(text); }
       }
       gi++;
       d.progress(g.to + 1, t.offs.length);
       return step();
     });
   }
+  if (d.onStart) { d.onStart(t.lang, t.offs.length); }
   d.progress(0, t.offs.length);
   return step();
 }

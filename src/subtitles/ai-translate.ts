@@ -23,7 +23,7 @@ import type { ExternalDrive } from '../app/platform/platform.ts';
 import type { AiTextRequest, AiTextResult, AiErrorCode } from '../ai/types.ts';
 import { privacyViolation } from '../ai/ai-manager.ts';
 import { escapeNonAscii } from '../storage/catalogue-store.ts';
-import type { Cue } from './types.ts';
+import type { Cue, SubtitleFormat } from './types.ts';
 
 export const TRANSLATE_KEY = 'act:ai-translate';
 export const AI_NOTE_KEY = 'act:ai-note';
@@ -344,6 +344,48 @@ export function createTranslationStore(drive: ExternalDrive | null): Translation
   return store;
 }
 
+// ---- online subtitles kept on the drive (Lupin B, owner decision 2026-12-01) ----
+
+/** A downloaded online subtitle on the USB drive, so the same file is not downloaded again. */
+export interface OnlineCache {
+  get(provider: string, id: string): Promise<{ text: string; format: SubtitleFormat } | null>;
+  put(provider: string, id: string, language: string, format: SubtitleFormat, text: string): Promise<void>;
+}
+
+/** "o-<16 hex>.json" next to the translations (no URL or title in the name). */
+export function onlineFileName(provider: string, id: string): string { return 'o-' + hashHex(provider + '|' + id).slice(0, 16) + '.json'; }
+
+/** ASCII JSON {v, provider, id, language, format, text} (the TV reads non-ASCII back wrongly). Errors: as if absent. */
+export function createOnlineCache(drive: ExternalDrive | null): OnlineCache {
+  return {
+    get: function (provider, id) {
+      if (!drive) { return Promise.resolve(null); }
+      const dr = drive;
+      return dr.check().then(function (s): Promise<{ text: string; format: SubtitleFormat } | null> | null {
+        if (s !== 'ready') { return null; }
+        return dr.read(onlineFileName(provider, id)).then(function (t) {
+          if (!t) { return null; }
+          try {
+            const o = JSON.parse(t) as { v?: number; provider?: string; id?: string; format?: string; text?: unknown };
+            if (o.v === 1 && o.provider === provider && o.id === id && typeof o.text === 'string' && o.text && (o.format === 'srt' || o.format === 'webvtt')) {
+              return { text: o.text, format: o.format };
+            }
+          } catch (e) { /* damaged: downloaded again */ }
+          return null;
+        });
+      }).then(null, function () { return null; });
+    },
+    put: function (provider, id, language, format, text) {
+      if (!drive) { return Promise.resolve(); }
+      const dr = drive;
+      return dr.check().then(function (s): Promise<void> | undefined {
+        if (s !== 'ready') { return undefined; }
+        return dr.write(onlineFileName(provider, id), escapeNonAscii(JSON.stringify({ v: 1, provider: provider, id: id, language: language, format: format, text: text })));
+      }).then(null, function () { /* not kept: downloaded again next time */ });
+    }
+  };
+}
+
 // ---- job ----
 
 /** 'extracting': section 8, the embedded subtitle is being read from the film (before translating). */
@@ -385,12 +427,21 @@ export interface JobDeps {
   alias?: string;
   /** The title shown in the player; names the .srt on the drive (TranslationMeta.name). */
   name?: string;
+  /**
+   * Read while translating (section 8, speed A): `cues` grows while this returns true (cue i stays cue i);
+   * batches are sent as soon as enough cues are there. Without it `cues` is complete from the start.
+   */
+  more?: () => boolean;
+  /** With `more`: the number of cues expected in all (the menu total while they still arrive). */
+  expected?: () => number;
 }
 
 export interface TranslationJob {
   start(): void;
   cancel(): void;
   state(): JobState;
+  /** With JobDeps.more: new cues arrived, or the source is complete. */
+  fed?(): void;
 }
 
 function pauseReason(code: AiErrorCode): { reason: JobReason; waitMs: number; fail: boolean } {
@@ -408,11 +459,14 @@ function pauseReason(code: AiErrorCode): { reason: JobReason; waitMs: number; fa
 }
 
 export function createTranslationJob(d: JobDeps): TranslationJob {
-  const n = d.cues.length;
+  let n = d.cues.length;
   // One copy of the translated texts; the source cues are only referenced.
-  const texts: Array<string | null> = new Array(n);
-  for (let i = 0; i < n; i++) { texts[i] = null; }
+  const texts: Array<string | null> = [];
+  for (let i = 0; i < n; i++) { texts.push(null); }
   const st: JobState = { phase: 'idle', done: 0, total: n, reason: '', resumeAt: 0, usb: 'unknown', saved: false, reused: false };
+  // Read while translating: validated batches from the drive for cues that have not arrived yet.
+  let resume: Record<number, string> = {};
+  let waiting = false;
   let gen = 0;
   let timer: unknown = null;
   let size = BATCH_START;
@@ -427,6 +481,18 @@ export function createTranslationJob(d: JobDeps): TranslationJob {
   function log(msg: string, data?: Record<string, unknown>): void { if (d.log) { d.log(msg, data); } }
   function changed(): void { d.onChange(); }
   function count(): number { let c = 0; for (let i = 0; i < n; i++) { if (texts[i] !== null) { c++; } } return c; }
+  function arriving(): boolean { return !!d.more && d.more(); }
+  /** Cues that arrived since: their (saved or unsendable) texts, the totals. */
+  function grow(): void {
+    while (texts.length < d.cues.length) {
+      const i = texts.length;
+      const r = resume[i];
+      texts.push(typeof r === 'string' && r ? r : (privacyViolation(d.cues[i].text) ? d.cues[i].text : null));
+    }
+    n = texts.length;
+    st.total = Math.max(n, d.more && d.expected ? d.expected() : 0);
+    st.done = count();
+  }
   function later(fn: () => void, ms: number): void {
     if (timer !== null) { d.clearTimer(timer); }
     const my = gen;
@@ -449,6 +515,7 @@ export function createTranslationJob(d: JobDeps): TranslationJob {
   }
 
   function finish(): void {
+    grow();
     const all: string[] = [];
     for (let i = 0; i < n; i++) { all.push(texts[i] as string); }
     const my = gen;
@@ -491,10 +558,14 @@ export function createTranslationJob(d: JobDeps): TranslationJob {
 
   function next(): void {
     if (st.phase !== 'running') { return; }
-    if (count() >= n) { finish(); return; }
+    grow();
+    if (count() >= n && !arriving()) { finish(); return; }
     const wait = lastStart + PACE_MS - d.now();
     if (wait > 0) { later(next, wait); return; }
-    send(nextBatch(), 1);
+    const batch = nextBatch();
+    // Read while translating: a batch that reaches the last cue read so far waits until it is full.
+    if (arriving() && (!batch.length || (batch[batch.length - 1].i === n - 1 && batch.length < size))) { waiting = true; return; }
+    send(batch, 1);
   }
 
   function send(batch: Array<{ i: number; t: string }>, attempt: number): void {
@@ -538,6 +609,11 @@ export function createTranslationJob(d: JobDeps): TranslationJob {
       }
       usedModel = r.model;
       autoResumes = 0;
+      if (model === FALLBACK_MODEL) {
+        // Speed B: the other model only stood in for this batch; the next one goes to the first model again.
+        model = '';
+        log('ai-translate: back to the first model');
+      }
       const pairs: Array<[number, string]> = [];
       for (let k = 0; k < batch.length; k++) { texts[batch[k].i] = a.texts[k]; pairs.push([batch[k].i, a.texts[k]]); }
       st.done = count();
@@ -598,7 +674,8 @@ export function createTranslationJob(d: JobDeps): TranslationJob {
         if (my !== gen) { return null; }
         st.usb = u;
         persist = u === 'ready';
-        return persist ? d.store.complete(d.hash, d.to, n) : null;
+        // Read while translating: a finished copy was looked for by alias before reading (embedded-translate.ts).
+        return persist && !d.more ? d.store.complete(d.hash, d.to, n) : null;
       }).then(function (done) {
         if (my !== gen) { return null; }
         if (done) {
@@ -618,6 +695,8 @@ export function createTranslationJob(d: JobDeps): TranslationJob {
       }).then(function (part) {
         if (my !== gen || !part || st.phase === 'done') { return; }
         let resumed = 0;
+        resume = part;
+        grow();
         for (const k in part) {
           if (Object.prototype.hasOwnProperty.call(part, k)) {
             const i = Number(k);
@@ -648,9 +727,14 @@ export function createTranslationJob(d: JobDeps): TranslationJob {
     },
     cancel: function () {
       gen++;
+      waiting = false;
       if (timer !== null) { d.clearTimer(timer); timer = null; }
       if (st.phase === 'running' || st.phase === 'checking') { st.phase = 'paused'; st.reason = ''; st.resumeAt = 0; }
     },
-    state: function () { return st; }
+    state: function () { return st; },
+    fed: function () {
+      if (waiting && st.phase === 'running') { waiting = false; next(); return; }
+      if (st.phase === 'running' || st.phase === 'paused') { grow(); }
+    }
   };
 }

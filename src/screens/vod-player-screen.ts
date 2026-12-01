@@ -27,6 +27,14 @@ import type { TrackPrefStore } from '../services/track-prefs.ts';
 import { preferredText } from '../services/track-prefs.ts';
 import { autoAudio } from '../player/track-info.ts';
 import { createTrackSheet } from './track-sheet.ts';
+import { OFF_KEY, createSubtitleService, embeddedKey } from '../subtitles/service.ts';
+import type { SubtitleService } from '../subtitles/service.ts';
+import type { SubtitleProvider } from '../subtitles/types.ts';
+import { createOnlineSubtitles, preferenceAfterPick, searchLanguages } from '../subtitles/online.ts';
+import { OPENSUBTITLES_ID, OPENSUBTITLES_NAME } from '../subtitles/opensubtitles.ts';
+import { onlineRows } from './track-sheet.ts';
+import type { SheetAction } from './track-sheet.ts';
+import { iso639_1, uiLanguage } from '../i18n/languages.ts';
 import { createIcon, setIcon } from '../components/brand.ts';
 import { clear, h } from '../utils/dom.ts';
 import { nextEpisode } from '../content/next-episode.ts';
@@ -43,6 +51,12 @@ export interface VodPlayerDeps {
   progress?: ProgressStore | null;
   /** Stage 7B.2: preferred audio / subtitle language. */
   trackPrefs?: TrackPrefStore | null;
+  /** S2: clock for the external subtitle scheduler (ms). Absent: Date.now. */
+  now?: () => number;
+  /** S3: online subtitle sources (OpenSubtitles through the relay). Absent or empty: no online part in the menu. */
+  subtitleProviders?: SubtitleProvider[];
+  /** Diagnosis of online subtitle searches (public metadata only). Absent: nothing logged. */
+  subtitleLog?: (summary: Record<string, unknown>) => void;
 }
 
 /** Cue text from the engine may carry markup (<i>, <font …>): draw plain lines only. */
@@ -74,7 +88,7 @@ export function seekStep(heldMs: number): number {
   return heldMs >= 4000 ? 60000 : heldMs >= 1500 ? 30000 : 10000;
 }
 
-export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, _nav: Router): Screen & { controller(): VodController } {
+export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, _nav: Router): Screen & { controller(): VodController; subtitles(): SubtitleService } {
   const t = d.t;
   const ctl = d.createController(p.playlistId);
   let barTimer: unknown = null;
@@ -127,6 +141,53 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, _nav
   const sheet = createTrackSheet(d.doc, t);
   const subs = h(d.doc, 'div', { className: 'ss-subs' });
   let subsText = '';
+  // S2: one owner for the subtitle choice (embedded track or external file), so only one source is
+  // ever drawn. Embedded tracks behave as before; external subtitles arrive in S3.
+  const subtitles = createSubtitleService({
+    selectEmbedded: function (id: number) { ctl.selectTrack('text', id); },
+    onText: function () { renderSubs(subtitles.text(ctl.state().subtitle)); },
+    now: d.now || function () { return Date.now(); },
+    setTimer: d.setTimer,
+    clearTimer: d.clearTimer
+  });
+  // S3: online subtitles (OpenSubtitles through the relay), only on the viewer's request.
+  const nowFn = d.now || function () { return Date.now(); };
+  const online = createOnlineSubtitles({
+    providers: d.subtitleProviders || [],
+    service: subtitles,
+    title: function () { return p.subs || null; },
+    // The saved subtitle language (or the interface language) plus English; one request.
+    languages: function () {
+      return searchLanguages(d.trackPrefs ? iso639_1(d.trackPrefs.get().text) : '', uiLanguage(t));
+    },
+    durationMs: function () { return ctl.state().durationMs; },
+    tracks: function () { return ctl.tracks(); },
+    now: nowFn,
+    setTimer: d.setTimer,
+    clearTimer: d.clearTimer,
+    onChange: function () { refreshSheet(); },
+    // An online pick never replaces a saved subtitle language (picking English keeps NL).
+    onSelected: function (language: string) {
+      textApplied = true;
+      if (!d.trackPrefs) { return; }
+      const next = preferenceAfterPick(d.trackPrefs.get().text, language);
+      if (next) { d.trackPrefs.set({ text: next }); }
+    },
+    providerName: function (id: string) { return id === OPENSUBTITLES_ID ? OPENSUBTITLES_NAME : id; },
+    // build 2: the playing file's fingerprint for exact matches (read on the first search only).
+    fingerprint: function () { return ctl.fingerprint(); },
+    // 2026-12-01: what is known about the video for ranking. The catalogue name may carry a quality
+    // tag ("4K", "FHD"); the frame rate and picture height are not reported by the players yet.
+    video: function () { return { name: p.title, fps: null, height: null }; },
+    report: d.subtitleLog
+  });
+  function onlineList(): SheetAction[] {
+    return online.available() ? onlineRows(t, online.state(), nowFn(), function (id) { return id === OPENSUBTITLES_ID ? OPENSUBTITLES_NAME : id; }, subtitles.externalTiming()) : [];
+  }
+  function refreshSheet(): void {
+    const cur = ctl.tracks();
+    sheet.update(cur, subtitles.options(cur), onlineList());
+  }
   let tracksRev = 0;
   // Stage 7E: automatic audio (best quality of the chosen language) and subtitle choice, once per
   // title, after the file's track table is known; a manual pick before that cancels it.
@@ -180,6 +241,7 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, _nav
 
   function onTracks(): void {
     const list = ctl.tracks();
+    subtitles.syncTracks(list);
     if (list.length && ctl.tracksFinal()) {
       const prefs = d.trackPrefs ? d.trackPrefs.get() : { audio: '', text: '' };
       if (!audioApplied) {
@@ -191,18 +253,19 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, _nav
         // Subtitles stay off unless a subtitle language was chosen before.
         textApplied = true;
         const x = preferredText(list, prefs);
-        if (x) { ctl.selectTrack('text', x.id); }
+        if (x) { subtitles.select(embeddedKey(x.id), list); }
       }
     }
-    sheet.update(ctl.tracks());
+    refreshSheet();
   }
 
   function render(s: VodState): void {
-    renderSubs(s.subtitle);
+    subtitles.position(s.positionMs, s.phase === 'playing');
+    renderSubs(subtitles.text(s.subtitle));
     if (!s.seekable && seekableShown) {
       // TV test (Stage 7B.2): some providers' streams cannot be seeked by AVPlay. Say so once.
       seekableShown = false;
-      if (s.startFailed) { notice(t('vod.resumeFailedTitle'), t('vod.resumeFailedText')); } else { notice(t('vod.noSeekTitle'), t('vod.noSeekText')); }
+      if (s.startFailed && !s.noSeekIndex) { notice(t('vod.resumeFailedTitle'), t('vod.resumeFailedText')); } else { noSeekNotice(s); }
     }
     if (s.tracksRev !== tracksRev) {
       tracksRev = s.tracksRev;
@@ -314,10 +377,15 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, _nav
     if (toastTimer !== null) { d.clearTimer(toastTimer); toastTimer = null; }
   }
 
+  /** 2026-12-01: the reason when known (the file has no seek index), else the provider-stream text. */
+  function noSeekNotice(s: VodState): void {
+    notice(t('vod.noSeekTitle'), t(s.noSeekIndex ? 'vod.noSeekIndexText' : 'vod.noSeekText'));
+  }
+
   function seekBy(delta: number): void {
     const s = ctl.state();
     if (!s.seekable) {
-      notice(t('vod.noSeekTitle'), t('vod.noSeekText'));
+      noSeekNotice(s);
       showBar(true);
       return;
     }
@@ -329,7 +397,7 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, _nav
   function scrubBy(delta: number): void {
     const s = ctl.state();
     if (!s.seekable) {
-      notice(t('vod.noSeekTitle'), t('vod.noSeekText'));
+      noSeekNotice(s);
       showBar(true);
       return;
     }
@@ -403,6 +471,12 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, _nav
     nextEp = null;
     audioApplied = false;
     textApplied = false;
+    subtitles.reset();
+    online.reset();
+    // S3: the online search follows the episode (same series id, new season / episode).
+    if (p.subs && p.subs.kind === 'episode') {
+      p.subs = { kind: 'episode', tmdbId: p.subs.tmdbId, title: p.subs.title, year: p.subs.year, season: e.season, episode: e.episode };
+    }
     ticks = 0;
     ctl.play(e.streamRef, part ? part.pos : 0);
     showBar(false);
@@ -456,13 +530,17 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, _nav
         if (r === 'close') {
           sheet.close();
           showBar(true);
+        } else if (r && online.activate(r.key)) {
+          // S3: search / download rows; the preference is set once a download is on screen.
+          refreshSheet();
         } else if (r) {
-          ctl.selectTrack(r.kind, r.id);
+          // Subtitles go through the subtitle service (S2): it turns the other source off first.
+          if (r.kind === 'audio') { ctl.selectTrack('audio', r.id); } else { subtitles.select(r.key, ctl.tracks()); }
           if (r.kind === 'audio') { audioApplied = true; } else { textApplied = true; }
           if (d.trackPrefs) {
-            if (r.kind === 'audio') { d.trackPrefs.set({ audio: r.language }); } else { d.trackPrefs.set({ text: r.id < 0 ? '' : r.language }); }
+            if (r.kind === 'audio') { d.trackPrefs.set({ audio: r.language }); } else { d.trackPrefs.set({ text: r.key === OFF_KEY ? '' : r.language }); }
           }
-          sheet.update(ctl.tracks());
+          refreshSheet();
         }
         return true;
       }
@@ -471,7 +549,7 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, _nav
           if (phase === 'error') {
             ctl.retry();
           } else if (zone === 'buttons') {
-            if (btn === 0) { seekBy(-10000); } else if (btn === 2) { seekBy(10000); } else if (btn === 3) { sheet.open(ctl.tracks()); } else { ctl.togglePause(); }
+            if (btn === 0) { seekBy(-10000); } else if (btn === 2) { seekBy(10000); } else if (btn === 3) { const cur = ctl.tracks(); sheet.open(cur, subtitles.options(cur), onlineList()); } else { ctl.togglePause(); }
           } else if (scrubbing) {
             // Jump to the cursor.
             const to = scrubMs;
@@ -555,8 +633,12 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, _nav
       if (toastTimer !== null) { d.clearTimer(toastTimer); }
       if (offState) { offState(); }
       if (offLife) { offLife(); }
+      online.destroy();
+      subtitles.destroy();
       ctl.destroy();
     },
-    controller: function () { return ctl; }
+    controller: function () { return ctl; },
+    /** S2: the subtitle service of this player (S3 adds external subtitles through it). */
+    subtitles: function () { return subtitles; }
   };
 }

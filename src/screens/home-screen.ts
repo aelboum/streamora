@@ -252,6 +252,8 @@ export function createHomeScreen(d: HomeDeps, nav: Router): Screen {
       playlistId: pid, ref: e.ref, title: e.title + (e.sub ? ' · ' + e.sub : ''), startMs: e.pos,
       progress: { key: e.key, section: e.section, title: e.title, sub: e.sub, poster: e.poster, item: e.item }
     };
+    // S3: a movie resumed from here can still search online subtitles by title and year.
+    if (e.section === 'movie' && e.item) { pp.subs = { kind: 'movie', tmdbId: null, title: e.item.name, year: e.item.year || null }; }
     nav.push('vod-player', pp as unknown as Record<string, unknown>);
   }
 

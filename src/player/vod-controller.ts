@@ -11,6 +11,7 @@ import type { PlaybackSource, StreamRef } from '../models/content.ts';
 import type { EngineEvent, MediaTrack, PlaybackEngine } from './engine.ts';
 import type { Logger } from '../utils/log.ts';
 import type { ProbeTrack } from './media-probe.ts';
+import type { Fingerprint } from '../subtitles/moviehash.ts';
 import { mergeProbe } from './track-info.ts';
 
 export type VodPhase = 'idle' | 'loading' | 'buffering' | 'playing' | 'paused' | 'ended' | 'error';
@@ -32,6 +33,11 @@ export interface VodState {
   seekable: boolean;
   /** Stage 7B.2: the start position (resume) could not be applied; playback began at 0. */
   startFailed: boolean;
+  /**
+   * 2026-12-01: the file's own track table says it has no seek index (MKV without Cues), so seeking
+   * is off from the start instead of after a seek that never answers. Absent / false = not known.
+   */
+  noSeekIndex?: boolean;
 }
 
 export interface VodControllerOptions {
@@ -46,7 +52,9 @@ export interface VodControllerOptions {
    * Stage 7E: reads the track table from the file (media-probe.ts) once the picture is shown, for
    * real languages, codecs, channels and bitrates. Optional (tests, platforms without it).
    */
-  probe?: (src: PlaybackSource) => Promise<{ tracks: ProbeTrack[]; requests: number } | null>;
+  probe?: (src: PlaybackSource) => Promise<{ tracks: ProbeTrack[]; requests: number; seekIndex?: boolean | null } | null>;
+  /** build 2: the file fingerprint (movie hash) of the opened source, for exact subtitle matches. */
+  fingerprint?: (src: PlaybackSource) => Promise<Fingerprint | null>;
 }
 
 export interface VodController {
@@ -66,6 +74,8 @@ export interface VodController {
   /** Stage 7E: true once the file's track table was read (or cannot be): languages / quality are final. */
   tracksFinal(): boolean;
   selectTrack(kind: 'audio' | 'text', id: number): void;
+  /** build 2: fingerprint of the playing file, read once per title on request; null when not readable. */
+  fingerprint(): Promise<Fingerprint | null>;
   state(): VodState;
   onChange(cb: (s: VodState) => void): () => void;
   destroy(): void;
@@ -89,6 +99,8 @@ export function createVodController(o: VodControllerOptions): VodController {
   let opened: PlaybackSource | null = null;
   let probed: ProbeTrack[] | null = null;
   let probeDone = false;
+  // build 2: fingerprint of the opened file, asked once per load (never logged: it is read from the stream).
+  let fpJob: Promise<Fingerprint | null> | null = null;
   // Seeks from the remote are coalesced: the target shown at once, one engine seek after the keys settle.
   let seekTimer: unknown = null;
   let pendingSeek = -1;
@@ -99,7 +111,7 @@ export function createVodController(o: VodControllerOptions): VodController {
   }
 
   function emit(): void {
-    const snap: VodState = { phase: s.phase, error: s.error, bufferPercent: s.bufferPercent, positionMs: s.positionMs, durationMs: s.durationMs, startupMs: s.startupMs, subtitle: s.subtitle, tracksRev: s.tracksRev, seekable: s.seekable, startFailed: s.startFailed };
+    const snap: VodState = { phase: s.phase, error: s.error, bufferPercent: s.bufferPercent, positionMs: s.positionMs, durationMs: s.durationMs, startupMs: s.startupMs, subtitle: s.subtitle, tracksRev: s.tracksRev, seekable: s.seekable, startFailed: s.startFailed, noSeekIndex: !!s.noSeekIndex };
     const l = listeners.slice();
     for (let i = 0; i < l.length; i++) {
       try { l[i](snap); } catch (e) { /* a listener failure never breaks playback */ }
@@ -181,7 +193,14 @@ export function createVodController(o: VodControllerOptions): VodController {
       let a = 0;
       let x = 0;
       for (let i = 0; i < r.tracks.length; i++) { if (r.tracks[i].kind === 'audio') { a++; } else if (r.tracks[i].kind === 'text') { x++; } }
-      o.log.info('vod: track table read', { audio: a, text: x, requests: r.requests, ms: o.now() - t0 });
+      o.log.info('vod: track table read', { audio: a, text: x, requests: r.requests, ms: o.now() - t0, seekIndex: r.seekIndex === undefined ? null : r.seekIndex });
+      if (r.seekIndex === false) {
+        // No seek index in the file: AVPlay never answers a seek or a start position in such a file
+        // (TV, 2026-12-01). Seeking is switched off now, with the reason, instead of after a dead seek.
+        clearSeek();
+        set({ tracksRev: s.tracksRev + 1, seekable: false, noSeekIndex: true });
+        return;
+      }
       set({ tracksRev: s.tracksRev + 1 });
     }, function () {
       // The engine's own track list stays in use.
@@ -207,8 +226,9 @@ export function createVodController(o: VodControllerOptions): VodController {
     opened = null;
     probed = null;
     probeDone = false;
+    fpJob = null;
     started = o.now();
-    set({ phase: 'loading', error: null, bufferPercent: 0, positionMs: 0, durationMs: 0, subtitle: '', seekable: true, startFailed: false });
+    set({ phase: 'loading', error: null, bufferPercent: 0, positionMs: 0, durationMs: 0, subtitle: '', seekable: true, startFailed: false, noSeekIndex: false });
     watchdog = o.setTimer(function () {
       watchdog = null;
       fail('timeout', my);
@@ -237,6 +257,15 @@ export function createVodController(o: VodControllerOptions): VodController {
       return mergeProbe(e.tracks(), probed);
     },
     tracksFinal: function () { return probeDone; },
+    fingerprint: function () {
+      const src = opened;
+      if (!o.fingerprint || !src) { return Promise.resolve(null); }
+      if (!fpJob) {
+        const my = gen;
+        fpJob = o.fingerprint(src).then(function (f) { return my === gen ? f : null; }, function () { return null; });
+      }
+      return fpJob;
+    },
     selectTrack: function (kind, id) {
       const e = o.engine;
       if (e && e.selectTrack) { e.selectTrack(kind, id); }

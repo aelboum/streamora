@@ -179,6 +179,8 @@ export interface MediaDetails {
   durationSec: number | null;
   poster: string;
   backdrop: string;
+  /** S3: TMDB id stated by the provider (public identifier for the subtitle search); absent = unknown. */
+  tmdbId?: number | null;
 }
 
 export interface Episode {

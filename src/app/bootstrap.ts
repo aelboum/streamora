@@ -89,6 +89,9 @@ import { createVodService } from '../services/vod-service.ts';
 import type { VodService } from '../services/vod-service.ts';
 import { registerVodScreens } from '../screens/vod-screens.ts';
 import { probeSource } from '../player/media-probe.ts';
+import { createOpenSubtitlesProvider, installId } from '../subtitles/opensubtitles.ts';
+import { fingerprintSource } from '../subtitles/moviehash.ts';
+import { AI_PAIRING_URL } from '../ai/ai-config.ts';
 import { createHomeScreen } from '../screens/home-screen.ts';
 import { createSearchScreen } from '../screens/search-screen.ts';
 import { createSettingsScreen } from '../screens/settings-screen.ts';
@@ -605,7 +608,13 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
       lifecycle: ctx.lifecycle, engine: ctx.engine, openText: textOpener(preferIme), openLiveText: liveText,
       now: now, setTimer: tm.setTimer, clearTimer: tm.clearTimer, log: ctx.log, prepareTimeoutMs: ctx.config.player.prepareTimeoutMs,
       // Stage 7E: real track languages / codecs / bitrates from the file (a few small range requests).
-      probe: function (src) { return probeSource(ctx.platform.xhrFactory, src, 8000); }
+      probe: function (src) { return probeSource(ctx.platform.xhrFactory, src, 8000); },
+      // build 2: file fingerprint (two 64 KB range reads, only when an online search asks for it).
+      fingerprint: function (src) { return fingerprintSource(ctx.platform.xhrFactory, src, 8000); },
+      // S3: OpenSubtitles through the relay Worker (the key stays there; the TV sends public ids only).
+      subtitleProviders: [createOpenSubtitlesProvider({
+        http: ctx.http, base: AI_PAIRING_URL, now: now, installId: function () { return installId(ctx.kv); }
+      })]
     });
   }
   if (ctx.playlists) {

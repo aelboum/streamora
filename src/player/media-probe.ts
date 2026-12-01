@@ -39,6 +39,13 @@ export interface ProbeResult {
   tracks: ProbeTrack[];
   /** HTTP range requests made. */
   requests: number;
+  /**
+   * 2026-12-01: whether the file has a seek index. MKV only: true = Cues found (listed in the SeekHead
+   * and present there, or met on the way); false = a SeekHead lists no Cues, or the listed Cues are
+   * not there (AVPlay then cannot seek or resume: TV, "The Secret Agent"); null = unknown (no SeekHead,
+   * an unreadable position, MP4). Absent = unknown.
+   */
+  seekIndex?: boolean | null;
 }
 
 /** Reads bytes [start, end] (inclusive) as a binary string; null on failure. total = file size or −1. */
@@ -535,7 +542,7 @@ function readElement(r: Reader, off: number): Promise<{ e: Ebml; payload: string
   });
 }
 
-function probeMkv(r: Reader): Promise<ProbeTrack[] | null> {
+function probeMkv(r: Reader, index?: { value: boolean | null }): Promise<ProbeTrack[] | null> {
   return r.get(0, 64).then(function (head) {
     if (!head) { return null; }
     const ebml = ebmlAt(head, 0, 0);
@@ -547,6 +554,10 @@ function probeMkv(r: Reader): Promise<ProbeTrack[] | null> {
       let tracksAt = -1;
       let tagsAt = -1;
       let n = 0;
+      // Seek index: a SeekHead was read; where it lists the Cues (−1 = not listed); Cues met on the way.
+      let seekHead = false;
+      let cuesAt = -1;
+      let cuesSeen = false;
       // Walk the top-level children until Tracks or the first Cluster; remember SeekHead targets.
       function walk(off: number): Promise<void> {
         if (n++ >= 24 || tracksAt >= 0) { return Promise.resolve(); }
@@ -554,9 +565,11 @@ function probeMkv(r: Reader): Promise<ProbeTrack[] | null> {
           const e = h ? ebmlAt(h, 0, off) : null;
           if (!e || e.size < 0) { return undefined; }
           if (e.id === 0x1654ae6b) { tracksAt = off; return undefined; }
+          if (e.id === 0x1c53bb6b) { cuesSeen = true; }
           if (e.id === 0x1f43b675) { return undefined; }
           if (e.id === 0x114d9b74 && e.size < 65536) {
             return r.get(e.data, e.size).then(function (p) {
+              if (p) { seekHead = true; }
               eachChild(p || '', 64, function (sk, sb) {
                 if (sk.id !== 0x4dbb) { return; }
                 let sid = 0;
@@ -567,6 +580,7 @@ function probeMkv(r: Reader): Promise<ProbeTrack[] | null> {
                 });
                 if (sid === 0x1654ae6b && pos >= 0 && tracksAt < 0) { tracksAt = segData + pos; }
                 if (sid === 0x1254c367 && pos >= 0) { tagsAt = segData + pos; }
+                if (sid === 0x1c53bb6b && pos >= 0) { cuesAt = segData + pos; }
               });
               return tracksAt >= 0 ? undefined : walk(e.end);
             });
@@ -574,7 +588,19 @@ function probeMkv(r: Reader): Promise<ProbeTrack[] | null> {
           return walk(e.end);
         });
       }
-      return walk(segData).then(function (): Promise<ProbeTrack[] | null> | null {
+      /** Settles index.value, verified at the listed position (one 16-byte read); never guessed. */
+      function checkIndex(): Promise<void> {
+        if (!index) { return Promise.resolve(); }
+        if (cuesSeen) { index.value = true; return Promise.resolve(); }
+        if (!seekHead) { index.value = null; return Promise.resolve(); }
+        if (cuesAt < 0) { index.value = false; return Promise.resolve(); }
+        return r.get(cuesAt, 16).then(function (h) {
+          const e = h ? ebmlAt(h, 0, cuesAt) : null;
+          // An unreadable position stays unknown; another element there means the Cues are missing.
+          index.value = !h ? null : !!(e && e.id === 0x1c53bb6b);
+        }, function () { index.value = null; });
+      }
+      return walk(segData).then(checkIndex).then(function (): Promise<ProbeTrack[] | null> | null {
         if (tracksAt < 0) { return null; }
         return readElement(r, tracksAt).then(function (tr): Promise<ProbeTrack[] | null> | ProbeTrack[] | null {
           if (!tr || tr.e.id !== 0x1654ae6b) { return null; }
@@ -599,7 +625,8 @@ export function probeWith(readRange: RangeFetch): Promise<ProbeResult | null> {
   return r.get(0, 12).then(function (head): Promise<ProbeResult | null> | null {
     if (!head || head.length < 8) { return null; }
     if (u32(head, 0) === 0x1a45dfa3) {
-      return probeMkv(r).then(function (t): ProbeResult | null { return t ? { container: 'mkv', tracks: t, requests: r.requests() } : null; });
+      const index: { value: boolean | null } = { value: null };
+      return probeMkv(r, index).then(function (t): ProbeResult | null { return t ? { container: 'mkv', tracks: t, requests: r.requests(), seekIndex: index.value } : null; });
     }
     const box = fourcc(head, 4);
     if (box === 'ftyp' || box === 'moov' || box === 'free' || box === 'mdat' || box === 'wide' || box === 'skip') {

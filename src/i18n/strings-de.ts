@@ -631,6 +631,7 @@ export const DE: Record<string, string> = {
   "vod.subsUncertain": "Der richtige Untertitel ließ sich nicht prüfen · bitte auswählen",
   "vod.subsShowAll": "Alle {n} Untertitel anzeigen",
   "vod.subsShowLess": "Nur die beste Übereinstimmung anzeigen",
+  "vod.subsLast": "Zuletzt gewählt: {s}",
   "vod.subsEarlier": "Untertitel früher · jetzt {s}",
   "vod.subsLater": "Untertitel später · jetzt {s}",
   "vod.subsUnavailable": "Online-Untertitel nicht verfügbar",

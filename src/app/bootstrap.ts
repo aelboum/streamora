@@ -91,6 +91,7 @@ import { registerVodScreens } from '../screens/vod-screens.ts';
 import { probeSource } from '../player/media-probe.ts';
 import { createOpenSubtitlesProvider, installId } from '../subtitles/opensubtitles.ts';
 import { fingerprintSource } from '../subtitles/moviehash.ts';
+import { createChoiceStore } from '../subtitles/memory.ts';
 import { AI_PAIRING_URL } from '../ai/ai-config.ts';
 import { createHomeScreen } from '../screens/home-screen.ts';
 import { createSearchScreen } from '../screens/search-screen.ts';
@@ -612,6 +613,7 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
       // build 2: file fingerprint (two 64 KB range reads, only when an online search asks for it).
       fingerprint: function (src) { return fingerprintSource(ctx.platform.xhrFactory, src, 8000); },
       // S3: OpenSubtitles through the relay Worker (the key stays there; the TV sends public ids only).
+      subtitleChoices: createChoiceStore(ctx.kv, now),
       subtitleProviders: [createOpenSubtitlesProvider({
         http: ctx.http, base: AI_PAIRING_URL, now: now, installId: function () { return installId(ctx.kv); }
       })]

@@ -29,6 +29,7 @@ import { autoAudio } from '../player/track-info.ts';
 import { createTrackSheet } from './track-sheet.ts';
 import { OFF_KEY, createSubtitleService, embeddedKey } from '../subtitles/service.ts';
 import type { SubtitleService } from '../subtitles/service.ts';
+import type { ChoiceStore } from '../subtitles/memory.ts';
 import type { SubtitleProvider } from '../subtitles/types.ts';
 import { createOnlineSubtitles, preferenceAfterPick, searchLanguages } from '../subtitles/online.ts';
 import { OPENSUBTITLES_ID, OPENSUBTITLES_NAME } from '../subtitles/opensubtitles.ts';
@@ -57,6 +58,8 @@ export interface VodPlayerDeps {
   subtitleProviders?: SubtitleProvider[];
   /** Diagnosis of online subtitle searches (public metadata only). Absent: nothing logged. */
   subtitleLog?: (summary: Record<string, unknown>) => void;
+  /** 2026-12-01 (S6 part): remembered online subtitle choice per title (no subtitle text). */
+  subtitleChoices?: ChoiceStore | null;
 }
 
 /** Cue text from the engine may carry markup (<i>, <font …>): draw plain lines only. */
@@ -179,8 +182,14 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, _nav
     // 2026-12-01: what is known about the video for ranking. The catalogue name may carry a quality
     // tag ("4K", "FHD"); the frame rate and picture height are not reported by the players yet.
     video: function () { return { name: p.title, fps: null, height: null }; },
-    report: d.subtitleLog
+    report: d.subtitleLog,
+    // The choice made for this title before, and remembering a new choice and its timing shift.
+    remembered: function () { return d.subtitleChoices ? d.subtitleChoices.get(choiceKey()) : null; },
+    onPicked: function (c) { if (d.subtitleChoices) { d.subtitleChoices.set(choiceKey(), c); } },
+    onTiming: function (offsetMs) { if (d.subtitleChoices) { d.subtitleChoices.setOffset(choiceKey(), offsetMs); } }
   });
+  /** The title the subtitle choice is remembered for (playlist + progress key: movie or episode). */
+  function choiceKey(): string { return p.progress ? p.playlistId + '|' + p.progress.key : ''; }
   function onlineList(): SheetAction[] {
     return online.available() ? onlineRows(t, online.state(), nowFn(), function (id) { return id === OPENSUBTITLES_ID ? OPENSUBTITLES_NAME : id; }, subtitles.externalTiming()) : [];
   }
@@ -536,6 +545,8 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, _nav
         } else if (r) {
           // Subtitles go through the subtitle service (S2): it turns the other source off first.
           if (r.kind === 'audio') { ctl.selectTrack('audio', r.id); } else { subtitles.select(r.key, ctl.tracks()); }
+          // A subtitle from the file or Off for this title: the remembered online choice is dropped.
+          if (r.kind === 'text' && d.subtitleChoices && r.key.indexOf('ext:') !== 0) { d.subtitleChoices.forget(choiceKey()); }
           if (r.kind === 'audio') { audioApplied = true; } else { textApplied = true; }
           if (d.trackPrefs) {
             if (r.kind === 'audio') { d.trackPrefs.set({ audio: r.language }); } else { d.trackPrefs.set({ text: r.key === OFF_KEY ? '' : r.language }); }

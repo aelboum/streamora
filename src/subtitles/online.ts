@@ -15,6 +15,8 @@
 import type { MediaTrack } from '../player/engine.ts';
 import type { ProviderError, SubtitleCandidate, SubtitleProvider, SubtitleQuery } from './types.ts';
 import type { Fingerprint } from './moviehash.ts';
+import type { RememberedChoice } from './memory.ts';
+import { candidateOf } from './memory.ts';
 import type { SubtitleService } from './service.ts';
 import type { OnlineTitle } from './opensubtitles.ts';
 import { onlineQuery } from './opensubtitles.ts';
@@ -110,6 +112,8 @@ export interface OnlineState {
   bestKey?: string;
   /** The viewer asked to see every candidate. */
   showAll?: boolean;
+  /** 2026-12-01: the subtitle chosen for this title before, offered on top (null: none, or on screen). */
+  last?: SubtitleCandidate | null;
 }
 
 /** How well a candidate is known to fit the playing file. Only 'verified' is ever called exact. */
@@ -126,13 +130,15 @@ export interface VideoInfo {
 
 /**
  * verified: made for this exact file (fingerprint match, film agrees).
- * reliable: the right film or episode by its TMDB identity (and S/E), a full subtitle (not forced-
- *   only), not machine translated, and no stated frame rate that conflicts with the video.
- * uncertain: anything else (title-only match, film not stated, AI translation, forced-only, fps conflict).
+ * reliable: the right film or episode by its TMDB identity (and S/E) or the exact title and year, a
+ *   full subtitle (not forced-only), and no stated frame rate that conflicts with the video. An AI- or
+ *   machine-translated subtitle can be reliable too (owner, 2026-12-01, "The Snare": the AI Dutch one
+ *   fit well; the viewer's language weighs more): it is labelled as such and ranks below a human one.
+ * uncertain: anything else (title-only match, film not stated, forced-only, fps conflict).
  */
 export function matchLevel(c: SubtitleCandidate, v: VideoInfo | null): MatchLevel {
   if (c.hashMatch) { return 'verified'; }
-  if ((c.identity === 'id' || c.identity === 'title-exact') && !c.aiTranslated && !c.forced && fpsFit(c, v) >= 0) { return 'reliable'; }
+  if ((c.identity === 'id' || c.identity === 'title-exact') && !c.forced && fpsFit(c, v) >= 0) { return 'reliable'; }
   return 'uncertain';
 }
 
@@ -267,7 +273,16 @@ export interface OnlineDeps {
    * candidate got its match level. Public metadata only: no URL, key, fingerprint or subtitle text.
    */
   report?: (summary: Record<string, unknown>) => void;
+  /** 2026-12-01 (S6 part): the subtitle chosen for this title before (no text), or null. */
+  remembered?: () => RememberedChoice | null;
+  /** An online subtitle was put on screen (remember the choice). */
+  onPicked?: (c: SubtitleCandidate) => void;
+  /** The viewer moved the online subtitle earlier / later (remember the shift). */
+  onTiming?: (offsetMs: number) => void;
 }
+
+/** Menu key of the "last chosen" row. */
+export const LAST_KEY = 'act:last';
 
 /** The search waits at most this long for the fingerprint, then searches without it. */
 export const FINGERPRINT_WAIT_MS = 10000;
@@ -398,9 +413,9 @@ export function createOnlineSubtitles(d: OnlineDeps): OnlineSubtitles {
     });
   }
 
-  function pick(c: SubtitleCandidate): void {
+  function pick(c: SubtitleCandidate, offsetMs?: number): void {
     const ck = candidateKey(c);
-    if (done[ck]) { d.service.select(done[ck], d.tracks()); d.onSelected(c.language); changed(); return; }
+    if (done[ck]) { d.service.select(done[ck], d.tracks()); d.onSelected(c.language); if (d.onPicked) { d.onPicked(c); } changed(); return; }
     // One download at a time; nothing while the provider is blocked.
     if (st.busyKey) { return; }
     // Allowance used up or rate-limited: nothing is sent; the row says why and until when.
@@ -426,10 +441,12 @@ export function createOnlineSubtitles(d: OnlineDeps): OnlineSubtitles {
       if (!parsed.ok || !parsed.cues.length) { st.failedKey = ck; st.failed = { kind: 'invalid', message: parsed.error || 'no-cues' }; changed(); return; }
       const rate = suggestRate(parsed.cues, d.durationMs(), c.fps);
       const xk = externalKey(c);
+      // A remembered choice comes back with the viewer's own timing shift.
+      const off = typeof offsetMs === 'number' ? offsetMs : 0;
       d.service.addExternal({
         key: xk, provider: d.providerName(c.provider), language: c.language, format: parsed.format || r.format, forced: c.forced,
         hearingImpaired: c.hearingImpaired, name: c.releaseName, track: buildTrack(parsed.cues),
-        timing: rate.reason ? { offsetMs: 0, rate: rate.rate } : undefined
+        timing: rate.reason || off ? { offsetMs: off, rate: rate.reason ? rate.rate : 1 } : undefined
       });
       done[ck] = xk;
       const keep: SubtitleCandidate[] = [];
@@ -440,8 +457,20 @@ export function createOnlineSubtitles(d: OnlineDeps): OnlineSubtitles {
       if (st.bestKey === ck) { st.bestKey = ''; }
       d.service.select(xk, d.tracks());
       d.onSelected(c.language);
+      if (d.onPicked) { d.onPicked(c); }
+      if (off && d.onTiming) { d.onTiming(off); }
       changed();
     });
+  }
+
+  /** The remembered choice when it is not on screen already. */
+  function lastChoice(): { c: SubtitleCandidate; offsetMs: number } | null {
+    const r = d.remembered ? d.remembered() : null;
+    if (!r) { return null; }
+    const c = candidateOf(r);
+    const a = d.service.active(d.tracks());
+    if (done[candidateKey(c)] && a.key === done[candidateKey(c)]) { return null; }
+    return { c: c, offsetMs: r.offsetMs };
   }
 
   return {
@@ -452,7 +481,7 @@ export function createOnlineSubtitles(d: OnlineDeps): OnlineSubtitles {
     state: function () {
       return {
         phase: st.phase, candidates: st.candidates.slice(), busyKey: st.busyKey, error: st.error, failedKey: st.failedKey, failed: st.failed,
-        mode: st.mode || 'list', bestKey: st.bestKey || '', showAll: !!st.showAll
+        mode: st.mode || 'list', bestKey: st.bestKey || '', showAll: !!st.showAll, last: (function () { const l = lastChoice(); return l ? l.c : null; })()
       };
     },
     activate: function (key) {
@@ -464,7 +493,17 @@ export function createOnlineSubtitles(d: OnlineDeps): OnlineSubtitles {
       if (key === UNCERTAIN_KEY) { return true; }
       // Timing of the online subtitle on screen (no request, nothing stored).
       if (key === EARLIER_KEY || key === LATER_KEY) {
-        if (d.service.nudge(key === EARLIER_KEY ? -1 : 1)) { changed(); }
+        const tm = d.service.nudge(key === EARLIER_KEY ? -1 : 1);
+        if (tm) {
+          if (d.onTiming) { d.onTiming(tm.offsetMs); }
+          changed();
+        }
+        return true;
+      }
+      // The subtitle chosen before for this title: loaded without a search, with its saved shift.
+      if (key === LAST_KEY) {
+        const l = lastChoice();
+        if (l) { pick(l.c, l.offsetMs); }
         return true;
       }
       for (let i = 0; i < st.candidates.length; i++) {

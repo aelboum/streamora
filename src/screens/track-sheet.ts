@@ -15,7 +15,7 @@ import { clear, h } from '../utils/dom.ts';
 import type { SubtitleOption } from '../subtitles/service.ts';
 import { OFF_KEY, embeddedKey } from '../subtitles/service.ts';
 import type { OnlineState } from '../subtitles/online.ts';
-import { SEARCH_KEY, EARLIER_KEY, LATER_KEY, SHOW_ALL_KEY, UNCERTAIN_KEY, blockedUntil, candidateKey, visibleCandidates } from '../subtitles/online.ts';
+import { SEARCH_KEY, EARLIER_KEY, LATER_KEY, SHOW_ALL_KEY, UNCERTAIN_KEY, LAST_KEY, blockedUntil, candidateKey, visibleCandidates } from '../subtitles/online.ts';
 import type { Timing } from '../subtitles/timing.ts';
 import type { ProviderError, SubtitleCandidate } from '../subtitles/types.ts';
 
@@ -197,6 +197,13 @@ export function onlineRows(t: Translate, s: OnlineState, now: number, source: (p
     const shift = (o > 0 ? '+' : o < 0 ? '−' : '') + Math.abs(o).toFixed(1) + ' s';
     out.push({ key: EARLIER_KEY, label: t('vod.subsEarlier', { s: shift }), language: '' });
     out.push({ key: LATER_KEY, label: t('vod.subsLater', { s: shift }), language: '' });
+  }
+  // 2026-12-01: the subtitle chosen for this title before — one OK, no search (a normal download).
+  if (s.last) {
+    const lk = candidateKey(s.last);
+    let label = t('vod.subsLast', { s: candidateLabel(t, s.last, source(s.last.provider)) });
+    if (s.busyKey === lk) { label = t('vod.subsDownloading') + ' · ' + label; } else if (s.failedKey === lk && s.failed) { label = onlineProblem(t, s.failed, now) + ' · ' + label; }
+    out.push({ key: LAST_KEY, label: label, language: s.last.language });
   }
   out.push({ key: SEARCH_KEY, label: search, language: '' });
   // 2026-12-01: one result when the evidence is strong enough (the others behind "show all");

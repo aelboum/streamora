@@ -117,15 +117,15 @@ test('matching 2: FR preference — one search for fr,en; French ranked above En
 
 test('matching 4: English fallback when the preferred language has no reliable match', async () => {
   const s = setup([
-    row(1, 'nl', { feature_details: movie(603), ai_translated: true }),
+    row(1, 'nl', { feature_details: movie(603), foreign_parts_only: true, release: 'Forced.A' }),
     row(2, 'nl', { feature_details: movie(603), foreign_parts_only: true }),
-    row(3, 'nl', { feature_details: movie(603), machine_translated: true }),
+    row(3, 'nl', { feature_details: movie(603), foreign_parts_only: true, hearing_impaired: true, release: 'Forced.B' }),
     row(4, 'en', { feature_details: movie(603) })
   ]);
   s.on.activate(SEARCH_KEY);
   await settle();
   assert.equal(s.on.state().mode, 'single');
-  assert.equal(s.on.state().bestKey, 'act:c:opensubtitles:4', 'AI-translated, forced-only and machine-translated Dutch results are not reliable');
+  assert.equal(s.on.state().bestKey, 'act:c:opensubtitles:4', 'forced-only Dutch results (only the foreign parts) are not reliable');
   assert.match(s.rows()[1].label, /^English · Best match · Film \(2025\)/);
   s.on.activate(SHOW_ALL_KEY);
   assert.deepEqual(s.rows().slice(1, 5).map((r) => r.key.split(':').pop()).sort(), ['1', '2', '3', '4'], 'the Dutch alternatives stay selectable');
@@ -267,10 +267,11 @@ test('2026-12-01 regression: "The Snare" (no TMDB id from the IPTV provider) —
   await settle();
   const st = s.on.state();
   assert.equal(st.mode, 'single', 'no warning');
-  assert.equal(st.bestKey, 'act:c:opensubtitles:42', 'English best: the Dutch one is AI-translated');
-  assert.deepEqual(s.rows().map((r) => r.label), ['Search online subtitles', 'English · Best match · The Snare (2025) · Rel.42 · OpenSubtitles', 'Show all 2 subtitles']);
+  // Owner, 2026-12-01: the viewer's language weighs more; the AI-translated Dutch one fit well.
+  assert.equal(st.bestKey, 'act:c:opensubtitles:41', 'Dutch best, even though AI-translated (labelled as such)');
+  assert.deepEqual(s.rows().map((r) => r.label), ['Search online subtitles', 'Dutch · Best match · The Snare (2025) · AI translated · Rel.41 · OpenSubtitles', 'Show all 2 subtitles']);
   s.on.activate(SHOW_ALL_KEY);
-  assert.match(s.rows()[1].label, /^Dutch · The Snare \(2025\) · AI translated/);
+  assert.match(s.rows()[2].label, /^English · The Snare \(2025\)/, 'English stays an alternative');
   // Two films with that title in the answer (a namesake a year apart): uncertain again.
   const two = setup([
     row(51, 'nl', { feature_details: { feature_type: 'Movie', title: 'The Snare', year: 2025, tmdb_id: 1500001 } }),
@@ -285,4 +286,17 @@ test('2026-12-01 regression: "The Snare" (no TMDB id from the IPTV provider) —
   part.on.activate(SEARCH_KEY);
   await settle();
   assert.equal(part.on.state().mode, 'uncertain');
+});
+
+test('2026-12-01: within the preferred language a human translation ranks above an AI one; both above English', async () => {
+  const s = setup([
+    row(71, 'nl', { feature_details: movie(603), ai_translated: true, download_count: 5000 }),
+    row(72, 'nl', { feature_details: movie(603), download_count: 10 }),
+    row(73, 'en', { feature_details: movie(603), download_count: 9000, from_trusted: true })
+  ]);
+  s.on.activate(SEARCH_KEY);
+  await settle();
+  assert.equal(s.on.state().bestKey, 'act:c:opensubtitles:72');
+  s.on.activate(SHOW_ALL_KEY);
+  assert.deepEqual(s.rows().slice(1, 4).map((r) => r.key.split(':').pop()), ['72', '71', '73']);
 });

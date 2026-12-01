@@ -733,6 +733,7 @@ div.ss-details {
   text-align: center;
 }
 
+.ss-subs--high { bottom: 220px; }
 .ss-subs--raised { bottom: 330px; }
 
 .ss-subs__line {
@@ -747,6 +748,14 @@ div.ss-details {
   color: #FFFFFF;
   white-space: pre-wrap;
 }
+
+/* Settings > Playback: subtitle look (default = 44 px, white, dark box, low). */
+.ss-subs--s .ss-subs__line { font-size: 36px; line-height: 46px; }
+.ss-subs--l .ss-subs__line { font-size: 54px; line-height: 68px; }
+.ss-subs--xl .ss-subs__line { font-size: 64px; line-height: 80px; }
+.ss-subs--yellow .ss-subs__line { color: #FFE14D; }
+.ss-subs--shadow .ss-subs__line { background: transparent; text-shadow: 0 0 6px #000000, 2px 2px 3px #000000, -2px -2px 3px #000000; }
+.ss-subs--nobg .ss-subs__line { background: transparent; }
 
 
 /* ------------------------------------------------------------ Audio & subtitles side sheet */

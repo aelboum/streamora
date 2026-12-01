@@ -725,14 +725,15 @@ test('Audio & subtitles: sheet lists real tracks, picks apply and are remembered
   const sheet = env.layer().findAll('ss-tracks')[0];
   assert.doesNotMatch(sheet.className, /is-hidden/);
   const rows = () => env.layer().findAll('ss-tracks__row');
-  assert.deepEqual(rows().map((r) => r.findAll('ss-tracks__name')[0].textContent), ['English · 5.1', 'Dutch · Stereo', 'Off', 'Dutch']);
-  assert.deepEqual(rows().map((r) => /is-selected/.test(r.className)), [true, false, true, false]);
+  // The "Subtitle look" part (4 rows) comes last.
+  assert.deepEqual(rows().map((r) => r.findAll('ss-tracks__name')[0].textContent), ['English · 5.1', 'Dutch · Stereo', 'Off', 'Dutch', 'Size: Normal', 'Colour: White', 'Background: Dark box', 'Position: Bottom']);
+  assert.deepEqual(rows().map((r) => /is-selected/.test(r.className)), [true, false, true, false, false, false, false, false]);
   assert.match(rows()[0].className, /is-focused/, 'focus starts on the current audio track');
   env.press('down', 3);
   env.press('ok');
   assert.deepEqual(env.fe.calls.filter((c) => c.op === 'track').pop(), { op: 'track', kind: 'text', id: 3 });
   assert.equal(env.trackPrefs.get().text, 'nld', 'subtitle language remembered');
-  assert.deepEqual(rows().map((r) => /is-selected/.test(r.className)), [true, false, false, true]);
+  assert.deepEqual(rows().map((r) => /is-selected/.test(r.className)), [true, false, false, true, false, false, false, false]);
   env.press('up', 2);
   env.press('ok');
   assert.deepEqual(env.fe.calls.filter((c) => c.op === 'track').pop(), { op: 'track', kind: 'audio', id: 2 });
@@ -767,7 +768,7 @@ test('Audio & subtitles: sheet lists real tracks, picks apply and are remembered
   env.press('right', 2);
   env.press('ok');
   assert.match(env.layer().findAll('ss-tracks')[0].textContent, /no other audio or subtitle tracks/);
-  assert.equal(rows().length, 0);
+  assert.equal(rows().length, 4, 'only the 4 subtitle look rows');
   env.press('back');
   env.press('back');
   assert.equal(top(env), 'vod-details');
@@ -950,6 +951,8 @@ test('Settings: accounts, language, playback languages, clear history (confirmed
   env.press('ok', 2);
   assert.equal(env.trackPrefs.get().text, 'nld');
   assert.equal(value('subs'), 'Dutch');
+  // The subtitle look is set in the player's Audio & subtitles panel only (owner, 2026-12-01).
+  assert.equal(rowIds().some((id) => /^sub-/.test(id)), false);
   // Clear viewing history: asks first; Clear removes Continue watching.
   const item = { id: '5001', name: 'The Long Night (2019)', categoryId: '10', adult: false };
   env.progress.save(env.pl.id, { key: 'm:5001', section: 'movie', title: item.name, sub: '', poster: '', ref: { kind: 'xtream', type: 'movie', id: '5001', ext: 'mkv' }, item, pos: 600000, dur: 6000000, at: 0 });
@@ -1218,7 +1221,7 @@ test('Not seekable (TV finding): toast once, ±10 disabled, no further seeks; fa
   env.press('right', 2);
   env.press('ok');
   assert.doesNotMatch(env.layer().findAll('ss-tracks')[0].className, /is-hidden/);
-  assert.equal(env.layer().findAll('ss-tracks__row').length, 3, 'audio + Off + one subtitle track');
+  assert.equal(env.layer().findAll('ss-tracks__row').length, 7, 'audio + Off + one subtitle track + 4 subtitle look rows');
   env.press('back');
   env.press('left', 2);
   assert.match(btns[2].className, /is-disabled/);
@@ -1681,4 +1684,128 @@ test('Stage 14 Movies: Manage categories; hide and move; All, My List, sorting a
   env.press('ok'); // into the grid
   env.press('ok'); // City Lights
   await until(() => /Season One/.test(env.layer().textContent), 5000, 'seasons');
+});
+
+test('Episodes button (series only): back to the series page it came from, or a new series page on the episode being watched; subtitle look applied', async () => {
+  const env = await setup();
+  env.trackPrefs.setStyle({ size: 'xl', color: 'yellow', bg: 'none', pos: 'high' });
+  await openSection(env, 'Series');
+  env.press('ok'); // City Lights
+  await until(() => /Season One/.test(env.layer().textContent), 5000, 'seasons');
+  env.press('right');
+  env.press('down'); // Second
+  env.press('ok');
+  assert.equal(top(env), 'vod-player');
+  await sleep(10);
+  env.fe.prepared(); env.fe.picture();
+  env.fe.engine.timing = () => ({ positionMs: 600000, durationMs: 2640000 });
+  await sleep(1100); // one player tick reads the position (saved when leaving)
+  const buttons = () => env.layer().findAll('ss-vbar__button');
+  assert.equal(buttons().length, 5, 'series: Episodes button after Audio & subtitles');
+  env.fe.emit({ type: 'subtitle', text: 'Hello' });
+  const box = env.layer().findAll('ss-subs')[0];
+  assert.match(box.className, /ss-subs--xl/);
+  assert.match(box.className, /ss-subs--yellow/);
+  assert.match(box.className, /ss-subs--nobg/);
+  assert.match(box.className, /ss-subs--high/);
+  const stackBefore = env.router.stack().slice(0, -1);
+  env.press('down'); // buttons (play / pause)
+  env.press('right', 3); // Episodes
+  assert.match(buttons()[4].className, /is-focused/);
+  env.press('ok');
+  assert.deepEqual(env.router.stack(), stackBefore, 'back to the series page it came from');
+  assert.equal(top(env), 'vod-details');
+  // Opened elsewhere (as from Continue watching): the player is replaced by the series page on that episode.
+  const entry = env.progress.list(env.pl.id)[0];
+  assert.equal(entry && entry.key, 'e:9102', 'progress saved on leaving');
+  env.router.resetTo('home');
+  env.router.push('vod-player', { playlistId: env.pl.id, ref: entry.ref, title: entry.title, startMs: entry.pos, progress: { key: entry.key, section: entry.section, title: entry.title, sub: entry.sub, poster: entry.poster, item: entry.item } });
+  await sleep(10);
+  env.fe.prepared(); env.fe.picture();
+  env.press('down');
+  env.press('right', 3);
+  env.press('ok');
+  assert.deepEqual(env.router.stack(), ['home', 'vod-details']);
+  await until(() => /Season One/.test(env.layer().textContent), 5000, 'seasons');
+  const focusedEp = env.layer().findAll('ss-ep').filter((r) => /is-focused/.test(r.className)).map((r) => r.findAll('ss-ep__name')[0].textContent);
+  assert.deepEqual(focusedEp, ['2. Second'], 'the episode being watched has the focus');
+  // A movie has no Episodes button.
+  const env2 = await setup();
+  await openSection(env2, 'Movies');
+  env2.press('ok');
+  env2.press('ok'); // Play
+  await sleep(10);
+  assert.equal(top(env2), 'vod-player');
+  assert.equal(env2.layer().findAll('ss-vbar__button').length, 4);
+  env2.press('back'); // leave the player (its 1 s tick would keep the test process alive)
+});
+
+test('Subtitle look in the Audio & subtitles panel: OK changes it at once, saved for Settings; a sample line only while the panel is open', async () => {
+  const env = await setup();
+  await openSection(env, 'Movies');
+  env.press('ok');
+  env.press('ok'); // Play
+  await sleep(10);
+  env.fe.prepared(); env.fe.picture();
+  env.fe.setTracks([{ kind: 'audio', id: 1, language: 'eng', selected: true }]);
+  await sleep(5);
+  env.press('down'); // buttons
+  env.press('right', 2); // Audio & subtitles
+  env.press('ok');
+  const names = () => env.layer().findAll('ss-tracks__row').map((r) => r.findAll('ss-tracks__name')[0].textContent);
+  assert.ok(/Subtitle look/.test(env.layer().textContent), 'part heading');
+  assert.deepEqual(names().slice(-4), ['Size: Normal', 'Colour: White', 'Background: Dark box', 'Position: Bottom']);
+  const box = () => env.layer().findAll('ss-subs')[0];
+  const lines = () => env.layer().findAll('ss-subs__line').map((l) => l.textContent);
+  assert.deepEqual(lines(), [], 'no sample before a change');
+  const target = names().indexOf('Size: Normal');
+  for (let i = 0; i < target; i++) { env.press('down'); }
+  env.press('ok');
+  assert.match(box().className, /ss-subs--l\b/, 'applied at once');
+  assert.deepEqual(lines(), ['This is how subtitles look'], 'sample line while nothing is on screen');
+  assert.ok(names().indexOf('Size: Large') >= 0);
+  assert.equal(env.trackPrefs.style().size, 'l', 'saved (Settings shows it)');
+  env.press('down');
+  env.press('ok'); // Colour → Yellow
+  assert.match(box().className, /ss-subs--yellow/);
+  env.fe.emit({ type: 'subtitle', text: 'Real line' });
+  assert.deepEqual(lines(), ['Real line'], 'a real subtitle replaces the sample');
+  env.fe.emit({ type: 'subtitle', text: '' });
+  assert.deepEqual(lines(), ['This is how subtitles look']);
+  env.press('back'); // close the panel
+  assert.deepEqual(lines(), [], 'sample gone with the panel');
+  assert.match(box().className, /ss-subs--l\b/, 'the look stays');
+  env.press('back'); // leave the player
+});
+
+test('Lupin A: an episode resumed from Continue watching on Home knows its series (next episode offered at the end)', async () => {
+  const env = await setup();
+  await openSection(env, 'Series');
+  env.press('ok'); // City Lights
+  await until(() => /Season One/.test(env.layer().textContent), 5000, 'seasons');
+  env.press('right');
+  env.press('down'); // Second (S1 E2)
+  env.press('ok');
+  await sleep(10);
+  env.fe.prepared(); env.fe.picture();
+  env.fe.engine.timing = () => ({ positionMs: 600000, durationMs: 2640000 });
+  await sleep(1100); // one tick reads the position
+  env.press('back');
+  assert.equal(env.progress.list(env.pl.id)[0].key, 'e:9102');
+  env.router.resetTo('home');
+  await sleep(5);
+  assert.match(env.layer().findAll('ss-cont__item')[0].className, /is-focused/);
+  env.press('ok'); // resume from Continue watching
+  await until(() => top(env) === 'vod-player', 3000, 'player');
+  await sleep(10);
+  env.fe.prepared(); env.fe.picture();
+  env.fe.engine.timing = () => ({ positionMs: 2640000, durationMs: 2640000 });
+  env.fe.emit({ type: 'ended' });
+  await sleep(10);
+  const prompt = env.layer().findAll('ss-nextep')[0];
+  assert.doesNotMatch(prompt.className, /is-hidden/, 'the series is known: next episode offered');
+  assert.match(prompt.textContent, /S2 E1/);
+  env.press('right'); // Cancel
+  env.press('ok');
+  env.press('back');
 });

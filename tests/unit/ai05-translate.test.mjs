@@ -184,7 +184,9 @@ test('ai05: 503 "high demand" switches to the other free Flash-Lite model for th
   assert.equal(ai.calls[0].model, '');
   assert.equal(ai.calls[1].model, FALLBACK_MODEL);
   assert.deepEqual(linesOf(ai.calls[1].req).map((l) => l.i), linesOf(ai.calls[0].req).map((l) => l.i), 'same batch');
-  assert.equal(ai.calls[ai.calls.length - 1].model, FALLBACK_MODEL, 'stays on the fallback for this job');
+  // Speed B (2026-12-01, was "stays on the fallback for this job"): only that batch used the other model.
+  assert.ok(ai.calls.length >= 3, 'more than one batch');
+  assert.equal(ai.calls[2].model, '', 'the next batch goes to the first model again');
   // Torn last line (drive pulled out while appending): ignored, that batch is redone.
   const cues2 = makeCues(50, 'b');
   const base = baseName(sourceHash(cues2), 'nl');
@@ -451,4 +453,36 @@ test('ai05 player: without a USB drive the translate row asks first; only a seco
   assert.equal(ai.calls.length, 1, 'started after the second OK');
   key('back');
   screen.destroy();
+});
+
+test('ai05 speed A: cues that are still arriving are translated in full batches while reading goes on; the rest after the last cue', async () => {
+  const clock = createFakeClock(Date.UTC(2026, 11, 1, 12));
+  const drive = createMemoryExternalDrive();
+  const all = makeCues(300);
+  const fed = [];
+  let reading = true;
+  const ai = fakeAi();
+  const a = newJob(fed, ai, drive, clock, { hash: 'a'.repeat(32), alias: 'a'.repeat(32), more: () => reading, expected: () => 300 });
+  a.job.start();
+  for (let k = 0; k < 6; k++) { await flush(); }
+  assert.equal(a.job.state().total, 300, 'menu total = the cues expected');
+  for (let i = 0; i < 100; i++) { fed.push({ ...all[i] }); a.job.fed(); }
+  for (let k = 0; k < 6; k++) { await flush(); }
+  assert.equal(ai.calls.length, 0, 'fewer cues than a batch: waits');
+  for (let i = 100; i < 200; i++) { fed.push({ ...all[i] }); a.job.fed(); }
+  for (let k = 0; k < 6; k++) { await flush(); }
+  assert.equal(ai.calls.length, 1, 'a full batch is sent while reading goes on');
+  assert.deepEqual(linesOf(ai.calls[0].req).map((l) => l.i), Array.from({ length: 120 }, (_, i) => i));
+  for (let r = 0; r < 4; r++) { clock.advance(PACE_MS); for (let k = 0; k < 6; k++) { await flush(); } }
+  assert.equal(a.job.state().phase, 'running', 'not finished while cues still arrive');
+  for (let i = 200; i < 300; i++) { fed.push({ ...all[i] }); a.job.fed(); }
+  reading = false;
+  a.job.fed();
+  await settle(clock, a.job);
+  assert.equal(a.job.state().phase, 'done');
+  assert.equal(a.done[0].length, 300);
+  const sent = ai.calls.flatMap((c) => linesOf(c.req).map((l) => l.i));
+  assert.equal(sent.length, 300, 'every cue sent once');
+  assert.equal(new Set(sent).size, 300);
+  assert.equal(a.done[0][299], 'Regel é 299');
 });

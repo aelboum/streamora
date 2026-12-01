@@ -331,12 +331,15 @@ test('real start-up: Settings toggle (off by default, persists); with it off the
   assert.equal(a.app.router.overlay(), null, 'no "Resuming" message when the option is off');
   a.app.router.push('settings');
   const row = () => a.doc.body.findAll('ss-set__row').find((r) => r.attributes['data-row'] === 'resume-last');
+  // Move down until the row has the focus (the list scrolls).
+  for (let i = 0; i < 14 && !(row() && /is-focused/.test(row().className)); i++) { fp.press(40); }
   assert.ok(row(), 'the option is offered where Live TV can play');
   assert.match(row().textContent, /Play last channel on app startupOff/);
-  for (let i = 0; i < 10 && !/is-focused/.test(row().className); i++) { fp.press(40); }
   fp.press(13);
   assert.match(row().textContent, /On$/);
   const b = boot(); // a new app session on the same storage
   b.app.router.push('settings');
-  assert.match(b.doc.body.findAll('ss-set__row').find((r) => r.attributes['data-row'] === 'resume-last').textContent, /On$/, 'persists across restarts');
+  const rowB = () => b.doc.body.findAll('ss-set__row').find((r) => r.attributes['data-row'] === 'resume-last');
+  for (let i = 0; i < 14 && !rowB(); i++) { fp.press(40); }
+  assert.match(rowB().textContent, /On$/, 'persists across restarts');
 });

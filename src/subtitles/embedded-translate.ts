@@ -43,6 +43,8 @@ export function createEmbeddedTranslation(d: EmbeddedTranslationDeps): Translati
   const st: JobState = { phase: 'idle', done: 0, total: 0, reason: '', resumeAt: 0, usb: 'unknown', saved: false, reused: false };
   let job: TranslationJob | null = null;
   let gen = 0;
+  // Speed A: the job translates while the track is still being read (cues arrive in `fed`).
+  let reading = false;
 
   function log(msg: string, data?: Record<string, unknown>): void { if (d.log) { d.log(msg, data); } }
   function changed(): void { d.onChange(); }
@@ -102,9 +104,33 @@ export function createEmbeddedTranslation(d: EmbeddedTranslationDeps): Translati
         changed();
         const t0 = d.now();
         let last = 0;
+        // Speed A (needs the alias: the saved batches are kept under it while the source is incomplete).
+        const fed: Cue[] = [];
+        function startStream(language: string): void {
+          if (!live()) { return; }
+          const from = iso639_1(language) || iso639_1(d.language) || language;
+          reading = true;
+          job = createTranslationJob({
+            cues: fed, hash: alias, from: from, to: d.to, run: d.run, store: d.store, now: d.now,
+            setTimer: d.setTimer, clearTimer: d.clearTimer, log: d.log, onChange: d.onChange, alias: alias, name: d.name,
+            more: function () { return reading; },
+            expected: function () { return st.total; },
+            onDone: function (texts) {
+              const out: Cue[] = [];
+              for (let i = 0; i < fed.length; i++) { out.push({ startMs: fed[i].startMs, endMs: fed[i].endMs, text: texts[i] }); }
+              d.onDone(out, from);
+            }
+          });
+          job.start();
+        }
         return extractEmbedded({
           read: d.read, ordinal: d.ordinal, count: d.count, language: d.language, wait: wait,
           cancelled: function () { return !live(); },
+          onStart: alias ? function (language) { startStream(language); } : undefined,
+          onText: alias ? function (text) {
+            fed.push({ startMs: 0, endMs: 0, text: text });
+            if (job && job.fed) { job.fed(); }
+          } : undefined,
           progress: function (done, total) {
             st.done = done;
             st.total = total;
@@ -115,6 +141,9 @@ export function createEmbeddedTranslation(d: EmbeddedTranslationDeps): Translati
           if (!live()) { return; }
           if (!res.ok) {
             log('ai-translate: embedded not read', { reason: res.reason, ms: d.now() - t0 });
+            // A job that translated while reading stops; its saved batches are used on the next start.
+            if (job) { job.cancel(); job = null; }
+            reading = false;
             if (res.reason === 'cancelled') { return; }
             st.phase = res.reason === 'read' ? 'paused' : 'failed';
             st.reason = res.reason === 'read' ? 'network' : 'unusable';
@@ -123,6 +152,19 @@ export function createEmbeddedTranslation(d: EmbeddedTranslationDeps): Translati
           }
           log('ai-translate: embedded read', { cues: res.cues.length, ms: d.now() - t0 });
           const from = iso639_1(res.language) || iso639_1(d.language) || res.language;
+          if (job && reading) {
+            if (res.cues.length === fed.length) {
+              // The same cues in the same order: their final times (filled in at the end) are copied.
+              for (let i = 0; i < fed.length; i++) { fed[i].startMs = res.cues[i].startMs; fed[i].endMs = res.cues[i].endMs; }
+              reading = false;
+              if (job.fed) { job.fed(); }
+              return;
+            }
+            log('ai-translate: embedded stream mismatch', { read: res.cues.length, fed: fed.length });
+            job.cancel();
+            job = null;
+            reading = false;
+          }
           translate(res.cues, from, alias);
         });
       });
@@ -145,9 +187,26 @@ export function createEmbeddedTranslation(d: EmbeddedTranslationDeps): Translati
     },
     cancel: function () {
       gen++;
+      if (job && reading) {
+        // Reading stops too: the next start reads again (saved batches are not sent again).
+        job.cancel();
+        job = null;
+        reading = false;
+        st.phase = 'paused';
+        st.reason = '';
+        st.resumeAt = 0;
+        return;
+      }
       if (job) { job.cancel(); return; }
       if (st.phase === 'checking' || st.phase === 'extracting') { st.phase = 'paused'; st.reason = ''; st.resumeAt = 0; }
     },
-    state: function () { return job ? job.state() : st; }
+    state: function () {
+      // Until the first batch is translated the menu shows the reading progress.
+      if (job && reading) {
+        const js = job.state();
+        if (js.done === 0 && (js.phase === 'running' || js.phase === 'checking')) { return st; }
+      }
+      return job ? job.state() : st;
+    }
   };
 }

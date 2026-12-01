@@ -21,7 +21,7 @@ import type { MyList } from '../services/my-list.ts';
 import type { PlaybackSource } from '../models/content.ts';
 import type { ProbeResult } from '../player/media-probe.ts';
 import type { SubtitleProvider } from '../subtitles/types.ts';
-import type { SubtitleTranslateDeps } from './vod-player-screen.ts';
+import type { SubtitleTranslateDeps, VodPlayerDeps } from './vod-player-screen.ts';
 import type { ChoiceStore } from '../subtitles/memory.ts';
 import type { Fingerprint } from '../subtitles/moviehash.ts';
 
@@ -58,6 +58,8 @@ export interface VodScreenDeps {
   subtitleProviders?: SubtitleProvider[];
   /** 2026-12-01: remembered online subtitle choice per title. */
   subtitleChoices?: ChoiceStore | null;
+  /** Lupin B: downloaded online subtitles kept on the USB drive. */
+  subtitleCache?: VodPlayerDeps['subtitleCache'];
   /** AI-05: AI translation of the online subtitle on screen (absent = no translate row). */
   subtitleTranslate?: SubtitleTranslateDeps | null;
 }
@@ -80,6 +82,7 @@ export function registerVodScreens(router: Router, d: VodScreenDeps): void {
       doc: d.doc, t: d.t, lifecycle: d.lifecycle, setTimer: d.setTimer, clearTimer: d.clearTimer, now: d.now, progress: d.progress, trackPrefs: d.trackPrefs, subtitleProviders: d.subtitleProviders,
       subtitleLog: function (s) { d.log.child('subs').info('subs: search', s); },
       subtitleChoices: d.subtitleChoices,
+      subtitleCache: d.subtitleCache,
       subtitleTranslate: d.subtitleTranslate,
       createController: function (playlistId) {
         // Playback has priority: a running movie/series list update is stopped (previous list kept).

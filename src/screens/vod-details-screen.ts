@@ -237,8 +237,19 @@ export function createVodDetailsScreen(d: VodDetailsDeps, p: VodDetailsParams, n
       seasonList.refresh();
       focus.refresh('seasons');
       if (s.seasons.length) {
-        showSeason(0);
-        focus.focus('seasons', 0);
+        // Opened from the player (Episodes button): the season and episode being watched.
+        let si = 0;
+        let ei = -1;
+        for (let a = 0; p.episodeId && a < s.seasons.length && ei < 0; a++) {
+          const eps = s.seasons[a].episodes;
+          for (let b = 0; b < eps.length; b++) { if (eps[b].id === p.episodeId) { si = a; ei = b; break; } }
+        }
+        showSeason(si);
+        focus.focus('seasons', si);
+        if (ei >= 0) {
+          focus.focus('episodes', ei);
+          showEpisodePlot(ei);
+        }
       }
     });
   }

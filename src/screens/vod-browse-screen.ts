@@ -78,6 +78,8 @@ export interface VodDetailsParams {
   playlistId: string;
   section: VodSection;
   item: VodItem;
+  /** Series opened from the player: the episode being watched gets the focus (its season shown). */
+  episodeId?: string;
 }
 
 type CatKind = 'search' | 'find' | 'update' | 'all' | 'mylist' | 'manage' | 'sort' | 'cat';

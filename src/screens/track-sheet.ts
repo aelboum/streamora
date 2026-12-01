@@ -20,6 +20,24 @@ import type { Timing } from '../subtitles/timing.ts';
 import type { ProviderError, SubtitleCandidate } from '../subtitles/types.ts';
 import type { JobState } from '../subtitles/ai-translate.ts';
 import { TRANSLATE_KEY, AI_NOTE_KEY } from '../subtitles/ai-translate.ts';
+import type { SubStyle } from '../services/track-prefs.ts';
+
+/** Row keys of the "Subtitle look" part: OK steps to the next choice (shown at once in the player). */
+export const LOOK_PREFIX = 'look:';
+export const SIZE_KEYS: Record<SubStyle['size'], string> = { s: 'set.subSizeS', m: 'set.subSizeM', l: 'set.subSizeL', xl: 'set.subSizeXL' };
+export const COLOR_KEYS: Record<SubStyle['color'], string> = { white: 'set.subColorWhite', yellow: 'set.subColorYellow' };
+export const BG_KEYS: Record<SubStyle['bg'], string> = { box: 'set.subBgBox', shadow: 'set.subBgShadow', none: 'set.subBgNone' };
+export const POS_KEYS: Record<SubStyle['pos'], string> = { low: 'set.subPosLow', high: 'set.subPosHigh' };
+
+/** The four rows of the "Subtitle look" part ("Size: Large"), keys LOOK_PREFIX + size / color / bg / pos. */
+export function lookRows(t: Translate, s: SubStyle): SheetAction[] {
+  return [
+    { key: LOOK_PREFIX + 'size', label: t('vod.lookSize') + ': ' + t(SIZE_KEYS[s.size]), language: '' },
+    { key: LOOK_PREFIX + 'color', label: t('vod.lookColor') + ': ' + t(COLOR_KEYS[s.color]), language: '' },
+    { key: LOOK_PREFIX + 'bg', label: t('vod.lookBg') + ': ' + t(BG_KEYS[s.bg]), language: '' },
+    { key: LOOK_PREFIX + 'pos', label: t('vod.lookPos') + ': ' + t(POS_KEYS[s.pos]), language: '' }
+  ];
+}
 
 /** S3: a row of the "Online subtitles" part (search, a result). */
 export interface SheetAction { key: string; label: string; language: string }
@@ -42,10 +60,11 @@ export interface TrackSheet {
   /**
    * `subs`: the subtitle service's rows (S2); without it the subtitle rows come from `tracks`.
    * `online`: S3 rows of the "Online subtitles" part (none: the part is left out).
+   * `look`: rows of the "Subtitle look" part at the end (lookRows; none: left out).
    */
-  open(tracks: MediaTrack[], subs?: SubtitleOption[], online?: SheetAction[]): void;
+  open(tracks: MediaTrack[], subs?: SubtitleOption[], online?: SheetAction[], look?: SheetAction[]): void;
   /** Re-reads the list while open (selection changed); keeps the focused row. */
-  update(tracks: MediaTrack[], subs?: SubtitleOption[], online?: SheetAction[]): void;
+  update(tracks: MediaTrack[], subs?: SubtitleOption[], online?: SheetAction[], look?: SheetAction[]): void;
   close(): void;
   /** Returns the picked row on OK, 'close' on Back, null for other keys (consumed while open). */
   key(k: string): TrackRow | 'close' | null;
@@ -309,7 +328,7 @@ export function createTrackSheet(doc: Document, t: Translate): TrackSheet {
   let focus = 0;
   let open = false;
 
-  function build(tracks: MediaTrack[], given?: SubtitleOption[], online?: SheetAction[]): void {
+  function build(tracks: MediaTrack[], given?: SubtitleOption[], online?: SheetAction[], look?: SheetAction[]): void {
     clear(list);
     rows = [];
     els = [];
@@ -333,9 +352,15 @@ export function createTrackSheet(doc: Document, t: Translate): TrackSheet {
       list.appendChild(h(doc, 'div', { className: 'ss-tracks__head', text: t('vod.subsOnline') }));
       for (let i = 0; i < online.length; i++) { row({ kind: 'text', id: -1, language: online[i].language, key: online[i].key }, online[i].label, false); }
     }
+    function lookPart(): void {
+      if (!look || !look.length) { return; }
+      list.appendChild(h(doc, 'div', { className: 'ss-tracks__head', text: t('vod.subLook') }));
+      for (let i = 0; i < look.length; i++) { row({ kind: 'text', id: -1, language: '', key: look[i].key }, look[i].label, false); }
+    }
     if (!audio.length && !subs.length) {
       list.appendChild(h(doc, 'div', { className: 'ss-tracks__empty', text: t('vod.noTracks') }));
       onlinePart();
+      lookPart();
       return;
     }
     if (audio.length) {
@@ -358,6 +383,7 @@ export function createTrackSheet(doc: Document, t: Translate): TrackSheet {
       row({ kind: 'text', id: o.trackId, language: o.language, key: o.key }, label, o.selected);
     }
     onlinePart();
+    lookPart();
   }
 
   function paint(): void {
@@ -378,8 +404,8 @@ export function createTrackSheet(doc: Document, t: Translate): TrackSheet {
   return {
     element: root,
     isOpen: function () { return open; },
-    open: function (tracks, subs, online) {
-      build(tracks, subs, online);
+    open: function (tracks, subs, online, look) {
+      build(tracks, subs, online, look);
       if (typeof list.scrollTop === 'number') { list.scrollTop = 0; }
       focus = 0;
       for (let i = 0; i < els.length; i++) { if (/is-selected/.test(els[i].className)) { focus = i; break; } }
@@ -387,10 +413,10 @@ export function createTrackSheet(doc: Document, t: Translate): TrackSheet {
       root.className = 'ss-tracks';
       paint();
     },
-    update: function (tracks, subs, online) {
+    update: function (tracks, subs, online, look) {
       if (!open) { return; }
       const f = focus;
-      build(tracks, subs, online);
+      build(tracks, subs, online, look);
       focus = Math.max(0, Math.min(els.length - 1, f));
       paint();
     },

@@ -13,7 +13,7 @@
 //   - failures are never retried automatically; the row says what happened and OK tries once more.
 // Downloaded subtitles live in memory for the current title only (no storage, no sharing).
 import type { MediaTrack } from '../player/engine.ts';
-import type { Cue, ProviderError, SubtitleCandidate, SubtitleProvider, SubtitleQuery } from './types.ts';
+import type { Cue, ProviderError, SubtitleCandidate, SubtitleFormat, SubtitleProvider, SubtitleQuery } from './types.ts';
 import type { Fingerprint } from './moviehash.ts';
 import type { RememberedChoice } from './memory.ts';
 import { candidateOf } from './memory.ts';
@@ -281,6 +281,14 @@ export interface OnlineDeps {
   onTiming?: (offsetMs: number) => void;
   /** AI-05: an online subtitle is on screen (its parsed cues, not copied; its external key). */
   onShown?: (c: SubtitleCandidate, cues: Cue[], key: string) => void;
+  /**
+   * Lupin B (owner decision 2026-12-01): downloaded files kept on the USB drive and used again without a
+   * download (absent or no drive: every pick downloads, as before).
+   */
+  cache?: {
+    get(provider: string, id: string): Promise<{ text: string; format: SubtitleFormat } | null>;
+    put(provider: string, id: string, language: string, format: SubtitleFormat, text: string): Promise<void>;
+  };
 }
 
 /** Menu key of the "last chosen" row. */
@@ -420,27 +428,46 @@ export function createOnlineSubtitles(d: OnlineDeps): OnlineSubtitles {
     if (done[ck]) { d.service.select(done[ck], d.tracks()); d.onSelected(c.language); if (d.onPicked) { d.onPicked(c); } changed(); return; }
     // One download at a time; nothing while the provider is blocked.
     if (st.busyKey) { return; }
-    // Allowance used up or rate-limited: nothing is sent; the row says why and until when.
-    const until = blocked();
-    if (until) { st.failedKey = ck; st.failed = blockReason(until); changed(); return; }
     let provider: SubtitleProvider | null = null;
     for (let i = 0; i < d.providers.length; i++) { if (d.providers[i].id === c.provider) { provider = d.providers[i]; } }
     if (!provider) { return; }
+    const prov = provider;
     const my = gen;
+    /** Downloads it (the provider's rules apply). Without a USB copy this runs at once, as before Lupin B. */
+    function download(): void {
+      // Allowance used up or rate-limited: nothing is sent; the row says why and until when.
+      const until = blocked();
+      if (until) { st.busyKey = ''; st.failedKey = ck; st.failed = blockReason(until); changed(); return; }
+      st.busyKey = ck;
+      st.failedKey = '';
+      st.failed = null;
+      changed();
+      const job = prov.download(c);
+      cancelDownload = job.cancel;
+      job.result.then(function (r) {
+        if (my !== gen || dead) { return; }
+        cancelDownload = null;
+        got(r, false);
+      });
+    }
+    if (!d.cache) { download(); return; }
+    // Lupin B (2026-12-01): a file downloaded before is on the USB drive; it is used without a download.
     st.busyKey = ck;
     st.failedKey = '';
     st.failed = null;
     changed();
-    const job = provider.download(c);
-    cancelDownload = job.cancel;
-    job.result.then(function (r) {
+    d.cache.get(c.provider, c.id).then(function (hit) {
       if (my !== gen || dead) { return; }
-      cancelDownload = null;
+      if (hit) { got({ ok: true, text: hit.text, format: hit.format }, true); return; }
+      download();
+    });
+    function got(r: { ok: true; text: string; format: SubtitleFormat } | { ok: false; error: ProviderError }, fromDrive: boolean): void {
       st.busyKey = '';
       if (!r.ok) { st.failedKey = ck; st.failed = r.error; changed(); return; }
       // Validation before the shared service sees it (S3 requirement 10).
       const parsed = parseSubtitle(r.text, r.format);
       if (!parsed.ok || !parsed.cues.length) { st.failedKey = ck; st.failed = { kind: 'invalid', message: parsed.error || 'no-cues' }; changed(); return; }
+      if (!fromDrive && d.cache) { d.cache.put(c.provider, c.id, c.language, r.format, r.text); }
       const rate = suggestRate(parsed.cues, d.durationMs(), c.fps);
       const xk = externalKey(c);
       // A remembered choice comes back with the viewer's own timing shift.
@@ -463,7 +490,7 @@ export function createOnlineSubtitles(d: OnlineDeps): OnlineSubtitles {
       if (d.onPicked) { d.onPicked(c); }
       if (off && d.onTiming) { d.onTiming(off); }
       changed();
-    });
+    }
   }
 
   /** The remembered choice when it is not on screen already. */

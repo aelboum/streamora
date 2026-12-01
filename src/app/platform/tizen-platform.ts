@@ -4,11 +4,14 @@ import { createWebCrypto, createWebLocalStore, createXhrFactory, listenKeyEvents
 import type { WebCryptoLike } from './common.ts';
 import { createTizenFileStore } from './tizen-file-store.ts';
 import { createTizenKeyStore } from './tizen-key-store.ts';
+import { createTizenUsbDrive } from './tizen-usb-drive.ts';
 
 export function createTizenPlatform(win: PlatformWindow): Platform {
   const api = win.tizen as TizenApi;
   const fileStore = api.filesystem ? createTizenFileStore(api.filesystem) : null;
   const keyStore = api.keymanager ? createTizenKeyStore(api.keymanager) : null;
+  // AI-05: USB drive for translated subtitles (EliteStream/Subtitles/).
+  const externalDrive = api.filesystem && api.filesystem.listStorages ? createTizenUsbDrive(api.filesystem) : null;
   const crypto = createWebCrypto(win.crypto as unknown as WebCryptoLike);
   const localStore = win.localStorage ? createWebLocalStore(win.localStorage) : null;
   const xhr = createXhrFactory(win);
@@ -94,6 +97,7 @@ export function createTizenPlatform(win: PlatformWindow): Platform {
     },
     localStore: localStore,
     fileStore: fileStore,
+    externalDrive: externalDrive,
     keyStore: keyStore,
     crypto: crypto,
     xhrFactory: xhr

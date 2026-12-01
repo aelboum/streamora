@@ -1,6 +1,6 @@
 // In-memory implementations of the storage interfaces. Used by the browser development
 // platform and as Windows test doubles. They enforce the same name rules as the TV versions.
-import type { FileStore, KeyStore, LocalStore } from './platform.ts';
+import type { ExternalDrive, FileStore, KeyStore, LocalStore } from './platform.ts';
 import { checkAlias, checkFileName } from './common.ts';
 
 export interface MemoryLocalStoreOptions {
@@ -81,6 +81,70 @@ export function createMemoryFileStore(): MemoryFileStore {
     },
     peek: function (name) { return has(name) ? files[name] : null; },
     poke: function (name, text) { files[name] = text; }
+  };
+}
+
+export interface MemoryExternalDrive extends ExternalDrive {
+  /** Test control: 'ready', 'absent' (no drive) or 'error' (calls fail). */
+  setState(s: 'ready' | 'absent' | 'error'): void;
+  peek(name: string): string | null;
+  poke(name: string, text: string): void;
+  /** Writes / appends so far (counts each call). */
+  writes(): number;
+}
+
+/**
+ * AI-05 test double of the USB drive. Like the TV it refuses to read back non-ASCII text (the
+ * Tizen 3.0 FileStream reads it wrongly), so callers must keep files they read pure ASCII.
+ */
+export function createMemoryExternalDrive(): MemoryExternalDrive {
+  const files: Record<string, string> = {};
+  let state: 'ready' | 'absent' | 'error' = 'ready';
+  let n = 0;
+  function has(name: string): boolean { return Object.prototype.hasOwnProperty.call(files, name); }
+  function gate(): Error | null {
+    return state === 'ready' ? null : new Error(state === 'absent' ? 'no USB drive' : 'usb failed');
+  }
+  return {
+    check: function () { return Promise.resolve(state); },
+    read: function (name) {
+      const g = gate();
+      if (g) { return Promise.reject(g); }
+      if (!has(name)) { return Promise.resolve(null); }
+      if (/[^\x00-\x7f]/.test(files[name])) { return Promise.reject(new Error('non-ASCII read')); }
+      return Promise.resolve(files[name]);
+    },
+    write: function (name, text) {
+      const g = gate();
+      if (g) { return Promise.reject(g); }
+      n++;
+      files[name] = String(text);
+      return Promise.resolve();
+    },
+    append: function (name, text) {
+      const g = gate();
+      if (g) { return Promise.reject(g); }
+      n++;
+      files[name] = (has(name) ? files[name] : '') + String(text);
+      return Promise.resolve();
+    },
+    remove: function (name) {
+      const g = gate();
+      if (g) { return Promise.reject(g); }
+      delete files[name];
+      return Promise.resolve();
+    },
+    list: function () {
+      const g = gate();
+      if (g) { return Promise.reject(g); }
+      const out: string[] = [];
+      for (const k in files) { if (has(k)) { out.push(k); } }
+      return Promise.resolve(out.sort());
+    },
+    setState: function (s) { state = s; },
+    peek: function (name) { return has(name) ? files[name] : null; },
+    poke: function (name, text) { files[name] = text; },
+    writes: function () { return n; }
   };
 }
 

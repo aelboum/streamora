@@ -147,7 +147,7 @@ test('Registry: implemented vs planned providers; duplicates refused; models val
   assert.deepEqual(reg.modelsFor('gemini', 'text.generate', true).map((m) => m.id), ['a'], 'json tasks need text.json');
   assert.equal(reg.model('gemini', 'zzz'), null);
   assert.equal(AI_TASKS.length, 9);
-  assert.deepEqual(AI_TASKS.filter((t) => t.implemented).map((t) => t.task), ['epg.enrich', 'epg.summary', 'search'], 'AI-08 EPG tasks + AI-09-D search are implemented');
+  assert.deepEqual(AI_TASKS.filter((t) => t.implemented).map((t) => t.task), ['epg.enrich', 'epg.summary', 'search', 'subtitle.translate'], 'AI-08 EPG tasks, AI-09-D search and AI-05 subtitle translation are implemented');
   assert.equal(modelServes(['text.generate'], taskSpec('search')), false, 'JSON tasks need text.json');
   assert.equal(modelServes(['text.generate'], taskSpec('epg.enrich')), true, 'AI-08: EPG descriptions are plain text');
   assert.equal(modelServes(['text.generate', 'text.json'], taskSpec('epg.enrich')), true);
@@ -390,7 +390,7 @@ test('AI-08: automatic route for implemented tasks without a stored route; store
   const again = await x.m.runTask('epg.summary', { prompt: 'A quiz show.' }, { cache: 'epg-ai', ttlMs: 60000 });
   assert.deepEqual([again.ok, again.cached], [true, true]);
   assert.equal(x.g.requests.filter((q) => q.method === 'POST').length, posts, 'cache hit: nothing sent');
-  assert.equal((await x.m.runTask('subtitle.translate', { prompt: 'films', json: true })).code, 'no-route', 'tasks of later stages still need a stored route');
+  assert.notEqual((await x.m.runTask('subtitle.translate', { prompt: 'films', json: true })).code, 'no-route', 'AI-05: subtitle translation is implemented and routed automatically');
   x.s.setRoute('epg.enrich', 'primary', { provider: 'gemini', model: 'gemini-9-imaginary' }, IMPL);
   assert.equal((await x.m.runTask('epg.enrich', { prompt: 'Weather' })).code, 'model-not-found', 'a stored route is used as stored');
 });
@@ -401,4 +401,24 @@ test('AI-08: no automatic route without a key', async () => {
   x.s.setConsent('google', true);
   assert.equal((await x.m.runTask('epg.enrich', { prompt: 'Weather' })).code, 'no-route');
   assert.equal(x.g.requests.length, 0);
+});
+
+test('AI-05: per-call model (listed models only, D11), no manager retry when asked (the job switches model itself)', async () => {
+  const posts = [];
+  const base = combinedHandler();
+  const x = engine((req, n) => {
+    if (req.method === 'POST') {
+      posts.push(req.url);
+      if (posts.length === 1) { return { status: 503, json: { error: { code: 503, status: 'UNAVAILABLE', message: 'high demand' } } }; }
+    }
+    return base(req, n);
+  });
+  await ready(x);
+  const busy = await x.m.runTask('subtitle.translate', { prompt: 'Lines: []', json: true }, { noRetry: true });
+  assert.deepEqual([busy.ok, busy.code, posts.length], [false, 'unavailable', 1], 'a 503 comes straight back: no retry inside the manager');
+  const other = await x.m.runTask('subtitle.translate', { prompt: 'Lines: []', json: true }, { model: 'gemini-3.8-flash', noRetry: true });
+  assert.deepEqual([other.ok, other.model], [true, 'gemini-3.8-flash'], 'a listed model can be asked for');
+  assert.ok(posts[1].indexOf('models/gemini-3.8-flash:generateContent') >= 0);
+  const unlisted = await x.m.runTask('subtitle.translate', { prompt: 'Lines: []', json: true }, { model: 'gemini-9-imaginary', noRetry: true });
+  assert.deepEqual([unlisted.ok, unlisted.model], [true, 'gemini-3.5-flash-lite'], 'an unlisted model is ignored (automatic choice)');
 });

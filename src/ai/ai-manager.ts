@@ -58,6 +58,13 @@ export interface AiCallOptions {
   /** Cache namespace (e.g. 'epg-desc'); absent = do not cache. */
   cache?: string;
   ttlMs?: number;
+  /**
+   * AI-05 (owner D11): use this model of the routed provider when it is listed and serves the task;
+   * ignored otherwise (the route's own model choice applies). Never used to get around a quota.
+   */
+  model?: string;
+  /** AI-05: no automatic retry inside the manager (the caller pauses or switches model itself). */
+  noRetry?: boolean;
 }
 
 export interface AiProviderStatus {
@@ -184,8 +191,9 @@ export function createAiManager(d: AiManagerDeps): AiManager {
     return { ok: true, value: m };
   }
 
-  function call(a: AiProviderAdapter, auth: AiAuth, provider: string, model: string, req: AiTextRequest, task: AiTask): Promise<AiTextResult> {
+  function call(a: AiProviderAdapter, auth: AiAuth, provider: string, model: string, req: AiTextRequest, task: AiTask, noRetry?: boolean): Promise<AiTextResult> {
     let attempt = 0;
+    const maxAttempts = noRetry ? 0 : d.limits.retryAttempts;
     const maybe = a.generateText;
     if (!maybe) { return Promise.resolve<AiTextResult>({ ok: false, code: 'capability-unsupported', status: 0, retryAfterMs: 0, provider: provider }); }
     const gen: NonNullable<AiProviderAdapter['generateText']> = maybe;
@@ -201,7 +209,7 @@ export function createAiManager(d: AiManagerDeps): AiManager {
         }
         slot.release({ error: r.code, retryAfterMs: r.retryAfterMs });
         const shortQuota = r.code === 'quota' && r.retryAfterMs > 0 && r.retryAfterMs <= d.limits.retryMaxMs;
-        if (attempt < d.limits.retryAttempts && (RETRYABLE.indexOf(r.code) >= 0 || shortQuota)) {
+        if (attempt < maxAttempts && (RETRYABLE.indexOf(r.code) >= 0 || shortQuota)) {
           const delay = backoff(attempt, r.retryAfterMs);
           attempt++;
           log.info('ai: retry', { provider: provider, code: r.code, status: r.status, attempt: attempt, delayMs: delay });
@@ -250,7 +258,9 @@ export function createAiManager(d: AiManagerDeps): AiManager {
       const auth = acc.value.auth;
       return ensureModels(provider, a, auth, false).then(function (ml): AiTextResult | Promise<AiTextResult> {
         if (!ml.ok) { return failed(ml.code, ml.status, ml.retryAfterMs); }
-        const pm = pickModel(ref, a, spec);
+        const wanted = opts && opts.model ? d.registry.model(provider, opts.model) : null;
+        const pm = wanted && wanted.available && modelServes(wanted.capabilities, spec) && d.settings.hasConsent(wanted.dataGroup)
+          ? { ok: true as const, value: wanted } : pickModel(ref, a, spec);
         if (!pm.ok) { return failed(pm.code, pm.status, pm.retryAfterMs); }
         const model = pm.value.id;
         const ns = opts && opts.cache;
@@ -261,7 +271,7 @@ export function createAiManager(d: AiManagerDeps): AiManager {
           if (hit !== null) {
             return { ok: true, text: hit, provider: provider, model: model, usage: { inputTokens: 0, outputTokens: 0 }, cached: true, fallback: isFallback };
           }
-          return call(a, auth, provider, model, req, spec.task).then(function (r): AiTextResult {
+          return call(a, auth, provider, model, req, spec.task, !!(opts && opts.noRetry)).then(function (r): AiTextResult {
             if (r.ok) {
               if (ns) { d.cache.set(ck, r.text, opts && opts.ttlMs).then(null, function () { /* cache is best effort */ }); }
               return { ok: true, text: r.text, provider: r.provider, model: r.model, usage: r.usage, cached: false, fallback: isFallback };

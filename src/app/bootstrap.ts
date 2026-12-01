@@ -46,6 +46,7 @@ import type { PairPanelEvents } from '../components/pair-panel.ts';
 import { m3uPurpose, M3U_PAIR_KIND, xtreamPurpose, XTREAM_PAIR_KIND } from '../screens/playlist-pair.ts';
 import type { M3uDetails, XtreamDetails } from '../screens/playlist-pair.ts';
 import { pairingCryptoAvailable } from '../ai/pairing/pair-crypto.ts';
+import { createTranslationStore } from '../subtitles/ai-translate.ts';
 import { createAiEngine } from '../ai/ai-engine.ts';
 import type { AiEngine } from '../ai/ai-engine.ts';
 import { createResumeToast } from '../screens/resume-toast.ts';
@@ -88,7 +89,7 @@ function freeGuidesOn(kv: KeyValueStore): boolean {
 import { createVodService } from '../services/vod-service.ts';
 import type { VodService } from '../services/vod-service.ts';
 import { registerVodScreens } from '../screens/vod-screens.ts';
-import { probeSource } from '../player/media-probe.ts';
+import { probeSource, xhrRangeFetch } from '../player/media-probe.ts';
 import { createOpenSubtitlesProvider, installId } from '../subtitles/opensubtitles.ts';
 import { fingerprintSource } from '../subtitles/moviehash.ts';
 import { createChoiceStore } from '../subtitles/memory.ts';
@@ -614,6 +615,18 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
       fingerprint: function (src) { return fingerprintSource(ctx.platform.xhrFactory, src, 8000); },
       // S3: OpenSubtitles through the relay Worker (the key stays there; the TV sends public ids only).
       subtitleChoices: createChoiceStore(ctx.kv, now),
+      // AI-05: the viewer's own Gemini key through the AI layer (its limits apply); translations are
+      // kept only on a USB drive (EliteStream/Subtitles/), never in a cloud store.
+      subtitleTranslate: {
+        run: function (req, model) { return ctx.ai.manager.runTask('subtitle.translate', req, { model: model || undefined, noRetry: true }); },
+        store: createTranslationStore(ctx.platform.externalDrive || null),
+        enabled: function () { return ctx.ai.settings.get().enabled; },
+        // Section 8: byte ranges of the playing VOD file (MKV / MP4), to read an embedded subtitle.
+        readRange: function (src) {
+          return !src.live && /^(mkv|webm|mp4|m4v|mov)$/i.test(String(src.type || '')) ? xhrRangeFetch(ctx.platform.xhrFactory, src.url, 10000) : null;
+        },
+        log: function (msg, data) { ctx.log.child('ai05').info(msg, data); }
+      },
       subtitleProviders: [createOpenSubtitlesProvider({
         http: ctx.http, base: AI_PAIRING_URL, now: now, installId: function () { return installId(ctx.kv); }
       })]

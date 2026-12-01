@@ -18,6 +18,8 @@ import type { OnlineState } from '../subtitles/online.ts';
 import { SEARCH_KEY, EARLIER_KEY, LATER_KEY, SHOW_ALL_KEY, UNCERTAIN_KEY, LAST_KEY, blockedUntil, candidateKey, visibleCandidates } from '../subtitles/online.ts';
 import type { Timing } from '../subtitles/timing.ts';
 import type { ProviderError, SubtitleCandidate } from '../subtitles/types.ts';
+import type { JobState } from '../subtitles/ai-translate.ts';
+import { TRANSLATE_KEY, AI_NOTE_KEY } from '../subtitles/ai-translate.ts';
 
 /** S3: a row of the "Online subtitles" part (search, a result). */
 export interface SheetAction { key: string; label: string; language: string }
@@ -230,6 +232,55 @@ export function onlineRows(t: Translate, s: OnlineState, now: number, source: (p
   if (s.mode === 'single' && (s.showAll || s.candidates.length > shown.length)) {
     out.push({ key: SHOW_ALL_KEY, label: s.showAll ? t('vod.subsShowLess') : t('vod.subsShowAll', { n: s.candidates.length }), language: '' });
   }
+  return out;
+}
+
+/**
+ * AI-05: the translate row (and a note row) for the online subtitle on screen. `job` null = not
+ * started for this subtitle and language. The row never starts anything by itself.
+ */
+export function aiRows(t: Translate, target: string, job: JobState | null, now: number): SheetAction[] {
+  const l = languageName(target, uiLanguage(t), true) || target;
+  if (!job || job.phase === 'idle') { return [{ key: TRANSLATE_KEY, label: t('vod.aiTranslate', { l: l }), language: '' }]; }
+  const out: SheetAction[] = [];
+  const pct = job.total ? Math.floor(job.done * 100 / job.total) : 0;
+  function why(r: string): string {
+    return r === 'quota' ? t('vod.aiWhyQuota') : r === 'busy' ? t('vod.aiWhyBusy') : r === 'network' ? t('vod.aiWhyNetwork') : r === 'invalid' ? t('vod.aiWhyInvalid') : t('vod.aiWhyError');
+  }
+  if (job.phase === 'checking') {
+    out.push({ key: TRANSLATE_KEY, label: t('vod.aiChecking'), language: '' });
+  } else if (job.phase === 'extracting') {
+    // Section 8: the embedded subtitle is read from the film first.
+    out.push({ key: TRANSLATE_KEY, label: job.total ? t('vod.aiExtracting', { d: job.done, n: job.total }) : t('vod.aiChecking'), language: '' });
+  } else if (job.phase === 'failed' && job.reason === 'unusable') {
+    out.push({ key: AI_NOTE_KEY, label: t('vod.aiUnusable'), language: '' });
+    return out;
+  } else if (job.phase === 'running') {
+    out.push({ key: TRANSLATE_KEY, label: t('vod.aiProgress', { l: l, d: job.done, n: job.total, p: pct }), language: '' });
+  } else if (job.phase === 'paused') {
+    const when = job.resumeAt > now ? t('vod.aiResumeAt', { time: clock(job.resumeAt) }) : t('vod.aiResumeOk');
+    out.push({ key: TRANSLATE_KEY, label: t('vod.aiPaused', { p: pct, why: (job.reason ? why(job.reason) + ' · ' : '') + when }), language: '' });
+  } else if (job.phase === 'failed') {
+    const label = job.reason === 'no-ai' ? t('vod.aiNoAi') : job.reason === 'disabled' ? t('vod.aiDisabled') : t('vod.aiPaused', { p: pct, why: why(job.reason) + ' · ' + t('vod.aiResumeOk') });
+    out.push({ key: TRANSLATE_KEY, label: label, language: '' });
+  } else if (job.phase === 'done') {
+    out.push({ key: AI_NOTE_KEY, label: job.reused ? t('vod.aiReused') : job.saved ? t('vod.aiSaved') : t('vod.aiNoUsb'), language: '' });
+    return out;
+  }
+  // D9: without a drive nothing is kept for next time, and the viewer is told so.
+  if (job.usb === 'absent' || job.usb === 'error') { out.push({ key: AI_NOTE_KEY, label: t('vod.aiNoUsb'), language: '' }); }
+  return out;
+}
+
+/**
+ * Section 8.3: the translate row while no subtitle is on: 'idle' (OK picks a source), 'searching'
+ * (an online subtitle is being looked for), 'nothing' (no subtitle to translate was found).
+ */
+export function aiAutoRows(t: Translate, target: string, phase: 'idle' | 'searching' | 'nothing'): SheetAction[] {
+  const l = languageName(target, uiLanguage(t), true) || target;
+  if (phase === 'searching') { return [{ key: AI_NOTE_KEY, label: t('vod.aiSearching'), language: '' }]; }
+  const out: SheetAction[] = [{ key: TRANSLATE_KEY, label: t('vod.aiTranslate', { l: l }), language: '' }];
+  if (phase === 'nothing') { out.push({ key: AI_NOTE_KEY, label: t('vod.aiNothing'), language: '' }); }
   return out;
 }
 

@@ -649,3 +649,23 @@ test('TV guide (2026-11-30): the channel plays full screen behind a see-through 
   const last = env.fe.rects[env.fe.rects.length - 1];
   assert.deepEqual([last[2], last[3]], [556, 313], 'back in the preview slot');
 });
+
+test('TV guide (2026-12-01 TV finding): OK on the programme on now opens the player with the picture visible (not sound over a black page)', async () => {
+  const env = await setup({ preview: true });
+  await openLive(env);
+  await until(() => env.fe.loads().length === 1, 2000, 'preview load');
+  env.press('green');
+  await until(() => env.fe.loads().length === 2, 2000, 'guide video load');
+  env.fe.prepared();
+  env.fe.picture();
+  await sleep(10);
+  env.press('ok'); // the programme on now: watch the channel
+  assert.equal(env.router.stack().slice(-1)[0], 'player');
+  // The guide's video stopped after the player was mounted; the page must stay transparent.
+  assert.equal(htmlPlaying(env), true, 'page transparent: the picture shows');
+  const r = env.fe.rects[env.fe.rects.length - 1];
+  assert.deepEqual(r, [0, 0, 1920, 1080], 'full screen');
+  env.press('back'); // player → guide
+  env.press('back'); // guide → Live TV (its preview ends with the test, as in the test above)
+  assert.equal(env.router.stack().slice(-1)[0], 'live-tv');
+});

@@ -293,7 +293,9 @@ export function createPlayerScreen(d: PlayerDeps, p: PlayerParams, _nav: Router)
       showBanner(true);
       ctl.selectNow(channelAt(pos));
     },
-    onShow: function () { /* nothing */ },
+    // The router hides the previous screen after this one is mounted: the TV guide's video then stops
+    // and makes the page opaque again (sound but a black picture). Shown = transparent again.
+    onShow: function () { setPlaying(true); },
     onHide: function () { ctl.stop(); },
     onKey: function (e: RemoteKeyEvent) {
       // Stage 10: digits build a channel number (also while the list is open).

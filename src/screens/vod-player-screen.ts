@@ -840,7 +840,9 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, nav:
       }
       tickTimer = d.setTimer(tick, 1000);
     },
-    onShow: function () { /* nothing */ },
+    // The router hides the previous screen after this one is mounted: the TV guide's video (catch-up
+    // from the guide) then stops and makes the page opaque again. Shown = transparent again.
+    onShow: function () { setPlaying(true); },
     onHide: function () { save(false); ctl.stop(); },
     onKey: function (e: RemoteKeyEvent) {
       const phase = ctl.state().phase;

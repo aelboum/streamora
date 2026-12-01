@@ -76,6 +76,8 @@ export interface VodController {
   selectTrack(kind: 'audio' | 'text', id: number): void;
   /** build 2: fingerprint of the playing file, read once per title on request; null when not readable. */
   fingerprint(): Promise<Fingerprint | null>;
+  /** AI-05 section 8: the opened source (to read an embedded subtitle from the file); null when none. */
+  source?(): PlaybackSource | null;
   state(): VodState;
   onChange(cb: (s: VodState) => void): () => void;
   destroy(): void;
@@ -257,6 +259,7 @@ export function createVodController(o: VodControllerOptions): VodController {
       return mergeProbe(e.tracks(), probed);
     },
     tracksFinal: function () { return probeDone; },
+    source: function () { return opened; },
     fingerprint: function () {
       const src = opened;
       if (!o.fingerprint || !src) { return Promise.resolve(null); }

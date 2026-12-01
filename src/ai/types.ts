@@ -100,6 +100,8 @@ export interface AiTextRequest {
   temperature?: number;
   /** Ask for a JSON answer (needs text.json). */
   json?: boolean;
+  /** Longer network timeout for one request (ms, capped by the adapter); absent: the app default. AI-05: 120 s. */
+  timeoutMs?: number;
 }
 
 export interface AiUsage { inputTokens: number; outputTokens: number }

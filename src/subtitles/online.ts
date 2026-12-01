@@ -13,7 +13,7 @@
 //   - failures are never retried automatically; the row says what happened and OK tries once more.
 // Downloaded subtitles live in memory for the current title only (no storage, no sharing).
 import type { MediaTrack } from '../player/engine.ts';
-import type { ProviderError, SubtitleCandidate, SubtitleProvider, SubtitleQuery } from './types.ts';
+import type { Cue, ProviderError, SubtitleCandidate, SubtitleProvider, SubtitleQuery } from './types.ts';
 import type { Fingerprint } from './moviehash.ts';
 import type { RememberedChoice } from './memory.ts';
 import { candidateOf } from './memory.ts';
@@ -279,6 +279,8 @@ export interface OnlineDeps {
   onPicked?: (c: SubtitleCandidate) => void;
   /** The viewer moved the online subtitle earlier / later (remember the shift). */
   onTiming?: (offsetMs: number) => void;
+  /** AI-05: an online subtitle is on screen (its parsed cues, not copied; its external key). */
+  onShown?: (c: SubtitleCandidate, cues: Cue[], key: string) => void;
 }
 
 /** Menu key of the "last chosen" row. */
@@ -457,6 +459,7 @@ export function createOnlineSubtitles(d: OnlineDeps): OnlineSubtitles {
       if (st.bestKey === ck) { st.bestKey = ''; }
       d.service.select(xk, d.tracks());
       d.onSelected(c.language);
+      if (d.onShown) { d.onShown(c, parsed.cues, xk); }
       if (d.onPicked) { d.onPicked(c); }
       if (off && d.onTiming) { d.onTiming(off); }
       changed();

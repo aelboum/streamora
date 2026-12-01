@@ -272,7 +272,8 @@ test('S2 player: embedded ↔ external in the real sheet never draws two sources
   key('down'); key('down'); key('ok');
   assert.deepEqual(trackCalls().pop(), { op: 'track', kind: 'text', id: -1 });
   assert.deepEqual(lines(), [], 'Dutch cue gone the moment the external subtitle is picked');
-  assert.equal(trackPrefs.get().text, 'fra', 'the preference stays a language');
+  // AI-05 section 8 (D4): the saved language is the translation target, so a pick in another language keeps it.
+  assert.equal(trackPrefs.get().text, 'nld', 'the saved preference is kept (and stays a language)');
   assert.deepEqual(rows().map((r) => /is-selected/.test(r.className)), [true, false, false, false, true]);
   fe.emit({ type: 'subtitle', text: 'Late Dutch cue' });
   assert.deepEqual(lines(), [], 'engine cues ignored while the external subtitle is on');
@@ -292,7 +293,7 @@ test('S2 player: embedded ↔ external in the real sheet never draws two sources
   assert.deepEqual(lines(), ['English cue 2']);
   advance(6000);
   assert.deepEqual(lines(), ['English cue 2'], 'no external cue comes back');
-  assert.equal(trackPrefs.get().text, 'eng');
+  assert.equal(trackPrefs.get().text, 'nld', 'AI-05 section 8 (D4): the saved language is kept');
   // Off.
   key('up'); key('up'); key('ok');
   assert.deepEqual(trackCalls().pop(), { op: 'track', kind: 'text', id: -1 });

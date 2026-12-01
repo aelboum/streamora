@@ -63,11 +63,22 @@ interface TizenFile {
   moveTo(originFilePath: string, destinationFilePath: string, overwrite: boolean, onSuccess?: () => void, onError?: (e: TizenError) => void): void;
   /** [A] */
   listFiles(onSuccess: (files: TizenFile[]) => void, onError?: (e: TizenError) => void): void;
+  /** [V] AI-05 USB probe: creates nested directories in one call; throws IOError when it exists. */
+  createDirectory?(dirPath: string): TizenFile;
+}
+
+/** [V] AI-05 USB probe: label e.g. 'removable_sda1', type 'EXTERNAL', state 'MOUNTED' / 'REMOVED'. */
+interface TizenStorage {
+  label: string;
+  type: string;
+  state: string;
 }
 
 interface TizenFileSystemManager {
   /** [V] probe 2 ('wgt-private', mode 'rw') */
   resolve(location: string, onSuccess: (dir: TizenFile) => void, onError?: (e: TizenError) => void, mode?: 'r' | 'rw'): void;
+  /** [V] AI-05 USB probe */
+  listStorages?(onSuccess: (storages: TizenStorage[]) => void, onError?: (e: TizenError) => void): void;
 }
 
 interface TizenKeyManagerAlias {

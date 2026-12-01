@@ -74,6 +74,26 @@ export interface FileStore {
   setWriteGate?(gate: (() => Promise<void>) | null): void;
 }
 
+/**
+ * AI-05: a USB drive connected to the TV, directory EliteStream/Subtitles/ (owner decision D5).
+ * Measured on the UE50MU6100 (2026-12-01): Tizen 3.0 FileStream writes correct UTF-8 per write()
+ * call but advances by characters, so a second write() on one stream overwrites; read() of
+ * non-ASCII text is wrong. Hence: read() is for pure-ASCII files only, and write() / append() use
+ * exactly one write() call per stream. Files written shortly before an unsafe removal may be lost.
+ */
+export interface ExternalDrive {
+  /** 'ready' = a drive is mounted and the directory is usable; 'absent' = no drive; 'error' = not usable now. */
+  check(): Promise<'ready' | 'absent' | 'error'>;
+  /** Pure-ASCII files only. Resolves null when the file does not exist. */
+  read(name: string): Promise<string | null>;
+  /** Replaces the whole file: name.tmp written with one write() call, then moved over the name. */
+  write(name: string, text: string): Promise<void>;
+  /** Appends with one write() call on a fresh stream. */
+  append(name: string, text: string): Promise<void>;
+  remove(name: string): Promise<void>;
+  list(): Promise<string[]>;
+}
+
 /** Secure storage for secrets (tizen.keymanager on the TV [V]). Values never touch FileStore or LocalStore. */
 export interface KeyStore {
   /** Persistent across restarts. False for the in-memory browser/test double. */
@@ -145,6 +165,8 @@ export interface Platform {
   readonly keys: KeyInput;
   readonly localStore: LocalStore | null;
   readonly fileStore: FileStore | null;
+  /** AI-05: USB drive (Tizen only); absent or null elsewhere. */
+  readonly externalDrive?: ExternalDrive | null;
   readonly keyStore: KeyStore | null;
   readonly crypto: CryptoProvider | null;
   xhrFactory(): XhrLike;

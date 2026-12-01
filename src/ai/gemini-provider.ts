@@ -31,6 +31,9 @@ export const GEMINI_DESCRIPTOR: AiProviderDescriptor = {
 const PREFERRED = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-flash-lite-latest', 'gemini-2.5-flash-lite',
   'gemini-3.6-flash', 'gemini-flash-latest', 'gemini-2.5-flash'];
 
+/** Longest per-request timeout a task may ask for (AI-05 measured answers up to 89 s, 2026-12-01). */
+const MAX_TIMEOUT_MS = 180000;
+
 export interface GeminiLimits {
   timeoutMs: number;
   maxResponseChars: number;
@@ -174,7 +177,7 @@ export function createGeminiAdapter(http: AiHttpClient, limits: GeminiLimits): A
       if (req.system) { body.systemInstruction = { parts: [{ text: req.system }] }; }
       return http.request({
         method: 'POST', url: BASE + 'models/' + model + ':generateContent', headers: headers(auth), body: body,
-        timeoutMs: limits.timeoutMs, maxChars: limits.maxResponseChars
+        timeoutMs: req.timeoutMs ? Math.max(limits.timeoutMs, Math.min(MAX_TIMEOUT_MS, req.timeoutMs)) : limits.timeoutMs, maxChars: limits.maxResponseChars
       }).promise.then(function (r): AiTextResult {
         if (!r.ok) {
           const e = geminiError(r);

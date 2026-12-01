@@ -600,6 +600,7 @@ export const FR: Record<string, string> = {
   "vod.tracks": "Audio et sous-titres",
   "vod.noSeekTitle": "Impossible de se déplacer dans cette vidéo",
   "vod.noSeekText": "Le flux du fournisseur ne permet pas à ce téléviseur d’avancer ou de reculer. La lecture continue normalement.",
+  "vod.noSeekIndexText": "Cette version du film n'a pas d'index de recherche : le téléviseur ne peut pas avancer, reculer ni reprendre là où vous vous étiez arrêté. Une autre version du film dans votre catalogue fonctionnera peut-être. La lecture continue normalement.",
   "vod.resumeFailedTitle": "Impossible de reprendre là où vous vous êtes arrêté",
   "vod.resumeFailedText": "Le flux du fournisseur ne permet pas à ce téléviseur d’aller à votre position ; la lecture commence donc depuis le début.",
   "vod.audio": "Audio",

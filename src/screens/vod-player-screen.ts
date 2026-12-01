@@ -265,7 +265,7 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, _nav
     if (!s.seekable && seekableShown) {
       // TV test (Stage 7B.2): some providers' streams cannot be seeked by AVPlay. Say so once.
       seekableShown = false;
-      if (s.startFailed) { notice(t('vod.resumeFailedTitle'), t('vod.resumeFailedText')); } else { notice(t('vod.noSeekTitle'), t('vod.noSeekText')); }
+      if (s.startFailed && !s.noSeekIndex) { notice(t('vod.resumeFailedTitle'), t('vod.resumeFailedText')); } else { noSeekNotice(s); }
     }
     if (s.tracksRev !== tracksRev) {
       tracksRev = s.tracksRev;
@@ -377,10 +377,15 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, _nav
     if (toastTimer !== null) { d.clearTimer(toastTimer); toastTimer = null; }
   }
 
+  /** 2026-12-01: the reason when known (the file has no seek index), else the provider-stream text. */
+  function noSeekNotice(s: VodState): void {
+    notice(t('vod.noSeekTitle'), t(s.noSeekIndex ? 'vod.noSeekIndexText' : 'vod.noSeekText'));
+  }
+
   function seekBy(delta: number): void {
     const s = ctl.state();
     if (!s.seekable) {
-      notice(t('vod.noSeekTitle'), t('vod.noSeekText'));
+      noSeekNotice(s);
       showBar(true);
       return;
     }
@@ -392,7 +397,7 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, _nav
   function scrubBy(delta: number): void {
     const s = ctl.state();
     if (!s.seekable) {
-      notice(t('vod.noSeekTitle'), t('vod.noSeekText'));
+      noSeekNotice(s);
       showBar(true);
       return;
     }

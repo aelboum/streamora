@@ -600,6 +600,7 @@ export const ES: Record<string, string> = {
   'vod.tracks': 'Audio y subtítulos',
   'vod.noSeekTitle': 'No se puede saltar en este vídeo',
   'vod.noSeekText': 'El stream del proveedor no permite a este televisor avanzar ni retroceder. Se sigue reproduciendo con normalidad.',
+  'vod.noSeekIndexText': 'Esta versión de la película no tiene índice de búsqueda, así que el televisor no puede avanzar, retroceder ni continuar donde lo dejaste. Otra versión de la película en tu catálogo quizá funcione. Se sigue reproduciendo con normalidad.',
   'vod.resumeFailedTitle': 'No se puede continuar donde lo dejaste',
   'vod.resumeFailedText': 'El stream del proveedor no permite a este televisor saltar a tu posición, así que se reproduce desde el principio.',
   'vod.audio': 'Audio',

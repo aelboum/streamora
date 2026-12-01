@@ -600,6 +600,7 @@ export const DE: Record<string, string> = {
   "vod.tracks": "Audio & Untertitel",
   "vod.noSeekTitle": "Spulen ist bei diesem Video nicht möglich",
   "vod.noSeekText": "Der Stream des Anbieters erlaubt diesem TV kein Vor- oder Zurückspringen. Er läuft normal weiter.",
+  "vod.noSeekIndexText": "Diese Version des Films hat keinen Sprungindex, daher kann der Fernseher nicht vor- oder zurückspringen und nicht dort weitermachen, wo du aufgehört hast. Eine andere Version des Films in deinem Katalog funktioniert vielleicht. Die Wiedergabe läuft normal weiter.",
   "vod.resumeFailedTitle": "Fortsetzen nicht möglich",
   "vod.resumeFailedText": "Der Stream des Anbieters erlaubt diesem TV nicht, zu deiner Position zu springen, daher startet er von vorne.",
   "vod.audio": "Audio",

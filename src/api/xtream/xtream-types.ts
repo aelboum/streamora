@@ -271,6 +271,8 @@ export interface XtreamMediaInfo {
   backdrop: string;
   /** S3: TMDB id stated by the provider (tmdb_id / tmdb), only when it is a plain number. */
   tmdbId?: number | null;
+  /** Age rating as the provider states it (age / mpaa_rating / certification): "12", "PG-13", "AL"; '' = none. */
+  age?: string;
 }
 export interface XtreamVodInfo extends XtreamMediaInfo { ext: string }
 export interface XtreamEpisode {
@@ -424,8 +426,21 @@ function mediaInfo(i: Record<string, unknown>, fallbackName: string): XtreamMedi
     durationSec: toDuration(i.duration_secs, i.duration),
     poster: imageUrl(i.movie_image) || imageUrl(i.cover_big) || imageUrl(i.cover),
     backdrop: firstImage(i.backdrop_path),
-    tmdbId: toTmdb(i.tmdb_id !== undefined && i.tmdb_id !== null && i.tmdb_id !== '' ? i.tmdb_id : i.tmdb)
+    tmdbId: toTmdb(i.tmdb_id !== undefined && i.tmdb_id !== null && i.tmdb_id !== '' ? i.tmdb_id : i.tmdb),
+    age: toAge(i.age) || toAge(i.mpaa_rating) || toAge(i.certification)
   };
+}
+
+/**
+ * An age rating as the provider states it ("12+", "16", "PG-13", "TV-MA", "AL", "0+"), trimmed;
+ * '' for anything else (long text, other characters, "N/A", "Not Rated"). "0" / "0+" become "AL".
+ */
+export function toAge(v: unknown): string {
+  const s = (typeof v === 'number' ? String(v) : typeof v === 'string' ? v : '').replace(/^\s+|\s+$/g, '').replace(/^(?:rated|ab|from|vanaf)\s+/i, '');
+  if (!/^[A-Za-z0-9+-]{1,6}$/.test(s) || /^(?:n\/?a|nr|unrated|none|0{2,})$/i.test(s)) { return ''; }
+  if (/^0\+?$/.test(s)) { return 'AL'; }
+  if (/^\d+\+?$/.test(s) && parseInt(s, 10) > 21) { return ''; }
+  return s.toUpperCase();
 }
 
 /** S3: a TMDB id as the provider states it; anything but a positive whole number is ignored. */
@@ -447,7 +462,7 @@ export function parseVodInfo(x: unknown): XtreamVodInfo | null {
   const m = mediaInfo(info, str(data.name, MAX_NAME));
   return {
     name: m.name, plot: m.plot, genre: m.genre, director: m.director, cast: m.cast, year: m.year, rating: m.rating,
-    durationSec: m.durationSec, poster: m.poster, backdrop: m.backdrop, tmdbId: m.tmdbId, ext: toExt(data.container_extension)
+    durationSec: m.durationSec, poster: m.poster, backdrop: m.backdrop, tmdbId: m.tmdbId, age: m.age, ext: toExt(data.container_extension)
   };
 }
 

@@ -32,10 +32,10 @@ import { OFF_KEY, createSubtitleService, embeddedKey } from '../subtitles/servic
 import type { SubtitleService } from '../subtitles/service.ts';
 import type { ChoiceStore } from '../subtitles/memory.ts';
 import type { SubtitleProvider } from '../subtitles/types.ts';
-import { SEARCH_KEY, candidateKey, createOnlineSubtitles, preferenceAfterPick, searchLanguages } from '../subtitles/online.ts';
+import { LAST_KEY, SEARCH_KEY, candidateKey, createOnlineSubtitles, preferenceAfterPick, searchLanguages } from '../subtitles/online.ts';
 import type { OnlineDeps } from '../subtitles/online.ts';
 import { OPENSUBTITLES_ID, OPENSUBTITLES_NAME } from '../subtitles/opensubtitles.ts';
-import { onlineRows, aiRows, aiAutoRows, lookRows, LOOK_PREFIX } from './track-sheet.ts';
+import { onlineRows, aiRows, aiAutoRows, aiOtherRows, lookRows, LOOK_PREFIX } from './track-sheet.ts';
 import type { RangeFetch } from '../player/media-probe.ts';
 import type { MediaTrack } from '../player/engine.ts';
 import type { PlaybackSource } from '../models/content.ts';
@@ -43,7 +43,7 @@ import { createEmbeddedTranslation } from '../subtitles/embedded-translate.ts';
 import type { AiTextRequest, AiTextResult } from '../ai/types.ts';
 import type { Cue, SubtitleCandidate } from '../subtitles/types.ts';
 import type { TranslationJob, TranslationStore } from '../subtitles/ai-translate.ts';
-import { AI_NOTE_KEY, TRANSLATE_KEY, createTranslationJob, sourceHash } from '../subtitles/ai-translate.ts';
+import { AI_LANGUAGES, AI_NOTE_KEY, AI_OTHER_KEY, AI_TO_PREFIX, TRANSLATE_KEY, createTranslationJob, sourceHash } from '../subtitles/ai-translate.ts';
 import { buildTrack } from '../subtitles/scheduler.ts';
 import type { SheetAction } from './track-sheet.ts';
 import { iso639_1, languageName, normLangLoose, uiLanguage } from '../i18n/languages.ts';
@@ -263,9 +263,10 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, nav:
     onPicked: function (c) { if (d.subtitleChoices) { d.subtitleChoices.set(choiceKey(), c); } },
     onTiming: function (offsetMs) { if (d.subtitleChoices) { d.subtitleChoices.setOffset(choiceKey(), offsetMs); } },
     cache: d.subtitleCache || undefined,
-    // AI-05: the subtitle on screen is what the translate row works on.
+    fileTitle: function () { return p.title; },
+    // AI-05: what the translate row works on; every download of this title is kept (A, 2026-12-02).
     onShown: function (c, cues, key) {
-      aiSrc = { c: c, cues: cues, key: key };
+      aiSrcs = aiSrcs.filter(function (s) { return s.key !== key; }).concat([{ c: c, cues: cues, key: key }]);
       // Section 8.3: the subtitle the automatic order fetched is translated at once.
       if (aiAuto === 'translate' && candidateKey(c) === aiAutoKey) {
         aiAuto = 'idle';
@@ -278,7 +279,17 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, nav:
   });
   // AI-05: translation of the subtitle on screen (online, or embedded: section 8), only on the
   // viewer's request. With no subtitle on, the row follows the order of section 8.3.
-  let aiSrc: { c: SubtitleCandidate; cues: Cue[]; key: string } | null = null;
+  type Downloaded = { c: SubtitleCandidate; cues: Cue[]; key: string };
+  /** Downloaded subtitles of this title, the latest last. */
+  let aiSrcs: Downloaded[] = [];
+  /** Translated subtitles added to the menu: what they were made from, and their language. */
+  let aiMade: Record<string, { base: string; to: string }> = {};
+  /** B: the language picked for this viewing ('' = the saved one); its list is open. */
+  let aiTo = '';
+  let aiOpen = false;
+  /** D: the remembered download was asked for / could not be fetched (the film's own subtitle is used). */
+  let aiLastTry = false;
+  let aiLastFailed = false;
   let aiJob: TranslationJob | null = null;
   let aiFor = '';
   /** Key of the translated subtitle added to the menu (its rows stay while it is on). */
@@ -290,11 +301,12 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, nav:
   let aiAsk = false;
   /** D4: the saved subtitle language, Dutch when none is saved. */
   function aiTarget(): string {
+    if (aiTo) { return aiTo; }
     const pref = d.trackPrefs ? iso639_1(d.trackPrefs.get().text) : '';
     return /^[a-z]{2}$/.test(pref) ? pref : 'nl';
   }
   type AiSource =
-    | { kind: 'online'; key: string }
+    | { kind: 'online'; key: string; on: Downloaded }
     | { kind: 'embedded'; key: string; track: MediaTrack; ordinal: number; count: number }
     | { kind: 'auto'; key: string };
   function textTracks(tracks: MediaTrack[]): MediaTrack[] { return tracks.filter(function (x) { return x.kind === 'text'; }); }
@@ -308,32 +320,68 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, nav:
     const src = ctl.source ? ctl.source() : null;
     return !!(x && x.readRange && src && x.readRange(src));
   }
-  /** What the translate row works on now; null = no row. */
-  function aiSource(): AiSource | null {
+  /** The subtitle on screen as a source; null = nothing to translate. */
+  function aiActiveSource(to: string): AiSource | null {
     const x = d.subtitleTranslate;
     if (!x || !x.enabled()) { return null; }
     const tracks = ctl.tracks();
     const act = subtitles.active(tracks);
-    const to = aiTarget();
-    if (act.source === 'external') {
-      if (!aiSrc || aiSrc.key !== act.key || lang2(aiSrc.c.language) === to) { return null; }
-      return { kind: 'online', key: aiSrc.key + '|' + to };
+    let key = act.key;
+    if (act.source === 'external' && Object.prototype.hasOwnProperty.call(aiMade, key)) {
+      // A translation on screen: another language is made from its source, never from the translation.
+      if (aiMade[key].to === to) { return null; }
+      key = aiMade[key].base;
+    } else if (act.source !== 'external' && act.source !== 'embedded') {
+      return { kind: 'auto', key: 'auto|' + to };
     }
-    if (act.source === 'embedded') {
-      const texts = textTracks(tracks);
-      let k = -1;
-      for (let i = 0; i < texts.length; i++) { if (texts[i].id === act.trackId) { k = i; } }
-      if (k < 0 || !canRead() || isImage(tracks, texts[k]) || lang2(texts[k].language) === to) { return null; }
-      return { kind: 'embedded', key: 'e:' + texts[k].id + '|' + to, track: texts[k], ordinal: k, count: texts.length };
+    for (let i = 0; i < aiSrcs.length; i++) {
+      if (aiSrcs[i].key === key) { return lang2(aiSrcs[i].c.language) === to ? null : { kind: 'online', key: key + '|' + to, on: aiSrcs[i] }; }
     }
-    return { kind: 'auto', key: 'auto|' + to };
+    const texts = textTracks(tracks);
+    let k = -1;
+    for (let i = 0; i < texts.length; i++) { if (embeddedKey(texts[i].id) === key) { k = i; } }
+    if (k < 0 || !canRead() || isImage(tracks, texts[k]) || lang2(texts[k].language) === to) { return null; }
+    return { kind: 'embedded', key: 'e:' + texts[k].id + '|' + to, track: texts[k], ordinal: k, count: texts.length };
+  }
+  /** The download remembered for this title and not fetched in this viewing yet. */
+  function aiRemembered(): SubtitleCandidate | null {
+    if (aiLastFailed || aiSrcs.length || !online.available()) { return null; }
+    const st = online.state();
+    return st.last && !st.busyKey ? st.last : null;
+  }
+  /**
+   * What the translate row works on now; null = no row. D (2026-12-02): a downloaded subtitle comes
+   * before one that must first be read from the film.
+   */
+  function aiSource(lang?: string): AiSource | null {
+    const to = lang || aiTarget();
+    const own = aiActiveSource(to);
+    if (own && own.kind === 'online') { return own; }
+    if (!own) {
+      // A film subtitle that cannot be read (pictures): a download is still usable.
+      const act = subtitles.active(ctl.tracks());
+      const x = d.subtitleTranslate;
+      if (!x || !x.enabled() || act.source !== 'embedded') { return null; }
+      const on = textTracks(ctl.tracks()).filter(function (k) { return embeddedKey(k.id) === act.key; })[0];
+      if (on && lang2(on.language) === to) { return null; }
+    }
+    let use: Downloaded | null = null;
+    for (let i = 0; i < aiSrcs.length; i++) {
+      // Already there in the wanted language: the automatic row simply shows it.
+      if (lang2(aiSrcs[i].c.language) === to) { return { kind: 'auto', key: 'auto|' + to }; }
+      use = aiSrcs[i];
+    }
+    if (use) { return { kind: 'online', key: use.key + '|' + to, on: use }; }
+    // While the film's subtitle is being read or translated, that job stays the one shown.
+    if (own && aiJob && aiFor === own.key) { return own; }
+    return aiRemembered() ? { kind: 'auto', key: 'auto|' + to } : own;
   }
   /** Section 8.3: something the automatic order can use (an embedded text track or an online search). */
   function autoPossible(): boolean {
     const tracks = ctl.tracks();
     const texts = textTracks(tracks);
     for (let i = 0; i < texts.length; i++) { if (!isImage(tracks, texts[i])) { return true; } }
-    return online.available();
+    return aiSrcs.length > 0 || online.available();
   }
   function aiListBase(): SheetAction[] {
     const x = d.subtitleTranslate;
@@ -353,9 +401,27 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, nav:
   /** No USB drive: the translate row first asks (the translation would not be kept); a second OK starts it. */
   function aiList(): SheetAction[] {
     const rows = aiListBase();
-    if (!aiAsk) { return rows; }
+    if (!aiAsk) { return rows.concat(aiOthers()); }
     for (let i = 0; i < rows.length; i++) { if (rows[i].key === TRANSLATE_KEY) { rows[i] = { key: TRANSLATE_KEY, label: t('vod.aiNoUsbAsk'), language: '' }; } }
-    return rows;
+    return rows.concat(aiOthers());
+  }
+  /** B: the other languages the subtitle can be translated into. */
+  function aiOthers(): SheetAction[] {
+    const now = aiTarget();
+    const langs = AI_LANGUAGES.filter(function (l) {
+      if (l === now) { return false; }
+      const s = aiSource(l);
+      return !!s && (s.kind !== 'auto' || autoPossible());
+    });
+    return aiOtherRows(t, langs, aiOpen);
+  }
+  function aiPickLanguage(l: string): void {
+    aiTo = l;
+    aiOpen = false;
+    aiAsk = false;
+    aiAuto = 'idle';
+    aiAutoKey = '';
+    aiPress();
   }
   /** The translate row was pressed: a new translation without a USB drive is asked first. */
   function aiPress(): void {
@@ -378,7 +444,7 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, nav:
     if (!aiJob || !aiFor) { return; }
     const act = subtitles.active(ctl.tracks());
     if (aiShownKey && act.key === aiShownKey) { return; }
-    const src = aiSource();
+    const src = aiActiveSource(aiTarget());
     if (src && src.key === aiFor) { return; }
     aiJob.cancel();
     aiJob = null;
@@ -389,7 +455,11 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, nav:
     if (aiJob) { aiJob.cancel(); }
     aiJob = null;
     aiFor = '';
-    aiSrc = null;
+    aiSrcs = [];
+    aiMade = {};
+    aiOpen = false;
+    aiLastTry = false;
+    aiLastFailed = false;
     aiShownKey = '';
     aiAuto = 'idle';
     aiAutoKey = '';
@@ -404,8 +474,9 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, nav:
       if (aiJob) { aiJob.cancel(); }
       const key = src.key;
       aiFor = key;
-      if (src.kind === 'online' && aiSrc) {
-        const on = aiSrc;
+      if (src.kind === 'online') {
+        const on = src.on;
+        if (subtitles.active(ctl.tracks()).key !== on.key) { subtitles.select(on.key, ctl.tracks()); textApplied = true; }
         const from = lang2(on.c.language) || on.c.language;
         aiJob = createTranslationJob({
           cues: on.cues, hash: sourceHash(on.cues), from: from, to: to, run: x.run, store: x.store, name: p.title,
@@ -422,6 +493,7 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, nav:
         const read = opened && x.readRange ? x.readRange(opened) : null;
         if (!read) { aiFor = ''; return; }
         const tr = src.track;
+        if (subtitles.active(ctl.tracks()).key !== embeddedKey(tr.id)) { subtitles.select(embeddedKey(tr.id), ctl.tracks()); textApplied = true; }
         aiJob = createEmbeddedTranslation({
           read: read, ordinal: src.ordinal, count: src.count, language: tr.language, title: choiceKey(), name: p.title, to: to,
           run: x.run, store: x.store, now: nowFn, setTimer: d.setTimer, clearTimer: d.clearTimer, log: x.log,
@@ -444,21 +516,36 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, nav:
       key: key, provider: 'AI', language: to, format: 'srt', forced: forced, hearingImpaired: hi,
       name: t('vod.aiFrom', { l: languageName(from, uiLanguage(t), true) || from }), track: buildTrack(cues), timing: timing || undefined
     });
+    aiMade[key] = { base: base, to: to };
     subtitles.select(key, ctl.tracks());
     aiShownKey = key;
     textApplied = true;
     refreshSheet();
   }
   /**
-   * Section 8.3, no subtitle on: an embedded track in the wanted language is simply shown; else an
+   * Section 8.3, no subtitle on: a subtitle in the wanted language is simply shown; D (2026-12-02): else
+   * the download remembered for this title is fetched and translated. Without one: an embedded track in the wanted language is simply shown; else an
    * embedded text track (English first) is shown and translated; else an online subtitle is looked for.
    */
   function aiAutoStart(): void {
     const tracks = ctl.tracks();
     const texts = textTracks(tracks).filter(function (x) { return !isImage(tracks, x); });
     const to = aiTarget();
+    for (let i = aiSrcs.length - 1; i >= 0; i--) {
+      if (lang2(aiSrcs[i].c.language) === to) { subtitles.select(aiSrcs[i].key, tracks); textApplied = true; refreshSheet(); return; }
+    }
     for (let i = 0; i < texts.length; i++) {
       if (lang2(texts[i].language) === to) { subtitles.select(embeddedKey(texts[i].id), tracks); textApplied = true; refreshSheet(); return; }
+    }
+    const last = aiRemembered();
+    if (last) {
+      aiLastTry = true;
+      if (lang2(last.language) === to) { online.activate(LAST_KEY); refreshSheet(); return; }
+      aiAuto = 'translate';
+      aiAutoKey = candidateKey(last);
+      online.activate(LAST_KEY);
+      refreshSheet();
+      return;
     }
     if (texts.length && canRead()) {
       let pick = texts[0];
@@ -484,7 +571,12 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, nav:
     if (aiAuto !== 'searching' && aiAuto !== 'translate') { return; }
     const st = online.state();
     if (aiAuto === 'translate') {
-      if (st.failedKey === aiAutoKey && st.failed) { aiAuto = 'nothing'; aiAutoKey = ''; }
+      if (st.failedKey === aiAutoKey && st.failed) {
+        aiAutoKey = '';
+        aiAuto = 'nothing';
+        // The remembered download is not available: the film's own subtitle, else a search (once).
+        if (aiLastTry && !aiLastFailed) { aiLastFailed = true; aiAuto = 'idle'; aiStart(); }
+      }
       return;
     }
     if (st.phase === 'searching' || st.phase === 'idle') { return; }
@@ -865,6 +957,12 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, nav:
           // AI-05: the viewer starts (or resumes) the translation; the note row does nothing.
           if (r.key === TRANSLATE_KEY) { aiPress(); }
           refreshSheet();
+        } else if (r && r.key === AI_OTHER_KEY) {
+          aiOpen = !aiOpen;
+          refreshSheet();
+        } else if (r && r.key.indexOf(AI_TO_PREFIX) === 0) {
+          aiPickLanguage(r.key.substring(AI_TO_PREFIX.length));
+          refreshSheet();
         } else if (r && online.activate(r.key)) {
           // S3: search / download rows; the preference is set once a download is on screen.
           refreshSheet();
@@ -891,7 +989,7 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, nav:
           if (phase === 'error') {
             ctl.retry();
           } else if (zone === 'buttons') {
-            if (btn === 0) { seekBy(-10000); } else if (btn === 2) { seekBy(10000); } else if (btn === 3) { const cur = ctl.tracks(); sheet.open(cur, subtitles.options(cur), onlineList(), lookList()); } else if (btn === 4) { openEpisodes(); return true; } else { ctl.togglePause(); }
+            if (btn === 0) { seekBy(-10000); } else if (btn === 2) { seekBy(10000); } else if (btn === 3) { online.retryKeep(); const cur = ctl.tracks(); sheet.open(cur, subtitles.options(cur), onlineList(), lookList()); } else if (btn === 4) { openEpisodes(); return true; } else { ctl.togglePause(); }
           } else if (scrubbing) {
             // Jump to the cursor.
             const to = scrubMs;

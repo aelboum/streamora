@@ -19,7 +19,7 @@ import { SEARCH_KEY, EARLIER_KEY, LATER_KEY, SHOW_ALL_KEY, UNCERTAIN_KEY, LAST_K
 import type { Timing } from '../subtitles/timing.ts';
 import type { ProviderError, SubtitleCandidate } from '../subtitles/types.ts';
 import type { JobState } from '../subtitles/ai-translate.ts';
-import { TRANSLATE_KEY, AI_NOTE_KEY } from '../subtitles/ai-translate.ts';
+import { TRANSLATE_KEY, AI_NOTE_KEY, AI_OTHER_KEY, AI_TO_PREFIX } from '../subtitles/ai-translate.ts';
 import type { SubStyle } from '../services/track-prefs.ts';
 
 /** Row keys of the "Subtitle look" part: OK steps to the next choice (shown at once in the player). */
@@ -219,6 +219,8 @@ export function onlineRows(t: Translate, s: OnlineState, now: number, source: (p
     out.push({ key: EARLIER_KEY, label: t('vod.subsEarlier', { s: shift }), language: '' });
     out.push({ key: LATER_KEY, label: t('vod.subsLater', { s: shift }), language: '' });
   }
+  // E (2026-12-02): whether the subtitle on screen is kept on the USB drive (a note; OK does nothing).
+  if (s.kept) { out.push({ key: AI_NOTE_KEY, label: t(s.kept === 'kept' ? 'vod.subsKept' : s.kept === 'absent' ? 'vod.subsNotKept' : 'vod.subsKeepError'), language: '' }); }
   // 2026-12-01: the subtitle chosen for this title before — one OK, no search (a normal download).
   if (s.last) {
     const lk = candidateKey(s.last);
@@ -300,6 +302,16 @@ export function aiAutoRows(t: Translate, target: string, phase: 'idle' | 'search
   if (phase === 'searching') { return [{ key: AI_NOTE_KEY, label: t('vod.aiSearching'), language: '' }]; }
   const out: SheetAction[] = [{ key: TRANSLATE_KEY, label: t('vod.aiTranslate', { l: l }), language: '' }];
   if (phase === 'nothing') { out.push({ key: AI_NOTE_KEY, label: t('vod.aiNothing'), language: '' }); }
+  return out;
+}
+
+/** B (2026-12-02): "Translate into another language…"; open, the languages that can be chosen. */
+export function aiOtherRows(t: Translate, langs: string[], open: boolean): SheetAction[] {
+  if (!langs.length) { return []; }
+  const out: SheetAction[] = [{ key: AI_OTHER_KEY, label: t('vod.aiOther'), language: '' }];
+  for (let i = 0; open && i < langs.length; i++) {
+    out.push({ key: AI_TO_PREFIX + langs[i], label: t('vod.aiInto', { l: languageName(langs[i], uiLanguage(t), true) || langs[i] }), language: '' });
+  }
   return out;
 }
 

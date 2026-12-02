@@ -34,6 +34,7 @@ import type { InputQuiet } from './input-quiet.ts';
 import type { KeyRouter } from '../navigation/key-router.ts';
 import { TIZEN_KEY_NAMES } from '../navigation/keys.ts';
 import { createDiagnosticsScreen } from '../screens/diagnostics-screen.ts';
+import { createSpeedScreen } from '../screens/speed-screen.ts';
 import { createAboutScreen } from '../screens/about-screen.ts';
 import { createAiSettingsScreen } from '../screens/ai-settings-screen.ts';
 import { createPhonePairScreen, keyPurpose, PHONE_PAIR_SCREEN } from '../screens/ai-phone-pair-screen.ts';
@@ -113,6 +114,8 @@ import { createUserLists } from '../services/user-lists.ts';
 import type { UserLists } from '../services/user-lists.ts';
 import { createMyList } from '../services/my-list.ts';
 import type { MyList } from '../services/my-list.ts';
+import { createSlowChannelStore } from '../content/slow-channels.ts';
+import { createLivePlaceStore } from '../content/live-place.ts';
 import { createCategoryPrefsStore } from '../content/category-prefs.ts';
 import type { CategoryPrefsStore } from '../content/category-prefs.ts';
 import type { PlaybackEngine } from '../player/engine.ts';
@@ -476,7 +479,47 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
         if (!ctx.playlists) { return diskRead; }
         return Promise.all([diskRead, ctx.playlists.storageReport().then(function (r) { storageRep = r; }, function () { storageRep = null; })]).then(function () { /* both read */ });
       },
+      speed: { label: t('speed.title'), open: function () { nav.push('speed-test'); } },
       sections: function () { return storageDiagnostics(ctx, storageRep, t); }
+    }, nav);
+  });
+  // Speed test (owner, 2026-12-02): internet (Cloudflare) and the provider; only when the viewer starts it.
+  router.register('speed-test', function (_params, nav) {
+    const pid = ctx.playlists ? ctx.playlists.activeId() : null;
+    return createSpeedScreen({
+      doc: doc, t: t,
+      speed: { xhrFactory: ctx.platform.xhrFactory, now: now, setTimer: tm.setTimer, clearTimer: tm.clearTimer },
+      /** A movie from the middle of the list (no adult title). */
+      source: function () {
+        const vod = ctx.vod;
+        if (!vod || !pid || !vod.supported(pid)) { return Promise.resolve(null); }
+        // A running list or guide update would share the line.
+        vod.abortRefresh();
+        return vod.load(pid, 'movie').then(function (l): Promise<string | null> | null {
+          if (l.status !== 'ok' || !l.view.total) { return null; }
+          const pos: number[] = [];
+          const mid = Math.floor(l.view.total / 2);
+          for (let i = 0; i < 20 && mid + i < l.view.total; i++) { pos.push(mid + i); }
+          return l.view.ensure(pos).then(function (): Promise<string | null> | null {
+            for (let i = 0; i < pos.length; i++) {
+              const it = l.view.item(pos[i]);
+              if (it && !it.adult) { return vod.resolve(pid, vod.movieRef(pid, it)).then(function (s) { return s ? s.url : null; }); }
+            }
+            return null;
+          });
+        });
+      },
+      facts: function () {
+        const kind = ctx.platform.networkType ? ctx.platform.networkType() : Promise.resolve('');
+        return kind.then(function (k) {
+          const out: Array<{ label: string; value: string }> = [];
+          if (k) { out.push({ label: t('speed.network'), value: k === 'ETHERNET' ? t('speed.cable') : k === 'WIFI' ? 'Wi-Fi' : k }); }
+          const acc = pid ? ctx.accounts.get(pid) : null;
+          if (acc && acc.maxConnections) { out.push({ label: t('speed.connections'), value: String(acc.maxConnections) }); }
+          return out;
+        });
+      },
+      log: function (n, p) { ctx.log.info('speed test', { netMbps: n, providerMbps: p }); }
     }, nav);
   });
   router.register('exit-dialog', function (_params, nav) {
@@ -588,7 +631,7 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
       doc: doc, t: t, playlists: ctx.playlists, epg: ctx.epg, lists: ctx.lists, lifecycle: ctx.lifecycle, engine: ctx.engine,
       textInput: ctx.textInput, preferIme: preferIme, openLiveText: liveText, touch: ctx.platform.name === 'android', now: now, setTimer: tm.setTimer, clearTimer: tm.clearTimer, log: ctx.log, parental: ctx.parental,
       // Stage 14: Manage categories (not opened below the 150 MB floor).
-      catPrefs: ctx.catPrefs, memoryMB: ctx.memory.freeMB, minFreeMB: ctx.memory.workFloorMB,
+      catPrefs: ctx.catPrefs, place: createLivePlaceStore(ctx.kv), slow: createSlowChannelStore(ctx.kv, now), memoryMB: ctx.memory.freeMB, minFreeMB: ctx.memory.workFloorMB,
       // AI-08: AI info in the TV guide and Live TV (Red key / "AI info"); off until set up.
       ai: ctx.ai,
       reminders: reminders,
@@ -616,7 +659,7 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
       // S3: OpenSubtitles through the relay Worker (the key stays there; the TV sends public ids only).
       subtitleChoices: createChoiceStore(ctx.kv, now),
       // Lupin B (owner decision 2026-12-01): a downloaded online subtitle is kept on the USB drive
-      // (EliteStream/Subtitles/o-*.json) and used again without a download; nothing in a cloud store.
+      // (EliteStream/Subtitles/o-*.json, and a readable .srt) and used again without a download; nothing in a cloud store.
       subtitleCache: createOnlineCache(ctx.platform.externalDrive || null),
       // AI-05: the viewer's own Gemini key through the AI layer (its limits apply); translations are
       // kept only on a USB drive (EliteStream/Subtitles/), never in a cloud store.

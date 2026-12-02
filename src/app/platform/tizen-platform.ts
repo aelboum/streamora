@@ -73,6 +73,20 @@ export function createTizenPlatform(win: PlatformWindow): Platform {
         }
       });
     },
+    networkType: function () {
+      return new Promise(function (resolve) {
+        const si = api.systeminfo;
+        if (!si.getPropertyValue) { resolve(''); return; }
+        try {
+          si.getPropertyValue('NETWORK', function (v: unknown) {
+            const n = v ? (v as { networkType?: unknown }).networkType : '';
+            resolve(typeof n === 'string' && /^[A-Z0-9_]{1,12}$/.test(n) && n !== 'UNKNOWN' && n !== 'NONE' ? n : '');
+          }, function () { resolve(''); });
+        } catch (e) {
+          resolve('');
+        }
+      });
+    },
     exit: function () {
       api.application.getCurrentApplication().exit();
     },

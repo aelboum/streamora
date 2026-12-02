@@ -42,7 +42,7 @@ export const SERIES = [
 ];
 
 export const VOD_INFO = {
-  5001: { info: { name: 'The Long Night', plot: 'A long night in a small town – “with Unicode”.', genre: 'Thriller', director: 'A. Director', cast: 'One, Two', releasedate: '2019-10-01', duration_secs: 6300, duration: '01:45:00', rating: '7.4', movie_image: 'http://img.example.org/big/5001.jpg', backdrop_path: ['http://img.example.org/bd/5001.jpg'] }, movie_data: { stream_id: 5001, name: 'The Long Night', container_extension: 'mkv' } },
+  5001: { info: { name: 'The Long Night', plot: 'A long night in a small town – “with Unicode”.', genre: 'Thriller', director: 'A. Director', cast: 'One, Two', releasedate: '2019-10-01', duration_secs: 6300, duration: '01:45:00', rating: '7.4', age: '16+', movie_image: 'http://img.example.org/big/5001.jpg', backdrop_path: ['http://img.example.org/bd/5001.jpg'] }, movie_data: { stream_id: 5001, name: 'The Long Night', container_extension: 'mkv' } },
   5002: { info: { description: 'Une fille à Paris.', genre: 'Comédie', duration: '02:02:00' }, movie_data: { stream_id: 5002, container_extension: 'mp4' } },
   5003: { info: [], movie_data: {} },
   5004: 'not an object'

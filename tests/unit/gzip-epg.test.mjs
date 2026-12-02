@@ -158,6 +158,7 @@ const M3U = '#EXTM3U\n#EXTINF:-1 tvg-id="news.one.uk",News One HD\nhttp://s.exam
 
 async function setup(e, epgUrl) {
   const a = await e.playlists.add({ name: 'P', kind: 'm3u', url: 'http://s.example/list.m3u', epgUrl });
+  if (a.ok) { await e.playlists.update(a.playlist.id, { epgTime: 'auto' }); } // the fixture guides state correct +0000 offsets
   assert.equal(a.ok, true, JSON.stringify(a));
   await e.playlists.refresh(a.playlist.id).result;
   const l = await e.playlists.loadLive(a.playlist.id);

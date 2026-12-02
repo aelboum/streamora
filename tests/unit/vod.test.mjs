@@ -4,7 +4,8 @@
 // credential redaction. Synthetic fixtures: tests/fakes/fake-xtream-vod.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseVodStream, parseSeries, parseVodInfo, parseSeriesInfo } from '../../src/api/xtream/xtream-types.ts';
+import { parseVodStream, parseSeries, parseVodInfo, parseSeriesInfo, toAge } from '../../src/api/xtream/xtream-types.ts';
+import { ageGroup, ageText } from '../../src/components/age-badge.ts';
 import { createVodPageWriter, createVodView, isVodIndex } from '../../src/content/vod-pages.ts';
 import { createVodService } from '../../src/services/vod-service.ts';
 import { createPlaylistService } from '../../src/services/playlist-service.ts';
@@ -495,4 +496,15 @@ test('empty catalogue: provider lists categories but no titles', async () => {
   const r = await e.vod.refresh(id, 'movie').result;
   assert.deepEqual([r.ok, r.code], [false, 'empty']);
   assert.equal((await e.vod.load(id, 'movie')).status, 'missing');
+});
+
+test('Age rating for movies and series (2026-12-02): age / mpaa_rating / certification as stated; nothing guessed', () => {
+  assert.deepEqual(['12+', '16', 16, 'PG-13', 'tv-ma', 'AL', '0+', 'Rated R', ' 18 '].map(toAge), ['12+', '16', '16', 'PG-13', 'TV-MA', 'AL', 'AL', 'R', '18']);
+  assert.deepEqual(['', 'N/A', 'NR', 'Not Rated', 'unrated', '99', 'twelve years', null, undefined, {}].map(toAge), ['', '', '', '', '', '', '', '', '', '']);
+  assert.equal(parseVodInfo({ info: { name: 'X', age: '12+' }, movie_data: {} }).age, '12+');
+  assert.equal(parseVodInfo({ info: { name: 'X', mpaa_rating: 'PG-13' }, movie_data: {} }).age, 'PG-13');
+  assert.equal(parseVodInfo({ info: { name: 'X' }, movie_data: {} }).age, '');
+  assert.equal(parseSeriesInfo({ info: { name: 'S', age: '16' }, episodes: {} }, 'S').info.age, '16');
+  assert.deepEqual(['G', 'PG', 'PG-13', 'R', 'NC-17', 'TV-MA', 'TV-14'].map(ageGroup), ['all', 'young', 'teen', 'adult', 'adult', 'adult', 'teen']);
+  assert.deepEqual(['PG-13', '12+', 'NC-17'].map(ageText), ['PG-13', '12', 'NC-17']);
 });

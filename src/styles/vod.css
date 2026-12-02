@@ -427,6 +427,36 @@ div.ss-details {
   color: {{color.textMuted}};
 }
 
+/* Genre chip: icon + the provider's word, in the meta line (no extra height). */
+.ss-genre {
+  display: inline-block;
+  height: 30px;
+  margin-left: 12px;
+  padding: 0 12px 0 8px;
+  box-sizing: border-box;
+  border-radius: 15px;
+  line-height: 30px;
+  vertical-align: middle;
+  white-space: nowrap;
+  color: {{color.text}};
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.ss-genre__icon {
+  display: inline-block;
+  width: 24px;
+  margin-right: 6px;
+  font-size: 22px;
+  line-height: 30px;
+  vertical-align: top;
+}
+
+.ss-genre__name {
+  font-size: 20px;
+  line-height: 30px;
+  vertical-align: top;
+}
+
 .ss-details__plot {
   margin-top: 18px;
   font-size: 24px;
@@ -809,11 +839,13 @@ div.ss-details {
 .ss-tracks__row {
   display: flex;
   align-items: center;
-  height: 72px;
+  box-sizing: border-box;
+  min-height: 72px;
   margin-bottom: 8px;
-  padding: 0 24px;
+  padding: 10px 24px;
   border-radius: 14px;
   font-size: 28px;
+  line-height: 34px;
   color: {{color.textBody}};
 }
 
@@ -825,11 +857,13 @@ div.ss-details {
   box-shadow: {{ring}};
 }
 
+/* Long messages and release names wrap (at most four lines). */
 .ss-tracks__name {
   flex: 1;
-  white-space: nowrap;
+  min-width: 0;
+  max-height: 136px;
+  word-wrap: break-word;
   overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .ss-tracks__check { width: 40px; font-size: 36px; text-align: right; }

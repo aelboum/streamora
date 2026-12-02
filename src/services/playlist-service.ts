@@ -90,6 +90,9 @@ export interface PlaylistChanges {
   name?: string;
   epgUrl?: string | null;
   liveFormat?: LiveFormat;
+  /** Guide times (PlaylistDef.epgTime / epgShiftMin). */
+  epgTime?: 'auto' | 'local';
+  epgShiftMin?: number;
   /** Replace the credentials (and, for M3U, the URL). */
   url?: string;
   server?: string;
@@ -989,6 +992,13 @@ export function createPlaylistService(o: PlaylistServiceOptions): PlaylistServic
       if (ch.liveFormat !== undefined) {
         def.liveFormat = ch.liveFormat === 'm3u8' ? 'm3u8' : 'ts';
       }
+      if (ch.epgTime !== undefined) {
+        def.epgTime = ch.epgTime === 'auto' ? 'auto' : 'local';
+      }
+      if (ch.epgShiftMin !== undefined) {
+        const sh = Math.max(-180, Math.min(180, Math.round((+ch.epgShiftMin || 0) / 30) * 30));
+        if (sh) { def.epgShiftMin = sh; } else { delete def.epgShiftMin; }
+      }
       const sourceChanged = ch.url !== undefined || ch.server !== undefined || ch.username !== undefined || ch.password !== undefined;
       if (!sourceChanged) {
         return saveList(list, 'update') ? { ok: true, playlist: def } : (st.status === 'ok' ? storageError() : protectedError());
@@ -1051,6 +1061,8 @@ export function createPlaylistService(o: PlaylistServiceOptions): PlaylistServic
       o.kv.remove('catprefs.live.' + id); // Stage 14: category order / hidden (content/category-prefs.ts)
       o.kv.remove('catprefs.movie.' + id);
       o.kv.remove('catprefs.series.' + id);
+      o.kv.remove('liveplace.' + id); // content/live-place.ts
+      o.kv.remove('slowch.' + id); // content/slow-channels.ts
       o.kv.remove(ACCOUNT_KEY_PREFIX + id); // S2 (approved exception): expiry of an explicitly removed playlist
       return o.secrets.remove(id).then(null, function () { /* already gone */ }).then(function () {
         return o.catalogue.removePlaylist(id);
@@ -1486,6 +1498,8 @@ export function createPlaylistService(o: PlaylistServiceOptions): PlaylistServic
           o.kv.remove('catprefs.live.' + id); // Stage 14: category order / hidden (content/category-prefs.ts)
           o.kv.remove('catprefs.movie.' + id);
           o.kv.remove('catprefs.series.' + id);
+          o.kv.remove('liveplace.' + id); // content/live-place.ts
+          o.kv.remove('slowch.' + id); // content/slow-channels.ts
           o.kv.remove(ACCOUNT_KEY_PREFIX + id); // S2 (approved exception): explicit wipe only
           chain = chain.then(function () {
             return o.secrets.remove(id).then(null, function () { /* already gone */ }).then(function () {

@@ -21,7 +21,8 @@ import { carriesCredentials } from '../api/http-client.ts';
 import { originOf } from '../api/url.ts';
 import type { CatalogueStore } from '../storage/catalogue-store.ts';
 import type { PlaylistService } from './playlist-service.ts';
-import type { Channel, Programme } from '../models/content.ts';
+import type { Channel, EpgTime, Programme } from '../models/content.ts';
+import { epgTimeKey, epgTimeOf } from '../models/content.ts';
 import type { Logger } from '../utils/log.ts';
 import { createXmltvParser } from '../content/xmltv-parser.ts';
 import { createByteTextDecoder, gzipByName, startsLikeGzip } from '../content/gzip.ts';
@@ -165,6 +166,8 @@ export function createEpgService(o: EpgServiceOptions): EpgService {
     progress?: (done: number, of: number, kept: number) => void): Promise<FetchResult> {
     const t0 = o.now();
     const table = o.playlists.epgTable;
+    // The panel table carries absolute timestamps: only the playlist's shift applies.
+    const sh = epgTimeOf(o.playlists.get(playlistId)).shiftMin * 60000;
     let next = 0;
     let finished = 0;
     let withData = 0;
@@ -193,7 +196,7 @@ export function createEpgService(o: EpgServiceOptions): EpgService {
             if (rows === null) { failed++; }
             let any = false;
             for (let i = 0; rows && i < rows.length; i++) {
-              if (builder.addOwn(c, rows[i].start, rows[i].end, rows[i].title, rows[i].desc || '')) { kept++; any = true; }
+              if (builder.addOwn(c, rows[i].start + sh, rows[i].end + sh, rows[i].title, rows[i].desc || '')) { kept++; any = true; }
             }
             if (any) { withData++; }
           }, function () { failed++; }).then(function () {
@@ -305,7 +308,7 @@ export function createEpgService(o: EpgServiceOptions): EpgService {
    * as a whole. Limits: compressed bytes ≤ maxGzipBytes, decompressed bytes ≤ maxChars.
    */
   function fetchOne(url: string, builder: EpgBuilder, onProgress: ((c: number, p: number) => void) | undefined,
-    register: (abort: () => void) => void, binary: boolean): Promise<FetchResult> {
+    register: (abort: () => void) => void, binary: boolean, time?: EpgTime): Promise<FetchResult> {
     let parsed = 0;
     let kept = 0;
     let lastReport = 0;
@@ -322,7 +325,7 @@ export function createEpgService(o: EpgServiceOptions): EpgService {
       if (builder.addProgramme(p.channel, p.start, p.stop, p.title || p.subTitle, p.desc, p.rating)) {
         kept++;
       }
-    }, { defaultOffsetMin: o.limits.defaultOffsetMin });
+    }, { defaultOffsetMin: o.limits.defaultOffsetMin, localTime: !!time && time.local, shiftMin: time ? time.shiftMin : 0 });
     function feed(text: string): boolean {
       if (!text) {
         return true;
@@ -392,7 +395,7 @@ export function createEpgService(o: EpgServiceOptions): EpgService {
       }
       if (restartBinary) {
         slicer.cancel();
-        return fetchOne(url, builder, onProgress, register, true);
+        return fetchOne(url, builder, onProgress, register, true, time);
       }
       if (gzError) {
         return { ok: false, code: gzError === 'too-large' ? 'too-large' : 'bad-gzip', parsed: kept, detail: gzError };
@@ -413,7 +416,7 @@ export function createEpgService(o: EpgServiceOptions): EpgService {
       return slicer.drained().then(function (): FetchResult | Promise<FetchResult> {
         if (restartBinary) {
           // The whole (small) body arrived before the first slice saw the gzip magic.
-          return fetchOne(url, builder, onProgress, register, true);
+          return fetchOne(url, builder, onProgress, register, true, time);
         }
         if (gzError) {
           return { ok: false, code: gzError === 'too-large' ? 'too-large' : 'bad-gzip', parsed: kept, detail: gzError };
@@ -463,7 +466,9 @@ export function createEpgService(o: EpgServiceOptions): EpgService {
       // Stale when missing, older than staleMs, or the stored window ends within 2 hours.
       // EPG-3: a guide built the old way (no country-aware map) is rebuilt once.
       // F: a category hidden when the guide was built is shown again: its channels need a download.
-      return !index || o.now() - index.builtAt > o.limits.staleMs || o.now() + 2 * 3600000 > index.to || index.gv !== GUIDE_BUILD_VERSION ||
+      // Owner 2026-12-02: a guide built with another guide time setting is rebuilt once.
+      const timeChanged = !!index && !!status.playlistId && (index.tm || 'auto|0') !== epgTimeKey(epgTimeOf(o.playlists.get(status.playlistId)));
+      return !index || timeChanged || o.now() - index.builtAt > o.limits.staleMs || o.now() + 2 * 3600000 > index.to || index.gv !== GUIDE_BUILD_VERSION ||
         (!!o.hiddenOf && !!status.playlistId && !hiddenSubset(index.vh, o.hiddenOf(status.playlistId)));
     },
 
@@ -494,6 +499,9 @@ export function createEpgService(o: EpgServiceOptions): EpgService {
       const builder = createEpgBuilder(channels, t0 - o.limits.pastHours * 3600000, t0 + o.limits.futureHours * 3600000,
         o.limits.maxPerChannel, o.limits.maxTotal, countryOf, function (cc) { return !hasOwnGuide(cc); });
       const def = o.playlists.get(playlistId);
+      // Owner 2026-12-02: the playlist's own guides follow its guide time setting; free guides do not.
+      const time = epgTimeOf(def);
+      const ownUrl: Record<string, boolean> = {};
       let countries: string[] = [];
       function done(r: Partial<EpgRefreshResult> & { ok: boolean }, sources: number): EpgRefreshResult {
         return { ok: r.ok, code: r.code, sources: sources, channels: r.channels || 0, programmes: r.programmes || 0, ms: o.now() - t0, mapped: r.mapped || 0, countries: countries };
@@ -504,6 +512,7 @@ export function createEpgService(o: EpgServiceOptions): EpgService {
           const s = sources[i];
           if (s.kind === 'xmltv' && urls.indexOf(s.url) < 0) {
             urls.push(s.url);
+            ownUrl[s.url] = true;
           }
         }
         if (o.freeGuides && o.freeGuides()) {
@@ -568,7 +577,7 @@ export function createEpgService(o: EpgServiceOptions): EpgService {
             }
             const ts = o.now();
             const progress = onProgress ? function (c: number, p: number) { onProgress(c, p, j + 1 + lead, total); } : undefined;
-            const once = function (): Promise<FetchResult> { return fetchOne(u, builder, progress, function (a) { current = a; }, gzipByName(u)); };
+            const once = function (): Promise<FetchResult> { return fetchOne(u, builder, progress, function (a) { current = a; }, gzipByName(u), ownUrl[u] ? time : undefined); };
             let retried = false;
             return once().then(function (r): FetchResult | Promise<FetchResult> {
               // C: a download that failed before any guide data was read (refused, cut off, bad
@@ -603,6 +612,7 @@ export function createEpgService(o: EpgServiceOptions): EpgService {
             return done({ ok: false, code: firstCode || 'network' }, urls.length);
           }
           const built = builder.finish(o.now());
+          built.payload.tm = epgTimeKey(time);
           const mapped = guideCoverage(built.payload, channels);
           built.payload.cov = [mapped, channels.length];
           // M: with few channels shown, which ones found no guide (names and tvg-ids only; helps
@@ -671,7 +681,10 @@ export function createEpgService(o: EpgServiceOptions): EpgService {
         return Promise.resolve(c.list);
       }
       const pid = status.playlistId;
-      return o.playlists.shortEpg(pid, channel, 4).then(function (list) {
+      return o.playlists.shortEpg(pid, channel, 4).then(function (raw) {
+        // Absolute timestamps: only the playlist's shift applies.
+        const sh = epgTimeOf(o.playlists.get(pid)).shiftMin * 60000;
+        const list = raw && sh ? raw.map(function (x) { return { start: x.start + sh, end: x.end + sh, title: x.title, desc: x.desc, rating: x.rating }; }) : raw;
         if (status.playlistId === pid) {
           shortCache[k] = { at: o.now(), list: list };
         }

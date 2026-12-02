@@ -85,8 +85,8 @@ export function createPlayerScreen(d: PlayerDeps, p: PlayerParams, _nav: Router)
     switch (s.phase) {
       case 'tuning': return t('player.loading');
       case 'loading': return s.ready ? '' : t('player.loading'); // prepared: the picture is coming
-      case 'buffering': return t('player.buffering', { pct: Math.round(s.bufferPercent) });
-      case 'retrying': return t('player.reconnecting', { n: s.attempt });
+      case 'buffering': return t('player.buffering', { pct: Math.round(s.bufferPercent) }) + (s.slow ? ' · ' + t('player.slowChannel') : '');
+      case 'retrying': return s.attempt ? t('player.reconnecting', { n: s.attempt }) : t('player.steadying');
       case 'paused': return t('player.paused');
       case 'error': return t('player.err.' + (s.error || 'unknown'));
       default: return '';
@@ -269,7 +269,8 @@ export function createPlayerScreen(d: PlayerDeps, p: PlayerParams, _nav: Router)
       case 'ok': {
         const i = listFocus;
         closeList();
-        if (i !== pos) { tuneTo(list, i); } else { renderBanner(); showBanner(true); }
+        // OK on the channel that plays opens it again (cures lost or late sound without CH+ and CH-).
+        if (i !== pos) { tuneTo(list, i); } else { ctl.retry(); renderBanner(); showBanner(true); }
         return true;
       }
       case 'channelList': closeList(); return true;
@@ -288,6 +289,11 @@ export function createPlayerScreen(d: PlayerDeps, p: PlayerParams, _nav: Router)
       offLife = d.lifecycle.on(function (e) {
         if (e === 'hidden') { ctl.suspend(); }
         if (e === 'visible') { ctl.restore(); }
+        // The network is back: a channel that failed for lack of it starts again by itself.
+        if (e === 'online') {
+          const st = ctl.state();
+          if (st.phase === 'error' && (st.error === 'connection' || st.error === 'timeout')) { ctl.retry(); }
+        }
       });
       renderBanner();
       showBanner(true);

@@ -8,6 +8,7 @@ import type { UserLists } from '../services/user-lists.ts';
 import type { Lifecycle } from '../app/lifecycle.ts';
 import type { PlaybackEngine } from '../player/engine.ts';
 import { createLiveController } from '../player/live-controller.ts';
+import type { LiveControllerOptions } from '../player/live-controller.ts';
 import type { Translate } from '../i18n/strings.ts';
 import type { Logger } from '../utils/log.ts';
 import type { KeyboardParams } from './keyboard-overlay.ts';
@@ -52,6 +53,10 @@ export interface LiveScreenDeps {
   preview?: { debounceMs: number } | null;
   /** Stage 14: category order / hidden categories, and the memory floor for the manager. */
   catPrefs?: CategoryPrefsStore | null;
+  /** Channels that deliver too slowly open with a larger buffer. */
+  slow?: SlowChannelStore | null;
+  /** Live TV opens where it was left. */
+  place?: LivePlaceStore | null;
   memoryMB?: () => number;
   minFreeMB?: number;
   /** AI-08: AI programme information (absent = the dialog says AI is not set up). */
@@ -60,6 +65,8 @@ export interface LiveScreenDeps {
   reminders?: ReminderStore | null;
 }
 
+import type { SlowChannelStore } from '../content/slow-channels.ts';
+import type { LivePlaceStore } from '../content/live-place.ts';
 import type { Parental } from '../services/parental.ts';
 import type { OpenLiveText } from './live-keyboard-overlay.ts';
 
@@ -71,7 +78,15 @@ export function textOpener(preferIme: boolean): OpenText {
   };
 }
 
+/** Larger buffer (s) for slow channels: 6 s gave 4-10 times fewer stops than 2 s on the TV (2026-12-02). */
+const SLOW_BUFFER_SEC = 6;
+
 export function registerLiveScreens(router: Router, d: LiveScreenDeps): void {
+  function slowOf(playlistId: string, watch: boolean): LiveControllerOptions['slow'] {
+    if (!d.slow) { return undefined; }
+    const c = d.slow.of(playlistId);
+    return watch ? { sec: SLOW_BUFFER_SEC, has: c.has, mark: c.mark, clear: c.clear } : { sec: SLOW_BUFFER_SEC, has: c.has };
+  }
   const openText = textOpener(d.preferIme);
   router.register('live-tv', function (p, nav) {
     const lp = p as unknown as LiveTvParams;
@@ -80,7 +95,7 @@ export function registerLiveScreens(router: Router, d: LiveScreenDeps): void {
     return createLiveTvScreen({
       doc: d.doc, t: d.t, playlists: d.playlists, epg: d.epg, lists: d.lists, now: d.now,
       setTimer: d.setTimer, clearTimer: d.clearTimer, openText: openText, openLiveText: d.openLiveText, log: d.log.child('live'), parental: d.parental,
-      catPrefs: d.catPrefs, memoryMB: d.memoryMB, minFreeMB: d.minFreeMB,
+      catPrefs: d.catPrefs, place: d.place, memoryMB: d.memoryMB, minFreeMB: d.minFreeMB,
       preview: engine && pv ? function () {
         return createLivePreview({
           doc: d.doc, t: d.t, engine: engine, lifecycle: d.lifecycle,
@@ -91,7 +106,7 @@ export function registerLiveScreens(router: Router, d: LiveScreenDeps): void {
               resolve: function (ch) { return d.playlists.resolvePlayback(lp.playlistId, ch); },
               setTimer: d.setTimer, clearTimer: d.clearTimer, now: d.now,
               bufferSec: d.player.bufferSec, prepareTimeoutMs: d.player.prepareTimeoutMs, prepareStallMs: d.player.prepareStallMs,
-              zapDebounceMs: pv.debounceMs, retryDelaysMs: [], log: d.log.child('preview')
+              zapDebounceMs: pv.debounceMs, retryDelaysMs: [], slow: slowOf(lp.playlistId, false), log: d.log.child('preview')
             });
           }
         });
@@ -110,7 +125,7 @@ export function registerLiveScreens(router: Router, d: LiveScreenDeps): void {
           resolve: function (ch) { return d.playlists.resolvePlayback(playlistId, ch); },
           setTimer: d.setTimer, clearTimer: d.clearTimer, now: d.now,
           bufferSec: d.player.bufferSec, prepareTimeoutMs: d.player.prepareTimeoutMs, prepareStallMs: d.player.prepareStallMs, zapDebounceMs: d.player.zapDebounceMs,
-          zapQuietMs: d.player.zapQuietMs, retryDelaysMs: d.player.retryDelaysMs, log: d.log.child('player'),
+          zapQuietMs: d.player.zapQuietMs, retryDelaysMs: d.player.retryDelaysMs, slow: slowOf(playlistId, true), log: d.log.child('player'),
           onPlaying: function (ch) { d.lists.markWatched(playlistId, ch.id); zapHistory.tuned(playlistId, ch.id); }
         });
       }
@@ -132,7 +147,7 @@ export function registerLiveScreens(router: Router, d: LiveScreenDeps): void {
               resolve: function (ch) { return d.playlists.resolvePlayback(gp.playlistId, ch); },
               setTimer: d.setTimer, clearTimer: d.clearTimer, now: d.now,
               bufferSec: d.player.bufferSec, prepareTimeoutMs: d.player.prepareTimeoutMs, prepareStallMs: d.player.prepareStallMs,
-              zapDebounceMs: 0, retryDelaysMs: [], log: d.log.child('guide-video')
+              zapDebounceMs: 0, retryDelaysMs: [], slow: slowOf(gp.playlistId, false), log: d.log.child('guide-video')
             });
           }
         });

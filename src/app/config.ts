@@ -70,7 +70,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   },
   storage: { sectionBudgetChars: 5000000, sectionMaxChars: 20000000 },
   security: { pinIterations: 600000, pinMaxAttempts: 5, pinLockoutMs: 60000 },
-  player: { liveBufferSec: 2, prepareTimeoutMs: 15000, prepareStallMs: 3000, zapDebounceMs: 400, numberEntryMs: 2000 },
+  player: { liveBufferSec: 2, prepareTimeoutMs: 15000, prepareStallMs: 3000, zapDebounceMs: 250, numberEntryMs: 2000 },
   ui: { keyRepeatThrottleMs: 110, language: 'en', theme: 'dark', keyboard: 'auto' },
   epg: { pastHours: 2, futureHours: 24, staleHours: 12, maxPerChannel: 300, maxProgrammes: 400000, defaultOffsetMin: 0, maxGzipMB: 30 },
   logging: { level: 'info', capacity: 200 }

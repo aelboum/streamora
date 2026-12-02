@@ -8,7 +8,8 @@ import { createButtonList } from '../components/button-list.ts';
 import { createFrame, createInfoList } from '../components/ui.ts';
 import type { Frame, Tone } from '../components/ui.ts';
 import type { PlaylistService } from '../services/playlist-service.ts';
-import type { CatalogueMeta, PlaylistDef } from '../models/content.ts';
+import type { CatalogueMeta, EpgTime, PlaylistDef } from '../models/content.ts';
+import { epgTimeOf } from '../models/content.ts';
 import type { Translate } from '../i18n/strings.ts';
 import type { ConfirmParams } from './confirm-dialog.ts';
 import type { ImportDialogParams } from './import-dialog.ts';
@@ -35,7 +36,16 @@ export function createPlaylistDetails(d: DetailsDeps, p: DetailsParams, nav: Rou
   const t = d.t;
   const info = createInfoList(d.doc);
   const labels = [t('details.refresh'), t('details.edit'), t('details.activate'), t('details.remove')];
-  if (p.fromSettings && d.playlists.list().length > 1) { labels.push(t('details.allAccounts')); }
+  const actions: Array<() => void> = [
+    function () { refresh(); },
+    function () { nav.push('playlist-form', { mode: 'edit', id: p.id }); },
+    function () { d.playlists.setActive(p.id); render(); },
+    function () { remove(); }
+  ];
+  if (p.fromSettings && d.playlists.list().length > 1) { labels.push(t('details.allAccounts')); actions.push(function () { nav.push('playlists'); }); }
+  // Owner 2026-12-02: guide times per playlist (local time of the TV by default).
+  labels.push(t('details.epgTime'));
+  actions.push(function () { openEpgTime(); });
   const buttons = createButtonList(d.doc, labels, true);
   let frame: Frame | null = null;
   let meta: CatalogueMeta | null = null;
@@ -53,6 +63,7 @@ export function createPlaylistDetails(d: DetailsDeps, p: DetailsParams, nav: Rou
       { label: t('details.type'), value: t('kind.' + def.kind) },
       { label: t('details.server'), value: def.server },
       { label: t('details.format'), value: def.liveFormat === 'ts' ? t('form.format.ts') : t('form.format.m3u8') },
+      { label: t('details.epgTime'), value: epgTimeText(epgTimeOf(def)) },
       {
         label: t('details.status'),
         value: !st ? t('playlists.neverLoaded') : st.ok ? t('details.ok') : t('err.' + (st.code || 'network')) + httpStatusSuffix(st.code, st.message),
@@ -114,6 +125,37 @@ export function createPlaylistDetails(d: DetailsDeps, p: DetailsParams, nav: Rou
     nav.openOverlay('confirm', cp as unknown as Record<string, unknown>);
   }
 
+  /** "Local time of the TV", "As in the guide +1:30". */
+  function epgTimeText(x: EpgTime): string {
+    const base = x.local ? t('epgTime.local') : t('epgTime.auto');
+    if (!x.shiftMin) { return base; }
+    const a = Math.abs(x.shiftMin);
+    return base + ' ' + (x.shiftMin > 0 ? '+' : '\u2212') + Math.floor(a / 60) + ':' + (a % 60 ? '30' : '00');
+  }
+
+  function openEpgTime(): void {
+    const def = d.playlists.get(p.id);
+    if (!def) { return; }
+    const cur = epgTimeOf(def);
+    function set(ch: { epgTime?: 'auto' | 'local'; epgShiftMin?: number }): void {
+      // The guide built with the old setting becomes stale: Live TV rebuilds it once.
+      d.playlists.update(p.id, ch).then(function () { if (alive) { render(); } });
+    }
+    const cp: ConfirmParams = {
+      title: t('details.epgTime'),
+      paragraphs: [t('epgTime.body'), t('epgTime.now', { v: epgTimeText(cur) })],
+      // The first button has the focus: the safe choice goes first (confirm-dialog.ts).
+      buttons: [
+        { label: t('common.cancel') },
+        { label: t('epgTime.local'), run: function () { set({ epgTime: 'local', epgShiftMin: 0 }); } },
+        { label: t('epgTime.auto'), run: function () { set({ epgTime: 'auto', epgShiftMin: 0 }); } },
+        { label: t('epgTime.earlier'), run: function () { set({ epgShiftMin: Math.max(-180, cur.shiftMin - 30) }); } },
+        { label: t('epgTime.later'), run: function () { set({ epgShiftMin: Math.min(180, cur.shiftMin + 30) }); } }
+      ]
+    };
+    nav.openOverlay('confirm', cp as unknown as Record<string, unknown>);
+  }
+
   function remove(): void {
     const def = d.playlists.get(p.id);
     const cp: ConfirmParams = {
@@ -138,11 +180,7 @@ export function createPlaylistDetails(d: DetailsDeps, p: DetailsParams, nav: Rou
   focus.register({
     id: 'actions', kind: 'row', size: function () { return buttons.size(); }, neighbours: {},
     onSelect: function (i) {
-      if (i === 0) { refresh(); }
-      if (i === 1) { nav.push('playlist-form', { mode: 'edit', id: p.id }); }
-      if (i === 2) { d.playlists.setActive(p.id); render(); }
-      if (i === 3) { remove(); }
-      if (i === 4) { nav.push('playlists'); }
+      if (actions[i]) { actions[i](); }
     }
   });
 

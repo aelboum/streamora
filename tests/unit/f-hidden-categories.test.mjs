@@ -66,6 +66,7 @@ function env(opts = {}) {
 
 async function imported(e) {
   const p = (await e.playlists.add({ name: 'P', kind: 'm3u', url: 'http://provider.example/get.php?username=demo_user&password=demo_pass' })).playlist;
+  await e.playlists.update(p.id, { epgTime: 'auto' }); // the fixture guides state correct +0000 offsets
   e.playlists.setActive(p.id);
   const r = await e.playlists.refresh(p.id).result;
   assert.equal(r.ok, true, JSON.stringify(r));
@@ -249,6 +250,7 @@ test('L guide: with few channels shown the panel guide is fetched per channel (n
   const limits = { maxChars: 50000000, idleTimeoutMs: 5000, totalTimeoutMs: 60000, pastHours: 2, futureHours: 24, maxPerChannel: 300, maxTotal: 100000, staleMs: 12 * 3600000, defaultOffsetMin: 0, maxGzipBytes: 5000000 };
   const epg = createEpgService({ playlists, catalogue, http, now: () => NOW, timers, log, limits, perChannel: true });
   const p = (await playlists.add({ name: 'P', kind: 'm3u', url: SRV + '/get.php?username=demo_user&password=demo_pass_9f3k' })).playlist;
+  await playlists.update(p.id, { epgTime: 'auto' }); // the fixture guides state correct +0000 offsets
   assert.equal((await playlists.refresh(p.id).result).ok, true);
   const channels = (await playlists.loadLive(p.id)).catalogue.channels;
   assert.equal(channels.every((c) => c.streamRef.kind === 'xtream'), true, 'panel channels');
@@ -362,6 +364,7 @@ test('O-app guide: with Moroccan channels shown the official sites are read (onl
   const limits = { maxChars: 50000000, idleTimeoutMs: 5000, totalTimeoutMs: 60000, pastHours: 2, futureHours: 24, maxPerChannel: 300, maxTotal: 100000, staleMs: 12 * 3600000, defaultOffsetMin: 0, maxGzipBytes: 5000000 };
   const epg = createEpgService({ playlists, catalogue, http, now: () => now, timers, log, limits, officialGuides: true });
   const p = (await playlists.add({ name: 'P', kind: 'm3u', url: 'https://lists.example/list.m3u' })).playlist;
+  await playlists.update(p.id, { epgTime: 'auto' }); // the fixture guides state correct +0000 offsets
   assert.equal((await playlists.refresh(p.id).result).ok, true);
   const channels = (await playlists.loadLive(p.id)).catalogue.channels;
   await epg.load(p.id);

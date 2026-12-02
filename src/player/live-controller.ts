@@ -12,7 +12,14 @@
 //     buffering report within 0.2–0.42 s (docs/STAGE-5.1-REPORT.md §3). Dead channels report no
 //     buffering and are never reopened. One reopen per tune; 0 disables it;
 //   - a dead channel (error before the first picture) shows the error; no automatic loop;
-//   - a drop during playback is retried at the live edge up to 3 times (2/5/10 s), then error;
+//   - a drop during playback is retried at the live edge up to 3 times (2/5/10 s), then error. The
+//     count starts again only after STABLE_MS of playback, so a stream that keeps dropping right after
+//     its picture ends in an error instead of reconnecting for ever (2026-12-02);
+//   - a stall during playback (2026-12-02): buffering for BUFFER_STUCK_MS, or a position that stands
+//     still for FROZEN_MS without any report from the engine, counts as a drop. A missed "buffering
+//     complete" is noticed by the position moving on;
+//   - a channel that rebuffers STORM_COUNT times in STORM_MS (2026-12-02, measured: the provider delivers
+//     too slowly) is reopened once with a larger buffer and remembered; still slow = LiveState.slow;
 //   - pause/resume where the stream allows it;
 //   - suspend/restore when the app is hidden/shown.
 // Stream URLs come from `resolve` (PlaylistService.resolvePlayback) and are never logged.
@@ -38,7 +45,25 @@ export interface LiveState {
    * position only ~0.5 s after that (TV diagnostics), while the picture may already show.
    */
   ready: boolean;
+  /** The channel keeps rebuffering with the larger buffer: its source delivers too slowly. */
+  slow?: boolean;
 }
+
+/** Playback this long makes the next drop a first attempt again. */
+export const STABLE_MS = 10000;
+/** Buffering this long after the picture = a drop. */
+export const BUFFER_STUCK_MS = 20000;
+/** Position unchanged this long while "playing" = a drop (only when the engine reports positions). */
+export const FROZEN_MS = 12000;
+/** This many rebuffers within this time = reopen with the larger buffer. */
+export const STORM_COUNT = 3;
+export const STORM_MS = 30000;
+/** With the larger buffer: this many within this time = the viewer is told. */
+export const SLOW_COUNT = 3;
+export const SLOW_MS = 120000;
+/** This long without any rebuffer: the channel is no longer remembered as slow. */
+export const RECOVERED_MS = 600000;
+const POLL_MS = 3000;
 
 export interface LiveControllerOptions {
   engine: PlaybackEngine | null;
@@ -58,6 +83,8 @@ export interface LiveControllerOptions {
   retryDelaysMs: number[];
   /** Reopen once when the engine has not prepared this long after its first buffering report. 0 = off. */
   prepareStallMs?: number;
+  /** Larger buffer for slow channels; without `mark` (previews) a channel is never reopened for it. */
+  slow?: { sec: number; has: (id: string) => boolean; mark?: (id: string) => void; clear?: (id: string) => void };
   log: Logger;
   /** Called once per tune when the picture starts (recently-watched list). */
   onPlaying?: (channel: Channel) => void;
@@ -93,11 +120,32 @@ export function createLiveController(o: LiveControllerOptions): LiveController {
   let armStall: (() => void) | null = null;
   let loadStarted = 0;
   let pictured = false;
+  /** A picture since the last open (pictured also covers the opens before a reconnect). */
+  let loadPictured = false;
   let suspended = false;
+  /** Reconnects since the last stable stretch (s.attempt is what the screen shows). */
+  let tries = 0;
+  let playingSince = 0;
+  let pollTimer: unknown = null;
+  let bufferTimer: unknown = null;
+  let lastPos = -1;
+  let lastMoveAt = 0;
+  let moved = false;
+  // Counters of this tune, for one log line when it ends (no channel name, no URL).
+  let watching = false;
+  let tunedAt = 0;
+  let rebuffers = 0;
+  let rebufferMs = 0;
+  let buffering = false;
+  let bufferSince = 0;
+  let drops = 0;
+  /** This tune uses the larger buffer. */
+  let calm = false;
+  let storm: number[] = [];
   let off: (() => void) | null = null;
 
   function emit(): void {
-    const snap: LiveState = { phase: s.phase, channel: s.channel, bufferPercent: s.bufferPercent, error: s.error, attempt: s.attempt, startupMs: s.startupMs, ready: s.ready };
+    const snap: LiveState = { phase: s.phase, channel: s.channel, bufferPercent: s.bufferPercent, error: s.error, attempt: s.attempt, startupMs: s.startupMs, ready: s.ready, slow: s.slow };
     const l = listeners.slice();
     for (let i = 0; i < l.length; i++) {
       try { l[i](snap); } catch (e) { /* listener failure never breaks playback */ }
@@ -125,10 +173,92 @@ export function createLiveController(o: LiveControllerOptions): LiveController {
     watchdog = clear(watchdog);
     retryTimer = clear(retryTimer);
     stallTimer = clear(stallTimer);
+    pollTimer = clear(pollTimer);
+    bufferTimer = clear(bufferTimer);
     armStall = null;
   }
 
-  function fail(code: LiveErrorCode, my: number): void {
+  function bufferEnd(): void {
+    bufferTimer = clear(bufferTimer);
+    if (buffering) { buffering = false; rebufferMs += o.now() - bufferSince; }
+  }
+
+  /** One line per channel that showed a picture: how well it played. */
+  function summary(): void {
+    bufferEnd();
+    if (watching) {
+      o.log.info('live: watched', { channel: s.channel ? s.channel.id : '', sec: Math.round((o.now() - tunedAt) / 1000), rebuffers: rebuffers, rebufferMs: rebufferMs, drops: drops, buffer: calm ? 'large' : 'normal' });
+      if (calm && rebuffers === 0 && drops === 0 && s.channel && o.slow && o.slow.clear && o.now() - tunedAt >= RECOVERED_MS) { o.slow.clear(s.channel.id); }
+    }
+    watching = false;
+    rebuffers = rebufferMs = drops = 0;
+    tries = 0;
+  }
+
+  /** Counts a rebuffer; true when the channel was reopened with the larger buffer. */
+  function slowCheck(): boolean {
+    const t = o.now();
+    storm.push(t);
+    const ch = s.channel;
+    if (!o.slow || !ch) { return false; }
+    if (calm) {
+      storm = storm.filter(function (x) { return t - x < SLOW_MS; });
+      if (storm.length >= SLOW_COUNT && !s.slow) {
+        o.log.warn('live: channel delivers too slowly', { channel: ch.id });
+        s.slow = true; // shown with the buffering state that follows
+      }
+      return false;
+    }
+    storm = storm.filter(function (x) { return t - x < STORM_MS; });
+    if (!o.slow.mark || storm.length < STORM_COUNT) { return false; }
+    o.slow.mark(ch.id);
+    o.log.warn('live: keeps rebuffering; reopening with a larger buffer', { channel: ch.id, bufferSec: o.slow.sec });
+    bufferEnd();
+    start(ch, 0, true, true);
+    return true;
+  }
+
+  function engineMs(): number {
+    const e = o.engine;
+    if (!e || !e.timing) { return -1; }
+    try { return e.timing().positionMs; } catch (x) { return -1; }
+  }
+
+  function poll(my: number): void {
+    pollTimer = o.setTimer(function () {
+      pollTimer = null;
+      if (my !== gen) { return; }
+      const p = engineMs();
+      if (s.phase !== 'playing' && s.phase !== 'buffering') {
+        lastPos = p;
+        lastMoveAt = o.now();
+      } else if (p !== lastPos) {
+        const step = p - lastPos;
+        lastPos = p;
+        lastMoveAt = o.now();
+        moved = true;
+        // The stream plays on although the engine never said that buffering was over.
+        if (s.phase === 'buffering' && step >= 2000) {
+          bufferEnd();
+          set({ phase: 'playing', bufferPercent: 100 });
+        }
+      } else if (moved && s.phase === 'playing' && o.now() - lastMoveAt >= FROZEN_MS) {
+        fail('connection', my, 'frozen');
+        return;
+      }
+      poll(my);
+    }, POLL_MS);
+  }
+
+  function restartPoll(): void {
+    pollTimer = clear(pollTimer);
+    lastPos = engineMs();
+    lastMoveAt = o.now();
+    moved = false;
+    if (lastPos >= 0) { poll(gen); }
+  }
+
+  function fail(code: LiveErrorCode, my: number, why?: string): void {
     if (my !== gen) {
       return;
     }
@@ -136,11 +266,15 @@ export function createLiveController(o: LiveControllerOptions): LiveController {
     if (o.engine) {
       o.engine.stop();
     }
-    if (pictured && s.attempt < o.retryDelaysMs.length && code !== 'no-source' && code !== 'unavailable') {
+    bufferEnd();
+    const playedMs = loadPictured ? o.now() - playingSince : 0;
+    if (playedMs >= STABLE_MS) { tries = 0; }
+    if (pictured && tries < o.retryDelaysMs.length && code !== 'no-source' && code !== 'unavailable') {
       // Drop during playback: reconnect at the live edge with back-off.
-      const attempt = s.attempt + 1;
+      const attempt = ++tries;
+      drops++;
       const delay = o.retryDelaysMs[attempt - 1];
-      o.log.warn('live: stream dropped; reconnecting', { channel: s.channel ? s.channel.id : '', attempt: attempt, delayMs: delay, code: code });
+      o.log.warn('live: stream dropped; reconnecting', { channel: s.channel ? s.channel.id : '', attempt: attempt, delayMs: delay, code: code, why: why || 'error', playedMs: playedMs });
       set({ phase: 'retrying', attempt: attempt, error: code });
       const ch = s.channel;
       retryTimer = o.setTimer(function () {
@@ -151,7 +285,7 @@ export function createLiveController(o: LiveControllerOptions): LiveController {
       }, delay);
       return;
     }
-    o.log.warn('live: channel failed', { channel: s.channel ? s.channel.id : '', code: code });
+    o.log.warn('live: channel failed', { channel: s.channel ? s.channel.id : '', code: code, why: why || 'error' });
     set({ phase: 'error', error: code });
   }
 
@@ -161,6 +295,12 @@ export function createLiveController(o: LiveControllerOptions): LiveController {
       watchdog = clear(watchdog);
       const first = !pictured;
       pictured = true;
+      loadPictured = true;
+      stallTimer = clear(stallTimer);
+      playingSince = o.now();
+      if (!watching) { watching = true; tunedAt = o.now(); }
+      bufferEnd();
+      restartPoll();
       set({ phase: 'playing', bufferPercent: 100, error: null, attempt: 0, startupMs: first ? o.now() - loadStarted : s.startupMs });
       if (first) {
         o.log.info('live: playing', { channel: s.channel ? s.channel.id : '', startupMs: s.startupMs });
@@ -177,16 +317,31 @@ export function createLiveController(o: LiveControllerOptions): LiveController {
       }
       if (s.phase === 'playing' || s.phase === 'buffering' || s.phase === 'loading') {
         const done = e.percent >= 100;
+        if (loadPictured) {
+          if (done) {
+            bufferEnd();
+            lastMoveAt = o.now();
+          } else if (!buffering) {
+            buffering = true;
+            bufferSince = o.now();
+            rebuffers++;
+            if (slowCheck()) { return; }
+            bufferTimer = o.setTimer(function () {
+              bufferTimer = null;
+              fail('connection', my, 'buffering');
+            }, BUFFER_STUCK_MS);
+          }
+        }
         set({ phase: done ? (pictured ? 'playing' : 'loading') : (pictured ? 'buffering' : 'loading'), bufferPercent: e.percent });
       }
     } else if (e.type === 'error') {
       fail(e.code, my);
     } else if (e.type === 'ended') {
-      fail('connection', my); // a live stream that "ends" has dropped
+      fail('connection', my, 'ended'); // a live stream that "ends" has dropped
     }
   }
 
-  function start(channel: Channel, attempt: number, keepPictured: boolean): void {
+  function start(channel: Channel, attempt: number, keepPictured: boolean, larger?: boolean): void {
     const my = ++gen;
     clearAll();
     const engine = o.engine;
@@ -198,10 +353,16 @@ export function createLiveController(o: LiveControllerOptions): LiveController {
       off = engine.on(onEngine);
     }
     engine.stop();
-    pictured = keepPictured && attempt > 0 ? pictured : false;
+    const again = attempt > 0 || !!larger;
+    pictured = keepPictured && again ? pictured : false;
+    loadPictured = false;
+    if (!again) { summary(); }
+    if (larger) { calm = true; } else if (!again) { calm = !!o.slow && o.slow.has(channel.id); }
+    storm = [];
+    const slowNow = again ? s.slow : false;
     dataSeen = false;
     loadStarted = o.now();
-    set({ phase: attempt > 0 ? 'retrying' : 'loading', channel: channel, bufferPercent: 0, error: null, attempt: attempt, ready: false });
+    set({ phase: again ? 'retrying' : 'loading', channel: channel, bufferPercent: 0, error: null, attempt: attempt, ready: false, slow: slowNow });
     watchdog = o.setTimer(function () {
       watchdog = null;
       fail('timeout', my);
@@ -218,7 +379,7 @@ export function createLiveController(o: LiveControllerOptions): LiveController {
         armStall = null;
         stallTimer = o.setTimer(function () {
           stallTimer = null;
-          if (my !== gen || settled || pictured) {
+          if (my !== gen || settled || loadPictured) {
             return;
           }
           reopened = true;
@@ -227,10 +388,11 @@ export function createLiveController(o: LiveControllerOptions): LiveController {
           open(src);
         }, stallMs);
       } : null;
-      eng.load(src, { bufferSec: o.bufferSec }).then(function () {
+      eng.load(src, { bufferSec: calm && o.slow ? Math.max(o.slow.sec, o.bufferSec) : o.bufferSec }).then(function () {
         settled = true;
         if (my === gen && s.phase !== 'playing') {
-          set({ phase: pictured ? 'playing' : 'loading', ready: true });
+          // Reconnecting: the note stays until the picture is really back.
+          set({ phase: again ? 'retrying' : 'loading', ready: true });
         }
       }, function (code: unknown) {
         settled = true;
@@ -258,6 +420,7 @@ export function createLiveController(o: LiveControllerOptions): LiveController {
       if (o.engine) {
         o.engine.stop();
       }
+      summary();
       pictured = false;
       const t = o.now();
       const quiet = !!o.zapQuietMs && t - lastSelectAt >= o.zapQuietMs;
@@ -266,7 +429,7 @@ export function createLiveController(o: LiveControllerOptions): LiveController {
         start(channel, 0, false); // a single zap: no waiting
         return;
       }
-      set({ phase: 'tuning', channel: channel, bufferPercent: 0, error: null, attempt: 0, ready: false });
+      set({ phase: 'tuning', channel: channel, bufferPercent: 0, error: null, attempt: 0, ready: false, slow: false });
       zapTimer = o.setTimer(function () {
         zapTimer = null;
         start(channel, 0, false);
@@ -286,9 +449,12 @@ export function createLiveController(o: LiveControllerOptions): LiveController {
       }
       if (s.phase === 'playing' || s.phase === 'buffering') {
         o.engine.pause();
+        bufferEnd();
         set({ phase: 'paused' });
       } else if (s.phase === 'paused') {
         o.engine.resume();
+        lastMoveAt = o.now();
+        storm = []; // buffering after a pause says nothing about the source
         set({ phase: 'playing' });
       }
     },
@@ -298,6 +464,7 @@ export function createLiveController(o: LiveControllerOptions): LiveController {
       if (o.engine) {
         o.engine.stop();
       }
+      summary();
       pictured = false;
       set({ phase: 'idle', channel: null, bufferPercent: 0, error: null, attempt: 0 });
     },
@@ -331,6 +498,7 @@ export function createLiveController(o: LiveControllerOptions): LiveController {
     destroy: function () {
       gen++;
       clearAll();
+      summary();
       if (o.engine) {
         o.engine.stop();
       }

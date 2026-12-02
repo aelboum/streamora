@@ -114,6 +114,8 @@ export interface OnlineState {
   showAll?: boolean;
   /** 2026-12-01: the subtitle chosen for this title before, offered on top (null: none, or on screen). */
   last?: SubtitleCandidate | null;
+  /** E: where the online subtitle on screen is kept (absent: none on, or not known yet). */
+  kept?: 'kept' | 'absent' | 'error' | null;
 }
 
 /** How well a candidate is known to fit the playing file. Only 'verified' is ever called exact. */
@@ -287,8 +289,10 @@ export interface OnlineDeps {
    */
   cache?: {
     get(provider: string, id: string): Promise<{ text: string; format: SubtitleFormat } | null>;
-    put(provider: string, id: string, language: string, format: SubtitleFormat, text: string): Promise<void>;
+    put(provider: string, id: string, language: string, format: SubtitleFormat, text: string, readable?: { name: string; cues: Cue[] }): Promise<'kept' | 'absent' | 'error'>;
   };
+  /** E: the title in the player; names the readable file on the drive. */
+  fileTitle?: () => string;
 }
 
 /** Menu key of the "last chosen" row. */
@@ -306,6 +310,8 @@ export interface OnlineSubtitles {
   state(): OnlineState;
   /** Handles a menu key ('act:…'); false when it is not one of ours. */
   activate(key: string): boolean;
+  /** E: downloads that were not kept (no drive then) are written when a drive is there now. */
+  retryKeep(): void;
   /** New title: results and pending requests dropped. */
   reset(): void;
   destroy(): void;
@@ -320,6 +326,9 @@ export function blockedUntil(e: ProviderError | null, now: number): number {
 export function createOnlineSubtitles(d: OnlineDeps): OnlineSubtitles {
   let st: OnlineState = { phase: 'idle', candidates: [], busyKey: '', error: null, failedKey: '', failed: null };
   let gen = 0;
+  /** Counts titles (a search does not change it): a late write result belongs to its own title. */
+  let title = 0;
+  let kept: Record<string, { state: 'kept' | 'absent' | 'error'; write: () => void }> = {};
   let cancelSearch: (() => void) | null = null;
   let cancelDownload: (() => void) | null = null;
   /** Downloaded in this title: candidate key → external key. */
@@ -433,6 +442,7 @@ export function createOnlineSubtitles(d: OnlineDeps): OnlineSubtitles {
     if (!provider) { return; }
     const prov = provider;
     const my = gen;
+    const own = title;
     /** Downloads it (the provider's rules apply). Without a USB copy this runs at once, as before Lupin B. */
     function download(): void {
       // Allowance used up or rate-limited: nothing is sent; the row says why and until when.
@@ -447,7 +457,7 @@ export function createOnlineSubtitles(d: OnlineDeps): OnlineSubtitles {
       job.result.then(function (r) {
         if (my !== gen || dead) { return; }
         cancelDownload = null;
-        got(r, false);
+        got(r);
       });
     }
     if (!d.cache) { download(); return; }
@@ -458,16 +468,27 @@ export function createOnlineSubtitles(d: OnlineDeps): OnlineSubtitles {
     changed();
     d.cache.get(c.provider, c.id).then(function (hit) {
       if (my !== gen || dead) { return; }
-      if (hit) { got({ ok: true, text: hit.text, format: hit.format }, true); return; }
+      if (hit) { got({ ok: true, text: hit.text, format: hit.format }); return; }
       download();
     });
-    function got(r: { ok: true; text: string; format: SubtitleFormat } | { ok: false; error: ProviderError }, fromDrive: boolean): void {
+    function got(r: { ok: true; text: string; format: SubtitleFormat } | { ok: false; error: ProviderError }): void {
       st.busyKey = '';
       if (!r.ok) { st.failedKey = ck; st.failed = r.error; changed(); return; }
       // Validation before the shared service sees it (S3 requirement 10).
       const parsed = parseSubtitle(r.text, r.format);
       if (!parsed.ok || !parsed.cues.length) { st.failedKey = ck; st.failed = { kind: 'invalid', message: parsed.error || 'no-cues' }; changed(); return; }
-      if (!fromDrive && d.cache) { d.cache.put(c.provider, c.id, c.language, r.format, r.text); }
+      if (d.cache) {
+        const cache = d.cache;
+        const name = d.fileTitle ? d.fileTitle() : '';
+        const write = function (): void {
+          cache.put(c.provider, c.id, c.language, r.format, r.text, { name: name, cues: parsed.cues }).then(function (k) {
+            if (own !== title || dead) { return; }
+            kept[externalKey(c)] = { state: k, write: write };
+            changed();
+          });
+        };
+        write();
+      }
       const rate = suggestRate(parsed.cues, d.durationMs(), c.fps);
       const xk = externalKey(c);
       // A remembered choice comes back with the viewer's own timing shift.
@@ -493,6 +514,12 @@ export function createOnlineSubtitles(d: OnlineDeps): OnlineSubtitles {
     }
   }
 
+  function retryKeep(): void {
+    for (const k in kept) {
+      if (Object.prototype.hasOwnProperty.call(kept, k) && kept[k].state !== 'kept') { kept[k].write(); }
+    }
+  }
+
   /** The remembered choice when it is not on screen already. */
   function lastChoice(): { c: SubtitleCandidate; offsetMs: number } | null {
     const r = d.remembered ? d.remembered() : null;
@@ -511,7 +538,8 @@ export function createOnlineSubtitles(d: OnlineDeps): OnlineSubtitles {
     state: function () {
       return {
         phase: st.phase, candidates: st.candidates.slice(), busyKey: st.busyKey, error: st.error, failedKey: st.failedKey, failed: st.failed,
-        mode: st.mode || 'list', bestKey: st.bestKey || '', showAll: !!st.showAll, last: (function () { const l = lastChoice(); return l ? l.c : null; })()
+        mode: st.mode || 'list', bestKey: st.bestKey || '', showAll: !!st.showAll, last: (function () { const l = lastChoice(); return l ? l.c : null; })(),
+        kept: (function () { const a = d.service.active(d.tracks()); return Object.prototype.hasOwnProperty.call(kept, a.key) ? kept[a.key].state : null; })()
       };
     },
     activate: function (key) {
@@ -541,6 +569,7 @@ export function createOnlineSubtitles(d: OnlineDeps): OnlineSubtitles {
       }
       return true;
     },
+    retryKeep: retryKeep,
     reset: reset,
     destroy: function () {
       reset();
@@ -550,6 +579,8 @@ export function createOnlineSubtitles(d: OnlineDeps): OnlineSubtitles {
 
   function reset(): void {
     gen++;
+    title++;
+    kept = {};
     if (cancelSearch) { cancelSearch(); cancelSearch = null; }
     if (cancelDownload) { cancelDownload(); cancelDownload = null; }
     st = { phase: 'idle', candidates: [], busyKey: '', error: null, failedKey: '', failed: null };

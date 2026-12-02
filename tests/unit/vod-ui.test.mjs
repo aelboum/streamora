@@ -216,7 +216,10 @@ test('Movies: first open downloads the list; categories, poster grid, navigation
   assert.equal(top(env), 'vod-details');
   await until(() => /Thriller/.test(env.layer().textContent), 5000, 'details');
   const text = env.layer().textContent;
-  assert.match(text, /2019 · Thriller · 105 min · ★ 7\.4/);
+  // 2026-12-02: a recognised genre is a chip (icon + the provider's word), no longer part of the text.
+  assert.match(text, /2019 · 105 min · ★ 7\.4/);
+  assert.deepEqual(env.layer().findAll('ss-genre').map((c) => [c.findAll('ss-genre__icon')[0].textContent, c.findAll('ss-genre__name')[0].textContent]), [['bolt', 'Thriller']]);
+  assert.equal(env.layer().findAll('ss-age')[0].textContent, '16', 'age rating stated by the provider (2026-12-02)');
   assert.match(text, /A long night in a small town/);
   assert.match(text, /Director: A\. Director/);
   assert.deepEqual(focusedButton(env), ['Play']);
@@ -259,7 +262,8 @@ test('Series: seasons and episodes, episode playback, failed series info with re
   env.press('ok');
   assert.equal(top(env), 'vod-details');
   await until(() => /Season One/.test(env.layer().textContent), 5000, 'seasons');
-  assert.match(env.layer().textContent, /2018 · Drama · ★ 8\.1/);
+  assert.match(env.layer().textContent, /2018 · ★ 8\.1/);
+  assert.ok(env.layer().findAll('ss-genre__name').some((c) => c.textContent === 'Drama'), 'series genre chip');
   const eps = () => env.layer().findAll('ss-ep').filter((r) => r.style.display !== 'none').map((r) => r.findAll('ss-ep__name')[0].textContent);
   assert.deepEqual(eps(env), ['1. Pilot 🎬', '2. Second']);
   env.press('down'); // Season Two

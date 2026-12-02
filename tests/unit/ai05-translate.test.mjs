@@ -393,6 +393,23 @@ test('ai05: the .srt carries the film title (readable on a PC); the app still re
   assert.deepEqual(await store.complete(hash, 'nl', 3), texts, 'reuse reads the JSON, not the .srt');
 });
 
+test('F: titles with spaces and marks are valid names on the drive; a refused title name falls back to the code name and the translation is still complete', async () => {
+  const { checkExtName } = await import('../../src/app/platform/common.ts');
+  const h = 'abcdef0123456789abcdef0123456789';
+  for (const n of ["Wait... What?! (2024) & Co, it's + more", '...And Justice', 'x'.repeat(90), "'71", '(500) Days', 'Lupin · S1 E2 · Chapitre 2', '']) {
+    for (const l of ['nl', 'pt-br']) { checkExtName(srtFileName(n, h, l)); }
+  }
+  for (const bad of ['../a', 'a/b', 'a\\b', 'a:b', ' a', '.a', 'a..b', '', 'é.srt']) { assert.throws(() => checkExtName(bad), undefined, JSON.stringify(bad)); }
+  const base = createMemoryExternalDrive();
+  const drive = Object.assign({}, base, { write: (n, t) => / /.test(n) ? Promise.reject(new Error('refused')) : base.write(n, t) });
+  const store = createTranslationStore(drive);
+  const cues = makeCues(2);
+  const hash = sourceHash(cues);
+  await store.finish({ hash, lang: 'nl', from: 'en', provider: 'gemini', model: 'm', status: 'complete', cues: 2, at: 1, name: 'The Holdovers' }, ['Een', 'Twee'], toSrt(cues, ['Een', 'Twee']));
+  assert.deepEqual(await store.complete(hash, 'nl', 2), ['Een', 'Twee']);
+  assert.match(base.peek(baseName(hash, 'nl') + '.srt'), /Een/);
+});
+
 test('ai05 player: without a USB drive the translate row asks first; only a second OK starts the translation', async () => {
   const NOW = Date.UTC(2026, 11, 1, 12);
   const doc = createFakeDocument();

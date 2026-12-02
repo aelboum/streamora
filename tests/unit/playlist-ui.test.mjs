@@ -382,3 +382,24 @@ test('import errors show the HTTP status number, never any other part of the mes
   assert.equal(httpStatusSuffix('http', 'HTTP 404 http://h/get.php?password=secret'), '');
   assert.equal(httpStatusSuffix('http', undefined), '');
 });
+
+test('Guide times (owner 2026-12-02): the account page shows the setting; its dialog starts on Cancel and stores the choice per playlist', async () => {
+  const env = setup({ fn: () => ({ status: 404 }) });
+  const r = await env.svc.add({ name: 'G', kind: 'xtream', server: 'http://panel.example:8080', username: 'demo_user', password: PASS });
+  env.router.push('playlist-details', { id: r.playlist.id });
+  assert.match(env.layer().textContent, /Guide timesLocal time of the TV/, 'default shown');
+  env.press('right', 4);
+  assert.equal(env.focusedText(), 'Guide times');
+  env.press('ok');
+  assert.equal(env.router.overlay(), 'confirm');
+  assert.match(env.layer().textContent, /Now: Local time of the TV/);
+  assert.equal(env.focusedText(), 'Cancel', 'the safe choice has the focus');
+  env.press('right', 2); // As in the guide
+  env.press('ok');
+  await until(() => env.svc.get(r.playlist.id).epgTime === 'auto', 2000, 'stored');
+  env.press('ok'); // the dialog again (focus stays on Guide times)
+  env.press('right', 4); // 30 min later
+  env.press('ok');
+  await until(() => env.svc.get(r.playlist.id).epgShiftMin === 30, 2000, 'shift stored');
+  assert.match(env.layer().textContent, /Guide timesAs in the guide \+0:30/);
+});

@@ -21,6 +21,7 @@ import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.DefaultLoadControl;
+import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.hls.HlsMediaSource;
 import androidx.media3.exoplayer.source.MediaSource;
@@ -104,7 +105,7 @@ public class PlayerBridge {
 
     private static String codeOf(PlaybackException e) {
         int c = e.errorCode;
-        if (c >= 2000 && c < 3000) {
+        if ((c >= 2000 && c < 3000) || c == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
             return "connection"; // IO errors: network, HTTP status, timeouts
         }
         if (c >= 3000 && c < 4000) {
@@ -145,7 +146,9 @@ public class PlayerBridge {
                 .setBufferDurationsMs(d[0], d[1], d[2], d[3])
                 .build();
         playerBufferMs = bufferMs;
-        player = new ExoPlayer.Builder(activity).setLoadControl(load).build();
+        // A decoder that cannot be opened is replaced by the next one that supports the format.
+        player = new ExoPlayer.Builder(activity, new DefaultRenderersFactory(activity).setEnableDecoderFallback(true))
+                .setLoadControl(load).build();
         player.setPlayWhenReady(true);
         player.addListener(new Player.Listener() {
             @Override
@@ -159,6 +162,12 @@ public class PlayerBridge {
                     if (!prepared) {
                         prepared = true;
                         event(s, "prepared", null);
+                    }
+                    // Radio: no video, so no first frame will ever be drawn; playing has started.
+                    if (!firstFrame && !player.getCurrentTracks().isEmpty()
+                            && !player.getCurrentTracks().containsType(C.TRACK_TYPE_VIDEO)) {
+                        firstFrame = true;
+                        event(s, "firstFrame", null);
                     }
                     Map<String, Object> m = new HashMap<>();
                     m.put("percent", 100);

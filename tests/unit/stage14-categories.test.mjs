@@ -13,6 +13,7 @@ import { createTranslator } from '../../src/i18n/strings.ts';
 import { createPlaylistService } from '../../src/services/playlist-service.ts';
 import { createEpgService } from '../../src/services/epg-service.ts';
 import { createUserLists } from '../../src/services/user-lists.ts';
+import { createLivePlaceStore, livePlaceKey } from '../../src/content/live-place.ts';
 import { createKeyValueStore } from '../../src/storage/kv-store.ts';
 import { createCatalogueStore } from '../../src/storage/catalogue-store.ts';
 import { createSecretStore } from '../../src/storage/secret-store.ts';
@@ -218,7 +219,7 @@ async function setup(opts = {}) {
   registerLiveScreens(router, {
     doc, t, playlists, epg, lists, lifecycle: { on: () => () => {} }, engine: fe.engine, textInput: { active: false }, preferIme: false, now, ...timers, log,
     player: { bufferSec: 2, prepareTimeoutMs: 15000, zapDebounceMs: 30, retryDelaysMs: [], numberEntryMs: 60 },
-    catPrefs, memoryMB: opts.memoryMB || (() => 400), minFreeMB: 150
+    catPrefs, place: createLivePlaceStore(kv), parental: opts.parental || null, memoryMB: opts.memoryMB || (() => 400), minFreeMB: 150
   });
   router.register('confirm', (p, nav) => createConfirmDialog(doc, p, nav));
   let k = 0;
@@ -398,4 +399,41 @@ test('Stage 14 Live TV: a category passed on the way (or left within 150 ms) is 
   await sleep(200);
   assert.equal(chanNames(env)[1], 'Channel 5');
   env.fe.engine.stop();
+});
+
+test('Live TV opens on the group and channel of last time; a hidden group falls back to All channels; removed with the playlist', async () => {
+  const env = await setup();
+  await openLive(env);
+  env.press('left'); // from the channels to the groups
+  const target = (await env.playlists.loadLive(env.pl.id)).catalogue;
+  const last = target.categories[1];
+  const inGroup = target.channels.filter((c) => c.categoryId === last.id);
+  assert.ok(inGroup.length > 1, 'fixture has channels in the group');
+  const place = createLivePlaceStore(env.kv);
+  // Walk to the group with the remote.
+  for (let i = 0; i < 12; i++) {
+    const p = place.get(env.pl.id);
+    if (p && p.kind === 'cat' && p.id === last.id) { break; }
+    env.press('down');
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  assert.equal(place.get(env.pl.id).id, last.id, 'stored when the group is shown');
+  env.press('ok');
+  env.press('down');
+  env.router.resetTo('live-tv', { playlistId: env.pl.id });
+  assert.equal(place.get(env.pl.id).channelId, inGroup[1].id, 'leaving stores the channel');
+  await openLive(env, true);
+  assert.deepEqual(chanNames(env), inGroup.slice(0, 8).map((c) => c.name), 'same group');
+  assert.match(env.layer().findAll('is-focused').map((n) => n.textContent).join('|'), new RegExp(inGroup[1].name), 'same channel');
+  // Hidden meanwhile.
+  env.catPrefs.set(env.pl.id, 'live', { order: [], hidden: [last.id] });
+  await openLive(env, true);
+  assert.notDeepEqual(chanNames(env), inGroup.slice(0, 8).map((c) => c.name));
+  // Damaged data is ignored.
+  env.kv.set(livePlaceKey(env.pl.id), { kind: 'x' });
+  await openLive(env, true);
+  assert.ok(chanNames(env).length > 0);
+  env.router.resetTo('live-tv', { playlistId: 'none' });
+  await env.playlists.remove(env.pl.id);
+  assert.equal(env.kv.names().indexOf(livePlaceKey(env.pl.id)), -1);
 });

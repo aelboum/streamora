@@ -118,6 +118,7 @@ async function setup(opts = {}) {
   const layer = () => { const l = doc.body.childNodes.filter((n) => n.style.display !== 'none' && n.attributes && n.attributes['data-layer']); return l[l.length - 1]; };
   const focused = () => { const f = layer().findAll('is-focused'); return f.map((x) => x.textContent); };
   const pl = (await playlists.add({ name: 'Home', kind: 'm3u', url: 'https://secure.example.org/get.php?username=demo_user&password=demo_pass_9f3k' })).playlist;
+  await playlists.update(pl.id, { epgTime: 'auto' }); // the fixture guides state correct +0000 offsets
   const imp = await playlists.refresh(pl.id).result;
   assert.equal(imp.ok, true, JSON.stringify(imp));
   return { router, press, layer, focused, doc, fe, lists, epg, playlists, pl, textInput, log, t, srv, lifeCbs, kv };

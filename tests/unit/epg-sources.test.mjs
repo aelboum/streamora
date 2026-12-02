@@ -92,6 +92,7 @@ function env(freeOn, failFree) {
 
 async function load(e) {
   const p = (await e.playlists.add({ name: 'P', kind: 'm3u', url: 'http://provider.example/get.php?username=demo_user&password=demo_pass' })).playlist;
+  await e.playlists.update(p.id, { epgTime: 'auto' }); // the fixture guides state correct +0000 offsets
   await e.playlists.refresh(p.id).result;
   return { id: p.id, channels: (await e.playlists.loadLive(p.id)).catalogue.channels };
 }
@@ -176,7 +177,8 @@ test('EPG-3 Kijkwijzer: the first <rating><value> is kept per programme and show
   assert.equal(nn.now.rating, '16');
   assert.equal(nn.next.rating, undefined, 'no rating: nothing stored');
   assert.equal(built.payload.ch.a[1].length, 4, 'rows without a rating keep 4 fields');
-  assert.deepEqual(['AL', '6', '9', '12', '14', '16', '18', 'R'].map(ageGroup), ['all', 'young', 'young', 'teen', 'teen', 'adult', 'adult', 'other']);
+  // 2026-12-02: "R" is the US film rating (restricted, 17+) now that movies show provider ratings; unknown values stay 'other'.
+  assert.deepEqual(['AL', '6', '9', '12', '14', '16', '18', 'R', 'X1'].map(ageGroup), ['all', 'young', 'young', 'teen', 'teen', 'adult', 'adult', 'adult', 'other']);
   assert.equal(ageText('al'), 'AL');
   assert.equal(ageText('12+'), '12');
   const doc = createFakeDocument();

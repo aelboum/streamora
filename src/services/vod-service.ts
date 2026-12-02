@@ -112,7 +112,7 @@ function fromXtream(c: XtreamErrorCode): VodErrorCode {
 function details(i: XtreamVodInfo | XtreamSeriesInfo['info']): MediaDetails {
   return {
     name: i.name, plot: i.plot, genre: i.genre, director: i.director, cast: i.cast, year: i.year, rating: i.rating,
-    durationSec: i.durationSec, poster: i.poster, backdrop: i.backdrop, tmdbId: i.tmdbId || null
+    durationSec: i.durationSec, poster: i.poster, backdrop: i.backdrop, tmdbId: i.tmdbId || null, age: i.age || ''
   };
 }
 

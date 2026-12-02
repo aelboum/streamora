@@ -185,6 +185,53 @@ test('Lupin B: a downloaded subtitle is kept on the USB drive (ASCII) and the re
   assert.equal(c.svc.active([]).source, 'external');
 });
 
+test('E: a download also gets a readable .srt with the title; without a drive it is said, and written once a drive is there', async () => {
+  const drive = createMemoryExternalDrive();
+  let present = false;
+  let writes = 0;
+  const gated = Object.assign({}, drive, { check: () => Promise.resolve(present ? 'ready' : 'absent'), write: (n, t) => { writes++; return drive.write(n, t); } });
+  const cache = createOnlineCache(gated);
+  const cues = [{ startMs: 1000, endMs: 2000, text: 'Zeg één woord' }];
+  assert.equal(await cache.put('opensubtitles', '8', 'nl', 'srt', 'x', { name: 'Café: 2', cues }), 'absent');
+  assert.equal(writes, 0);
+  present = true;
+  assert.equal(await cache.put('opensubtitles', '8', 'nl', 'srt', 'x', { name: 'Café: 2', cues }), 'kept');
+  const srt = (await drive.list()).filter((n) => /\.srt$/.test(n));
+  assert.equal(srt.length, 1);
+  assert.match(srt[0], /^Cafe 2 - [0-9a-f]{8}\.nl\.srt$/);
+  assert.match(drive.peek(srt[0]), /^1\r\n00:00:01,000 --> 00:00:02,000\r\nZeg één woord/);
+  assert.equal(writes, 2);
+  assert.equal(await cache.put('opensubtitles', '8', 'nl', 'srt', 'x', { name: 'Café: 2', cues }), 'kept');
+  assert.equal(writes, 2, 'nothing written twice');
+  assert.equal(await cache.put('opensubtitles', '9', 'nl', 'srt', 'y', { name: 'Café: 2', cues }), 'kept');
+  assert.equal((await drive.list()).filter((n) => /\.srt$/.test(n)).length, 2, 'two subtitles of one film do not overwrite each other');
+  const broken = createOnlineCache(Object.assign({}, drive, { write: () => Promise.reject(new Error('full')) }));
+  assert.equal(await broken.put('opensubtitles', '10', 'nl', 'srt', 'z', { name: 'F', cues }), 'error');
+
+  // In the menu state: not kept, then kept after the menu is opened again with a drive in.
+  present = false;
+  const svc = createSubtitleService({ selectEmbedded() {}, onText() {}, now: () => NOW, setTimer: (f, ms) => setTimeout(f, ms), clearTimer: (h) => clearTimeout(h) });
+  const prov = { id: 'opensubtitles', languages: () => [], formats: () => ['srt'], status: () => ({ available: true, quotaRemaining: null, resetAt: null, lastError: null }),
+    search() { throw new Error('no'); }, download() { return { result: Promise.resolve({ ok: true, text: '1\n00:00:10,000 --> 00:00:12,000\nHi\n', format: 'srt' }), cancel() {} }; } };
+  const on = createOnlineSubtitles({
+    providers: [prov], service: svc, title: () => ({ kind: 'movie', tmdbId: 603, title: 'Film', year: 2025 }), languages: () => ['nl'],
+    durationMs: () => 0, tracks: () => [], now: () => NOW, setTimer: (f, ms) => setTimeout(f, ms), clearTimer: (h) => clearTimeout(h), onChange() {}, onSelected() {},
+    providerName: () => 'OpenSubtitles', cache, fileTitle: () => 'Film', remembered: () => Object.assign(cand(20), { offsetMs: 0 })
+  });
+  const settle = () => new Promise((r) => setTimeout(r, 30));
+  on.activate(LAST_KEY);
+  await settle();
+  assert.equal(svc.active([]).source, 'external');
+  assert.equal(on.state().kept, 'absent');
+  present = true;
+  on.retryKeep();
+  await settle();
+  assert.equal(on.state().kept, 'kept');
+  assert.ok((await drive.list()).some((n) => /^Film - .*\.srt$/.test(n)));
+  on.reset();
+  assert.equal(on.state().kept, null);
+});
+
 test('memory: in the player, picking Off or a subtitle from the file forgets the choice; titles are kept apart', async () => {
   const doc = createFakeDocument();
   const clock = createFakeClock(NOW);

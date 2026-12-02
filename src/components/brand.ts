@@ -3,7 +3,9 @@
 // The mark is the E / play / signal symbol; the Home header shows it next to the wordmark.
 // Icons use the bundled Material Symbols Rounded subset (fonts/MaterialSymbolsRounded-subset.woff2,
 // FILL 1, weight 400), as in the design files: a <span> whose text is the ligature name.
-// Only the glyphs listed in ICONS exist in the subset; adding one means regenerating the font.
+// Only the glyphs listed in ICONS exist in the subset; adding one means regenerating the font:
+// fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@24,400,1,0&icon_names=
+// followed by every ligature below, sorted and comma separated (2026-12-02: 54 glyphs, 9 KB).
 import { h } from '../utils/dom.ts';
 import { BRAND_MARK_PNG, BRAND_WORDMARK_PNG } from './brand-assets.ts';
 
@@ -46,7 +48,26 @@ const ICONS: Record<string, string> = {
   chevron: 'chevron_right',
   history: 'history',
   schedule: 'schedule',
-  calendar: 'calendar_month'
+  calendar: 'calendar_month',
+  // Genres on the movie / series page (content/genres.ts).
+  gAction: 'sports_martial_arts',
+  gAdventure: 'explore',
+  gAnimation: 'animation',
+  gComedy: 'sentiment_very_satisfied',
+  gCrime: 'fingerprint',
+  gDocumentary: 'videocam',
+  gDrama: 'theater_comedy',
+  gFamily: 'family_restroom',
+  gFantasy: 'auto_awesome',
+  gHistory: 'history_edu',
+  gHorror: 'skull',
+  gMusic: 'music_note',
+  gMystery: 'psychology_alt',
+  gRomance: 'favorite',
+  gScifi: 'rocket_launch',
+  gThriller: 'bolt',
+  gWar: 'military_tech',
+  gWestern: 'landscape'
 };
 
 export function iconNames(): string[] {

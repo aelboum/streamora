@@ -27,6 +27,8 @@ export interface DiagnosticsData {
   sections?(): DiagnosticsSection[];
   /** DI-1.1: re-reads data that needs I/O (read-only); the screen renders again when it resolves. */
   refresh?(): Promise<void>;
+  /** Speed test (2026-12-02): a button that opens its own screen. */
+  speed?: { label: string; open(): void };
 }
 
 /** Distance moved by one ▲/▼ press (px). */
@@ -47,7 +49,8 @@ export function createDiagnosticsScreen(doc: Document, data: DiagnosticsData, na
     if (!data.refresh) { return; }
     data.refresh().then(function () { if (alive) { render(); } }, function () { if (alive) { render(); } });
   }
-  const buttons = createButtonList(doc, ['Refresh', 'Exit'], true);
+  const speed = data.speed;
+  const buttons = createButtonList(doc, speed ? ['Refresh', speed.label, 'Exit'] : ['Refresh', 'Exit'], true);
   const focus = createFocusManager(function (_zone, index, focused) { buttons.setFocused(index, focused); });
   focus.register({
     id: 'actions',
@@ -57,6 +60,8 @@ export function createDiagnosticsScreen(doc: Document, data: DiagnosticsData, na
     onSelect: function (i) {
       if (i === 0) {
         reload();
+      } else if (speed && i === 1) {
+        speed.open();
       } else {
         nav.openOverlay('exit-dialog');
       }

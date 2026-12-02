@@ -40,6 +40,8 @@ export interface EpgPayload {
   /** F: Live TV categories hidden when the guide was built (or last trimmed); their channels have
    *  no guide data here. Showing one of them again makes the guide stale. */
   vh?: string[];
+  /** Guide time setting the guide was built with (epgTimeKey); absent = an older guide ('auto|0'). */
+  tm?: string;
 }
 
 /** F: true when every id of `a` is in `b` (nothing hidden then was shown again since). */
@@ -83,6 +85,7 @@ export function prunePayload(p: EpgPayload, channels: Channel[], hidden: string[
   const out: EpgPayload = { v: p.v, builtAt: p.builtAt, from: p.from, to: p.to, ch: ch, alias: alias, cov: [mapped, channels.length], vh: hidden.slice() };
   if (p.map) { out.map = map; }
   if (typeof p.gv === 'number') { out.gv = p.gv; }
+  if (typeof p.tm === 'string') { out.tm = p.tm; }
   return out;
 }
 

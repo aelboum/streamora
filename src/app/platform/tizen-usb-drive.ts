@@ -9,10 +9,10 @@
 //   moveTo(…, true) replaces a file; after an unsafe removal and re-insertion resolve() failed once
 //   (NotFoundError), so every failure drops the cached directory and the next call tries again.
 import type { ExternalDrive } from './platform.ts';
+import { checkExtName } from './common.ts';
 
 const DIR = 'EliteStream/Subtitles';
 const READ_CHUNK = 131072;
-const NAME_RE = /^[A-Za-z0-9._-]{1,80}$/;
 
 function errOf(e: unknown, what: string): Error {
   const name = e && typeof e === 'object' && (e as { name?: string }).name ? (e as { name: string }).name : 'Error';
@@ -105,16 +105,12 @@ export function createTizenUsbDrive(fs: TizenFileSystemManager): ExternalDrive {
     });
   }
 
-  function checkName(name: string): void {
-    if (!NAME_RE.test(name) || name.indexOf('..') >= 0) { throw new Error('bad file name'); }
-  }
-
   return {
     check: function () {
       return dir().then(function (d) { return d ? 'ready' as const : 'absent' as const; }, function () { return 'error' as const; });
     },
     read: function (name) {
-      try { checkName(name); } catch (e) { return Promise.reject(e); }
+      try { checkExtName(name); } catch (e) { return Promise.reject(e); }
       return need().then(function (d) {
         const f = find(d, name);
         if (!f) { return null; }
@@ -137,7 +133,7 @@ export function createTizenUsbDrive(fs: TizenFileSystemManager): ExternalDrive {
       }).then(null, failed);
     },
     write: function (name, text) {
-      try { checkName(name); } catch (e) { return Promise.reject(e); }
+      try { checkExtName(name); } catch (e) { return Promise.reject(e); }
       const tmp = name + '.tmp';
       return need().then(function (d) {
         return del(d, tmp).then(function () {
@@ -155,7 +151,7 @@ export function createTizenUsbDrive(fs: TizenFileSystemManager): ExternalDrive {
       }).then(null, failed);
     },
     append: function (name, text) {
-      try { checkName(name); } catch (e) { return Promise.reject(e); }
+      try { checkExtName(name); } catch (e) { return Promise.reject(e); }
       return need().then(function (d) {
         let f = find(d, name);
         try { if (!f) { f = d.createFile(name); } } catch (e) { throw errOf(e, 'createFile'); }
@@ -163,7 +159,7 @@ export function createTizenUsbDrive(fs: TizenFileSystemManager): ExternalDrive {
       }).then(null, failed);
     },
     remove: function (name) {
-      try { checkName(name); } catch (e) { return Promise.reject(e); }
+      try { checkExtName(name); } catch (e) { return Promise.reject(e); }
       return need().then(function (d) { return del(d, name); }).then(null, failed);
     },
     list: function () {

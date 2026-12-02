@@ -1,5 +1,6 @@
 // In-memory implementations of the storage interfaces. Used by the browser development
 // platform and as Windows test doubles. They enforce the same name rules as the TV versions.
+import { checkExtName } from './common.ts';
 import type { ExternalDrive, FileStore, KeyStore, LocalStore } from './platform.ts';
 import { checkAlias, checkFileName } from './common.ts';
 
@@ -102,34 +103,36 @@ export function createMemoryExternalDrive(): MemoryExternalDrive {
   let state: 'ready' | 'absent' | 'error' = 'ready';
   let n = 0;
   function has(name: string): boolean { return Object.prototype.hasOwnProperty.call(files, name); }
-  function gate(): Error | null {
+  // The same name rules as the real drive (tizen-usb-drive.ts).
+  function gate(name?: string): Error | null {
+    if (name !== undefined) { try { checkExtName(name); } catch (e) { return e as Error; } }
     return state === 'ready' ? null : new Error(state === 'absent' ? 'no USB drive' : 'usb failed');
   }
   return {
     check: function () { return Promise.resolve(state); },
     read: function (name) {
-      const g = gate();
+      const g = gate(name);
       if (g) { return Promise.reject(g); }
       if (!has(name)) { return Promise.resolve(null); }
       if (/[^\x00-\x7f]/.test(files[name])) { return Promise.reject(new Error('non-ASCII read')); }
       return Promise.resolve(files[name]);
     },
     write: function (name, text) {
-      const g = gate();
+      const g = gate(name);
       if (g) { return Promise.reject(g); }
       n++;
       files[name] = String(text);
       return Promise.resolve();
     },
     append: function (name, text) {
-      const g = gate();
+      const g = gate(name);
       if (g) { return Promise.reject(g); }
       n++;
       files[name] = (has(name) ? files[name] : '') + String(text);
       return Promise.resolve();
     },
     remove: function (name) {
-      const g = gate();
+      const g = gate(name);
       if (g) { return Promise.reject(g); }
       delete files[name];
       return Promise.resolve();

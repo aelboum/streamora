@@ -48,6 +48,10 @@ export interface XmltvSummary {
 export interface XmltvParserOptions {
   /** Offset in minutes applied to times without an explicit offset. Default 0 (UTC). */
   defaultOffsetMin?: number;
+  /** Read the clock times as the TV's local time, ignoring any stated offset (owner, 2026-12-02). */
+  localTime?: boolean;
+  /** Minutes added to every programme time (the playlist's guide shift). */
+  shiftMin?: number;
   maxTitle?: number;
   maxDesc?: number;
   /** Longest single tag (characters). Default 16,384. */
@@ -82,7 +86,7 @@ export function decodeEntities(s: string): string {
 }
 
 /** XMLTV time to epoch ms; NaN when malformed. */
-export function parseXmltvTime(s: string, defaultOffsetMin: number): number {
+export function parseXmltvTime(s: string, defaultOffsetMin: number, localTime?: boolean): number {
   const m = /^\s*(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})?\s*(?:(Z)|([+-])(\d{2}):?(\d{2}))?\s*$/.exec(s || '');
   if (!m) {
     return NaN;
@@ -96,6 +100,8 @@ export function parseXmltvTime(s: string, defaultOffsetMin: number): number {
   if (mo < 1 || mo > 12 || d < 1 || d > 31 || hh > 23 || mi > 59 || ss > 60) {
     return NaN;
   }
+  // Local time of the TV: the clock time as written, in the TV's own zone (summer / winter time included).
+  if (localTime) { return new Date(y, mo - 1, d, hh, mi, ss).getTime(); }
   let offset = defaultOffsetMin;
   if (m[7]) {
     offset = 0;
@@ -126,6 +132,8 @@ type Field = 'name' | 'title' | 'sub' | 'desc' | 'cat' | 'rating' | '';
 export function createXmltvParser(onChannel: (c: XmltvChannel) => void, onProgramme: (p: XmltvProgramme) => void,
   options?: XmltvParserOptions): XmltvParser {
   const offsetMin = options && options.defaultOffsetMin ? options.defaultOffsetMin : 0;
+  const localTime = !!(options && options.localTime);
+  const shiftMs = ((options && options.shiftMin) || 0) * 60000;
   const maxTitle = (options && options.maxTitle) || 200;
   const maxDesc = (options && options.maxDesc) || 500;
   const maxTag = (options && options.maxTag) || 16384;
@@ -226,7 +234,7 @@ export function createXmltvParser(onChannel: (c: XmltvChannel) => void, onProgra
     if (name === 'programme') {
       const a = attrs(raw);
       prog = {
-        channel: cleanText(a.channel || '', 128), start: parseXmltvTime(a.start || '', offsetMin), stop: parseXmltvTime(a.stop || '', offsetMin),
+        channel: cleanText(a.channel || '', 128), start: parseXmltvTime(a.start || '', offsetMin, localTime) + shiftMs, stop: parseXmltvTime(a.stop || '', offsetMin, localTime) + shiftMs,
         title: '', subTitle: '', desc: '', category: '', rating: ''
       };
       inRating = false;

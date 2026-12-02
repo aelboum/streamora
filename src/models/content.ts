@@ -45,7 +45,25 @@ export interface PlaylistDef {
   lastStatus?: SourceStatus;
   /** The user has seen the notice that this http:// playlist sends credentials unencrypted. */
   cleartextNoticeSeen?: boolean;
+  /**
+   * Guide times (owner, 2026-12-02): 'local' (default when absent) reads the provider guide's clock
+   * times as the TV's local time, so summer / winter time follow the TV; 'auto' uses the offset the
+   * guide states. Free country guides always use their own (correct) offsets.
+   */
+  epgTime?: 'auto' | 'local';
+  /** Extra shift of the provider guide in minutes (−180…180, steps of 30); absent = 0. */
+  epgShiftMin?: number;
 }
+
+/** How a playlist's own guide times are read (see PlaylistDef.epgTime). */
+export interface EpgTime { local: boolean; shiftMin: number }
+
+export function epgTimeOf(d: PlaylistDef | null): EpgTime {
+  return { local: !d || d.epgTime !== 'auto', shiftMin: d && typeof d.epgShiftMin === 'number' ? d.epgShiftMin : 0 };
+}
+
+/** Stored with a built guide: a different setting makes that guide stale (rebuilt once). */
+export function epgTimeKey(t: EpgTime): string { return (t.local ? 'local' : 'auto') + '|' + t.shiftMin; }
 
 /** Playlist-level EPG reference. */
 export type EpgSource =
@@ -181,6 +199,8 @@ export interface MediaDetails {
   backdrop: string;
   /** S3: TMDB id stated by the provider (public identifier for the subtitle search); absent = unknown. */
   tmdbId?: number | null;
+  /** Age rating stated by the provider ("12", "PG-13"); absent / '' = none (nothing is guessed). */
+  age?: string;
 }
 
 export interface Episode {
@@ -225,7 +245,9 @@ export function isPlaylistDef(x: unknown): x is PlaylistDef {
     typeof d.addedAt === 'number' &&
     (d.lastLoadedAt === undefined || typeof d.lastLoadedAt === 'number') &&
     (d.lastStatus === undefined || isStatus(d.lastStatus)) &&
-    (d.cleartextNoticeSeen === undefined || typeof d.cleartextNoticeSeen === 'boolean');
+    (d.cleartextNoticeSeen === undefined || typeof d.cleartextNoticeSeen === 'boolean') &&
+    (d.epgTime === undefined || d.epgTime === 'auto' || d.epgTime === 'local') &&
+    (d.epgShiftMin === undefined || (typeof d.epgShiftMin === 'number' && d.epgShiftMin % 30 === 0 && Math.abs(d.epgShiftMin) <= 180));
 }
 
 export function isPlaylistList(x: unknown): x is PlaylistDef[] {

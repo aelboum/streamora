@@ -191,7 +191,7 @@ import { createLogger } from '../../src/utils/log.ts';
 import { createFakeDocument } from '../fakes/fake-dom.mjs';
 import { createFakeEngine } from '../fakes/fake-engine.mjs';
 
-function playerWith(prefs, ai, drive, read, providers = []) {
+function playerWith(prefs, ai, drive, read, providers = [], choices = undefined) {
   const NOW = Date.UTC(2026, 11, 1, 12);
   const doc = createFakeDocument();
   const clock = createFakeClock(NOW);
@@ -199,7 +199,7 @@ function playerWith(prefs, ai, drive, read, providers = []) {
   fe.engine.timing = () => ({ positionMs: 0, durationMs: 7200000 });
   const lifecycle = { visible: () => true, online: () => true, on: () => () => {}, exit() {}, dispose() {} };
   const screen = createVodPlayerScreen({
-    doc, t: createTranslator('en'), lifecycle, setTimer: clock.setTimer, clearTimer: clock.clearTimer, now: clock.now, trackPrefs: prefs, subtitleProviders: providers,
+    doc, t: createTranslator('en'), lifecycle, setTimer: clock.setTimer, clearTimer: clock.clearTimer, now: clock.now, trackPrefs: prefs, subtitleProviders: providers, subtitleChoices: choices,
     subtitleTranslate: { run: ai.run, store: createTranslationStore(drive), enabled: () => true, readRange: () => read },
     createController: () => createVodController({
       engine: fe.engine, resolve: () => Promise.resolve({ url: 'http://example.invalid/m.mkv', type: 'mkv', live: false }),
@@ -301,4 +301,96 @@ test('online fallback (section 8.3): no embedded track, nothing on: the row sear
   assert.ok(ai.calls.length >= 1);
   p.key('back');
   p.screen.destroy();
+});
+
+// ---- 2026-12-02 A, B, D: every download can be translated, into any language, before the film is read ----
+import { createChoiceStore } from '../../src/subtitles/memory.ts';
+
+const cand = (id, language) => ({ provider: 'opensubtitles', id, language, format: 'srt', forced: false, hearingImpaired: false, releaseName: 'Rel.' + id, fps: null, hashMatch: false, downloads: 5, confidence: 60, featureTitle: 'Film', featureYear: 2025 });
+const srtOf = (w) => ['1', '00:00:01,000 --> 00:00:02,000', w + ' one', '', '2', '00:00:03,000 --> 00:00:04,000', w + ' two', ''].join('\n');
+function provider(ok) {
+  return {
+    id: 'opensubtitles', languages: () => [], formats: () => ['srt'], status: () => ({ available: true, quotaRemaining: null, resetAt: null, lastError: null }),
+    search() { return { result: Promise.resolve({ ok: true, candidates: [] }), cancel() {} }; },
+    download(c) { return { result: Promise.resolve(ok ? { ok: true, text: srtOf(c.language), format: 'srt' } : { ok: false, error: { kind: 'network', message: 'x' } }), cancel() {} }; }
+  };
+}
+function setup({ ok = true, text = 'nl' } = {}) {
+  const kv = createKeyValueStore(createMemoryLocalStore());
+  const prefs = createTrackPrefs(kv);
+  prefs.set({ text });
+  const choices = createChoiceStore(kv, () => Date.UTC(2026, 11, 1, 12));
+  choices.set('p|movie:9', cand('5', 'en'));
+  const ai = fakeAi();
+  const file = fileReader('embedded-subs.mkv');
+  let reads = 0;
+  const read = (...a) => { reads++; return file.read(...a); };
+  const p = playerWith(prefs, ai, createMemoryExternalDrive(), read, [provider(ok)], choices);
+  return { p, ai, reads: () => reads };
+}
+
+test('D: the remembered download is translated without reading the film, though the film has text tracks', async () => {
+  const { p, reads } = setup();
+  await p.start(TRACKS);
+  await p.activate(/^Translate the full subtitle into Dutch/);
+  await p.untilRow(/kept on the USB drive/);
+  assert.ok(p.selected().some((n) => /Dutch/.test(n) && /AI-translated from English/.test(n)), JSON.stringify(p.selected()));
+  assert.equal(reads(), 0, 'the film is not read');
+  p.key('back'); p.screen.destroy();
+});
+
+test('D: a remembered download that cannot be fetched falls back to the subtitle in the film', async () => {
+  const { p, reads } = setup({ ok: false });
+  await p.start(TRACKS);
+  await p.activate(/^Translate the full subtitle into Dutch/);
+  await p.untilRow(/kept on the USB drive/);
+  assert.ok(p.selected().some((n) => /Dutch/.test(n)), JSON.stringify(p.selected()) + JSON.stringify(p.names()));
+  assert.ok(reads() > 0);
+  p.key('back'); p.screen.destroy();
+});
+
+test('D: with a film subtitle on screen and a download present, the download is translated', async () => {
+  const { p, reads } = setup();
+  await p.start(TRACKS);
+  await p.activate(/^Last chosen/);
+  await p.activate(/^French/);
+  await p.activate(/^Translate the full subtitle into Dutch/);
+  await p.untilRow(/kept on the USB drive/);
+  assert.ok(p.selected().some((n) => /AI-translated from English/.test(n)), JSON.stringify(p.selected()));
+  assert.equal(reads(), 0);
+  p.key('back'); p.screen.destroy();
+});
+
+test('A: Off stops a running translation and nothing comes back by itself; the earlier download can be translated again', async () => {
+  const { p, reads } = setup();
+  await p.start(TRACKS);
+  await p.activate(/^Last chosen/);
+  await p.activate(/^Off/);
+  await p.activate(/^Translate the full subtitle into Dutch/);
+  await p.activate(/^Off/);
+  await p.untilRow(/never/);
+  assert.ok(p.selected().some((n) => /^Off/.test(n)), JSON.stringify(p.selected()));
+  await p.activate(/^Translate the full subtitle into Dutch/);
+  await p.untilRow(/kept on the USB drive/);
+  assert.ok(p.selected().some((n) => /AI-translated from English/.test(n)), JSON.stringify(p.selected()));
+  assert.equal(reads(), 0);
+  p.key('back'); p.screen.destroy();
+});
+
+test('B: an English download with English saved goes into another language, then into a third one from the same source', async () => {
+  const { p, reads } = setup({ text: 'en' });
+  await p.start([TRACKS[0]]);
+  await p.activate(/^Last chosen/);
+  assert.equal(p.names().filter((n) => /^Translate the full subtitle/.test(n)).length, 0, 'already the saved language');
+  await p.activate(/^Translate into another language/);
+  assert.equal(p.names().indexOf('Translate into English'), -1);
+  await p.activate(/^Translate into French/);
+  await p.untilRow(/kept on the USB drive/);
+  assert.ok(p.selected().some((n) => /French/.test(n) && /AI-translated from English/.test(n)), JSON.stringify(p.selected()));
+  await p.activate(/^Translate into another language/);
+  await p.activate(/^Translate into German/);
+  await p.untilRow(/never/);
+  assert.ok(p.selected().some((n) => /German/.test(n) && /AI-translated from English/.test(n)), JSON.stringify(p.selected()));
+  assert.equal(reads(), 0);
+  p.key('back'); p.screen.destroy();
 });

@@ -27,6 +27,9 @@ import { formatTime } from './vod-player-screen.ts';
 import type { Parental } from '../services/parental.ts';
 import { withParental } from './parental-gate.ts';
 import { clear, h } from '../utils/dom.ts';
+import { ageBadge } from '../components/age-badge.ts';
+import { createIcon } from '../components/brand.ts';
+import { GENRE_ICON, genresOf } from '../content/genres.ts';
 import type { OnlineTitle } from '../subtitles/opensubtitles.ts';
 
 export interface VodDetailsDeps {
@@ -66,8 +69,9 @@ export function metaLine(t: Translate, item: VodItem, d: MediaDetails | null): s
   const parts: string[] = [];
   const year = d && d.year ? d.year : item.year;
   if (year) { parts.push(String(year)); }
-  const genre = d && d.genre ? d.genre : item.genre;
-  if (genre) { parts.push(genre); }
+  // Recognised genres are chips with an icon (renderInfo); only the other words stay in the text.
+  const rest = genresOf((d && d.genre ? d.genre : item.genre) || '').rest;
+  if (rest.length) { parts.push(rest.join(', ')); }
   if (d && d.durationSec) { parts.push(t('vod.minutes', { m: Math.round(d.durationSec / 60) })); }
   const rating = d && d.rating !== null ? d.rating : item.rating;
   if (rating !== undefined && rating !== null && rating > 0) { parts.push(t('vod.rating', { r: (Math.round(rating * 10) / 10).toFixed(1) })); }
@@ -193,6 +197,16 @@ export function createVodDetailsScreen(d: VodDetailsDeps, p: VodDetailsParams, n
       backdrop.setAttribute('src', bd);
     }
     meta.textContent = metaLine(t, item, m);
+    // Age rating stated by the provider (same badge as in the TV guide); none when it states none.
+    const age = ageBadge(d.doc, m && m.age ? m.age : '');
+    if (age) { meta.appendChild(age); }
+    const chips = genresOf(genre || '').known;
+    for (let i = 0; i < chips.length; i++) {
+      meta.appendChild(h(d.doc, 'span', { className: 'ss-genre' }, [
+        createIcon(d.doc, GENRE_ICON[chips[i].id], '', 'ss-genre__icon'),
+        h(d.doc, 'span', { className: 'ss-genre__name', text: chips[i].word })
+      ]));
+    }
     plot.textContent = m && m.plot ? m.plot : '';
     clear(credits);
     if (m && m.director) { credits.appendChild(h(d.doc, 'div', { text: t('vod.director', { v: m.director }) })); }

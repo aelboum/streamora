@@ -3,6 +3,11 @@ import type { CryptoProvider, LocalStore, PlatformWindow, RawKeyEvent, XhrLike }
 
 /** Flat file names: lower-case, digits, dot, dash, underscore; max 100 characters. */
 export const FILE_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,99}$/;
+/** Names on the USB drive: also a film title (srtFileName); no path, drive or leading space / dot. */
+export const EXT_NAME_RE = /^[A-Za-z0-9_(&'!+-][A-Za-z0-9 ()&',.!+_-]{0,99}$/;
+export function checkExtName(name: string): void {
+  if (!EXT_NAME_RE.test(name) || name.indexOf('..') >= 0) { throw new Error('bad file name'); }
+}
 /** Key-manager aliases: letters, digits, underscore; max 64 characters. */
 export const KEY_ALIAS_RE = /^[A-Za-z0-9_]{1,64}$/;
 

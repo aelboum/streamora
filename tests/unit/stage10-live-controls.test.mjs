@@ -451,3 +451,16 @@ test('Stage 10 Search audit: a replaced query reads no title pages for its final
   e.screen.destroy();
   assert.equal(e.searches[2].cancelled && e.searches[3].cancelled, true, 'leaving Search cancels its scans');
 });
+
+test('OK on the channel that plays in the list opens its stream again (no other channel)', async () => {
+  const env = await setup();
+  await play(env);
+  const loads = env.fe.loads().length;
+  const url = env.fe.loads()[loads - 1].url;
+  env.press('ok');
+  env.press('ok');
+  await until(() => env.fe.loads().length === loads + 1, 2000, 'reload');
+  assert.equal(env.fe.loads()[loads].url, url);
+  assert.match(chPanel(env).className, /is-hidden/);
+  started(env);
+});

@@ -34,6 +34,7 @@ import { arrange, emptyPrefs } from '../content/category-prefs.ts';
 import { sameHidden } from '../content/epg-index.ts';
 import { channelCountryFn } from '../content/guide-countries.ts';
 import type { CategoryPrefs, CategoryPrefsStore } from '../content/category-prefs.ts';
+import type { LivePlaceStore } from '../content/live-place.ts';
 import { createCategoryManager } from './category-manager.ts';
 import type { ManagerResult } from './category-manager.ts';
 import type { ConfirmParams } from './confirm-dialog.ts';
@@ -61,6 +62,8 @@ export interface LiveTvDeps {
   preview?: (() => LivePreview) | null;
   /** Stage 14: hidden / reordered categories (absent = provider order, no "Manage categories"). */
   catPrefs?: CategoryPrefsStore | null;
+  /** Opens on the group and channel of last time (absent = always All channels). */
+  place?: LivePlaceStore | null;
   /** Stage 14: free memory (MB, −1 unknown) and the floor below which the manager does not open. */
   memoryMB?: () => number;
   minFreeMB?: number;
@@ -106,6 +109,7 @@ export function createLiveTvScreen(d: LiveTvDeps, p: LiveTvParams, nav: Router):
   let idx: ChannelIndex | null = null;
   let cats: CatItem[] = [];
   let catPos = p.start === 'fav' ? 1 : 3; // "Favourites" or "All channels"
+  let placeDone = p.start === 'fav' || !!p.resume; // the remembered place is used once, on a plain open
   let resumeDone = false; // S3: the resume request is handled once
   const rail = createRail(d.doc, t, p.start === 'fav' ? 'favourites' : 'live', nav, d.playlists);
   let list: number[] = [];
@@ -231,6 +235,31 @@ export function createLiveTvScreen(d: LiveTvDeps, p: LiveTvParams, nav: Router):
     return out;
   }
 
+  /** Remembers the shown group and channel; search results and adult content are never stored. */
+  function savePlace(): void {
+    const c = cats[catPos];
+    if (!d.place || !idx || !list.length || !c || c.adult || c.kind === 'search' || c.kind === 'manage') { return; }
+    if (c.kind === 'fav' && p.start === 'fav') { return; } // opened from the menu: not a place in Live TV
+    const ci = list[focus.memory('chans')];
+    const ch = ci === undefined ? null : idx.channels[ci];
+    d.place.set(pid, { kind: c.kind, id: c.id, channelId: ch && !ch.adult ? ch.id : '' });
+  }
+
+  /** The remembered group when it is still listed and not locked; returns the channel to focus. */
+  function restorePlace(): string {
+    if (placeDone || !d.place) { return ''; }
+    placeDone = true;
+    const pl = d.place.get(pid);
+    if (!pl) { return ''; }
+    for (let i = 0; i < cats.length; i++) {
+      if (cats[i].kind === pl.kind && cats[i].id === pl.id && !cats[i].adult && listFor(cats[i]).length) {
+        catPos = i;
+        return pl.channelId;
+      }
+    }
+    return '';
+  }
+
   function showCategory(pos: number, keepChannelPos: boolean): void {
     const t0 = d.now();
     const moved = catPos !== pos;
@@ -253,6 +282,7 @@ export function createLiveTvScreen(d: LiveTvDeps, p: LiveTvParams, nav: Router):
       chanList.setCount(list.length);
     }
     focus.refresh('chans');
+    if (moved) { savePlace(); }
     perf.lastCategoryMs = d.now() - t0;
   }
 
@@ -406,6 +436,7 @@ export function createLiveTvScreen(d: LiveTvDeps, p: LiveTvParams, nav: Router):
     withParental(nav, d.parental, !!ch.adult, ch.name, function () {
       if (!alive) { return; }
       playing = true;
+      savePlace();
       nav.push('player', pp as unknown as Record<string, unknown>);
     });
   }
@@ -737,10 +768,11 @@ export function createLiveTvScreen(d: LiveTvDeps, p: LiveTvParams, nav: Router):
       idx = createChannelIndex(l.catalogue);
       cats = catItems();
       catList.setCount(cats.length);
+      const placeId = restorePlace();
       showCategory(catPos, false);
       focus.focus('cats', catPos);
       if (list.length) {
-        focus.focus('chans', 0);
+        focus.focus('chans', placeId ? Math.max(0, list.indexOf(idx.indexOfId(placeId))) : 0);
       }
       if (afterManage) {
         afterManage = false;
@@ -855,6 +887,7 @@ export function createLiveTvScreen(d: LiveTvDeps, p: LiveTvParams, nav: Router):
       return false; // leave Live TV
     },
     destroy: function () {
+      savePlace();
       alive = false;
       if (preview) { preview.destroy(); }
       if (epgJob) { epgJob.abort(); epgJob = null; }

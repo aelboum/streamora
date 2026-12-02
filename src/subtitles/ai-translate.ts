@@ -27,6 +27,10 @@ import type { Cue, SubtitleFormat } from './types.ts';
 
 export const TRANSLATE_KEY = 'act:ai-translate';
 export const AI_NOTE_KEY = 'act:ai-note';
+/** B (2026-12-02): opens the list of other target languages; its rows are AI_TO_PREFIX + language. */
+export const AI_OTHER_KEY = 'act:ai-other';
+export const AI_TO_PREFIX = 'act:ai-to:';
+export const AI_LANGUAGES = ['nl', 'en', 'fr', 'de', 'es', 'ar'];
 export const BATCH_START = 120;
 export const BATCH_MIN = 30;
 export const BATCH_MAX = 240;
@@ -199,11 +203,19 @@ export function srtFileName(name: string | undefined, hash: string, lang: string
     }
     out += /[A-Za-z0-9 ()&',.!+-]/.test(ch) ? ch : ' ';
   }
-  out = out.replace(/\s+/g, ' ').replace(/^[ .-]+|[ .-]+$/g, '');
+  out = out.replace(/\.{2,}/g, ' ').replace(/\s+/g, ' ').replace(/^[ .-]+|[ .-]+$/g, '');
   if (out.length > 60) { out = out.slice(0, 60).replace(/[ .-]+$/, ''); }
   return out ? out + ' - ' + hash.slice(0, 8) + '.' + lang + '.srt' : baseName(hash, lang) + '.srt';
 }
 const INDEX = 'index.json';
+
+/** Writes the readable file; a title name the drive refuses becomes the code name. Resolves the name used. */
+function writeReadable(dr: ExternalDrive, name: string, code: string, srt: string): Promise<string> {
+  return dr.write(name, srt).then(function () { return name; }, function (e) {
+    if (name === code) { throw e; }
+    return dr.write(code, srt).then(function () { return code; });
+  });
+}
 
 function isIndex(x: unknown): x is IndexFile {
   const o = x as IndexFile;
@@ -297,9 +309,9 @@ export function createTranslationStore(drive: ExternalDrive | null): Translation
           if (tb !== tjson) { throw new Error('read-back mismatch'); }
         });
       }).then(function () {
-        return dr.write(srtName, srt);
-      }).then(function () {
-        const m: TranslationMeta = { hash: meta.hash, lang: meta.lang, from: meta.from, provider: meta.provider, model: meta.model, status: 'complete', cues: meta.cues, at: meta.at, srt: srtName };
+        return writeReadable(dr, srtName, key + '.srt', srt);
+      }).then(function (used) {
+        const m: TranslationMeta = { hash: meta.hash, lang: meta.lang, from: meta.from, provider: meta.provider, model: meta.model, status: 'complete', cues: meta.cues, at: meta.at, srt: used };
         if (meta.name) { m.name = meta.name; }
         if (tjson && meta.alias) { m.alias = meta.alias; }
         return update(key, m);
@@ -346,10 +358,17 @@ export function createTranslationStore(drive: ExternalDrive | null): Translation
 
 // ---- online subtitles kept on the drive (Lupin B, owner decision 2026-12-01) ----
 
+/** 'kept' on the drive, no drive ('absent'), or the drive could not be written ('error'). */
+export type KeptState = 'kept' | 'absent' | 'error';
+
 /** A downloaded online subtitle on the USB drive, so the same file is not downloaded again. */
 export interface OnlineCache {
   get(provider: string, id: string): Promise<{ text: string; format: SubtitleFormat } | null>;
-  put(provider: string, id: string, language: string, format: SubtitleFormat, text: string): Promise<void>;
+  /**
+   * Keeps the file for the app (JSON) and, E (owner, 2026-12-02), as a readable "<title> - <8 hex>.<lang>.srt"
+   * with the source times. Files that are already there are not written again.
+   */
+  put(provider: string, id: string, language: string, format: SubtitleFormat, text: string, readable?: { name: string; cues: Cue[] }): Promise<KeptState>;
 }
 
 /** "o-<16 hex>.json" next to the translations (no URL or title in the name). */
@@ -375,13 +394,27 @@ export function createOnlineCache(drive: ExternalDrive | null): OnlineCache {
         });
       }).then(null, function () { return null; });
     },
-    put: function (provider, id, language, format, text) {
-      if (!drive) { return Promise.resolve(); }
+    put: function (provider, id, language, format, text, readable) {
+      if (!drive) { return Promise.resolve('absent' as const); }
       const dr = drive;
-      return dr.check().then(function (s): Promise<void> | undefined {
-        if (s !== 'ready') { return undefined; }
-        return dr.write(onlineFileName(provider, id), escapeNonAscii(JSON.stringify({ v: 1, provider: provider, id: id, language: language, format: format, text: text })));
-      }).then(null, function () { /* not kept: downloaded again next time */ });
+      return dr.check().then(function (s): Promise<KeptState> | KeptState {
+        if (s !== 'ready') { return s; }
+        const file = onlineFileName(provider, id);
+        const json = escapeNonAscii(JSON.stringify({ v: 1, provider: provider, id: id, language: language, format: format, text: text }));
+        return dr.read(file).then(null, function () { return null; }).then(function (old) {
+          return old === json ? undefined : dr.write(file, json);
+        }).then(function () {
+          if (!readable || !readable.cues.length) { return undefined; }
+          const lang = String(language || '').toLowerCase().replace(/[^a-z-]/g, '') || 'und';
+          const name = srtFileName(readable.name, hashHex(provider + '|' + id), lang);
+          const code = file.replace(/\.json$/, '') + '.' + lang + '.srt';
+          const texts: string[] = [];
+          for (let i = 0; i < readable.cues.length; i++) { texts.push(readable.cues[i].text); }
+          return dr.list().then(function (l) { return l.indexOf(name) >= 0 || l.indexOf(code) >= 0; }, function () { return false; }).then(function (there) {
+            return there ? undefined : writeReadable(dr, name, code, toSrt(readable.cues, texts)).then(function () { return undefined; });
+          });
+        }).then(function () { return 'kept' as const; });
+      }).then(null, function () { return 'error' as const; });
     }
   };
 }

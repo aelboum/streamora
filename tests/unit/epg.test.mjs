@@ -15,6 +15,7 @@ import { createMemoryFileStore, createMemoryKeyStore, createMemoryLocalStore } f
 import { createHttpClient } from '../../src/api/http-client.ts';
 import { createLogger } from '../../src/utils/log.ts';
 import { createFakeServer } from '../fakes/fake-http-server.mjs';
+import { epgTimeOf, isPlaylistDef } from '../../src/models/content.ts';
 
 const GUIDE = readFileSync(new URL('../fixtures/xmltv/guide.xml', import.meta.url), 'utf8');
 const M3U = readFileSync(new URL('../fixtures/m3u/provider-extended.m3u', import.meta.url), 'utf8');
@@ -152,6 +153,7 @@ const PL = 'http://provider.example:8080/get.php?username=demo_user&password=dem
 
 async function playlistWithChannels(e) {
   const p = (await e.playlists.add({ name: 'P', kind: 'm3u', url: PL })).playlist;
+  await e.playlists.update(p.id, { epgTime: 'auto' }); // the fixture guides state correct +0000 offsets
   await e.playlists.refresh(p.id).result;
   const l = await e.playlists.loadLive(p.id);
   return { id: p.id, channels: l.catalogue.channels };
@@ -208,6 +210,7 @@ test('EPG refresh: failures keep the cached guide; staleness; abort; playlist wi
   assert.equal((await job.result).code, 'aborted');
   const e3 = env({ fn: () => ({ status: 200, body: '#EXTM3U\n#EXTINF:-1,A\nhttp://s.example/1\n' }) });
   const p3 = (await e3.playlists.add({ name: 'N', kind: 'm3u', url: 'http://s.example/list.m3u' })).playlist;
+  await e3.playlists.update(p3.id, { epgTime: 'auto' }); // the fixture guides state correct +0000 offsets
   await e3.playlists.refresh(p3.id).result;
   await e3.epg.load(p3.id);
   const r3 = await e3.epg.refresh(p3.id, []).result;
@@ -250,6 +253,7 @@ test('Xtream short EPG fallback for channels without XMLTV data', async () => {
     }
   });
   const p = (await e.playlists.add({ name: 'X', kind: 'xtream', server: 'http://provider.example:8080', username: 'demo_user', password: 'demo_pass_9f3k' })).playlist;
+  await e.playlists.update(p.id, { epgTime: 'auto' }); // the fixture guides state correct +0000 offsets
   await e.playlists.refresh(p.id).result;
   const ch = (await e.playlists.loadLive(p.id)).catalogue.channels;
   const st = await e.epg.load(p.id);
@@ -293,4 +297,64 @@ test('Stage 7E: a guide download stops when the device memory runs low; the cach
     timers: e.timers, log: e.log, limits: { ...e.limits, minFreeMB: 200 }, memoryMB: () => -1
   });
   assert.notEqual((await unknown.refresh(id, channels).result).code, 'low-memory');
+});
+
+test('Guide times (owner 2026-12-02): local time of the TV ignores the stated offset; a shift; winter, summer and the change-over nights', () => {
+  // Local time: the clock time as written, in this machine's own zone (as on the TV).
+  assert.equal(parseXmltvTime('20261202200000 +0000', 0, true), new Date(2026, 11, 2, 20, 0, 0).getTime(), 'winter');
+  assert.equal(parseXmltvTime('20260701200000 +0000', 0, true), new Date(2026, 6, 1, 20, 0, 0).getTime(), 'summer');
+  assert.equal(parseXmltvTime('20260329033000 +0100', 0, true), new Date(2026, 2, 29, 3, 30).getTime(), 'after the spring change');
+  assert.equal(parseXmltvTime('20261025013000 +0200', 0, true), new Date(2026, 9, 25, 1, 30).getTime(), 'before the autumn change');
+  assert.equal(new Date(parseXmltvTime('20260701200000 +0000', 0, true)).getHours(), 20, 'shown as written, summer too');
+  assert.equal(new Date(parseXmltvTime('20261202200000', 0, true)).getHours(), 20, 'no offset given');
+  assert.equal(parseXmltvTime('20261202200000 +0000', 0, false), Date.UTC(2026, 11, 2, 20), 'automatic: unchanged');
+  assert.ok(Number.isNaN(parseXmltvTime('garbage', 0, true)));
+  const xml = '<tv><programme start="20261202200000 +0000" stop="20261202210000 +0000" channel="a"><title>T</title></programme></tv>';
+  const shifted = [];
+  const p = createXmltvParser(() => {}, (x) => shifted.push(x), { shiftMin: 90 });
+  p.push(xml);
+  p.end();
+  assert.equal(shifted[0].start, Date.UTC(2026, 11, 2, 21, 30), 'automatic + 1:30');
+  assert.equal(shifted[0].stop, Date.UTC(2026, 11, 2, 22, 30));
+  const local = [];
+  const p2 = createXmltvParser(() => {}, (x) => local.push(x), { localTime: true, shiftMin: -30 });
+  p2.push(xml);
+  p2.end();
+  assert.equal(local[0].start, new Date(2026, 11, 2, 19, 30).getTime(), 'local − 0:30');
+});
+
+test('Guide times per playlist: local time by default, stored per playlist (rounded, limited), the guide rebuilt once after a change', async () => {
+  const e = env(routes());
+  const p = (await e.playlists.add({ name: 'P', kind: 'm3u', url: PL })).playlist;
+  assert.deepEqual(epgTimeOf(e.playlists.get(p.id)), { local: true, shiftMin: 0 }, 'default: local time of the TV');
+  await e.playlists.refresh(p.id).result;
+  const channels = (await e.playlists.loadLive(p.id)).catalogue.channels;
+  const news = channels.find((c) => c.name === 'News One HD');
+  const midday = () => e.epg.programmes(news, NOW - 6 * 3600000, NOW + 6 * 3600000, 50).find((x) => x.title === 'Midday "Special"');
+  await e.epg.load(p.id);
+  assert.equal((await e.epg.refresh(p.id, channels).result).ok, true);
+  assert.equal(e.epg.isStale(), false);
+  // "13:00 +0100" in the provider guide: local time reads 13:00 on the TV's own clock.
+  assert.equal(midday().start, new Date(2025, 10, 23, 13, 0).getTime());
+  // As in the guide: the stated offset (12:00 UTC); the guide built before is stale once.
+  await e.playlists.update(p.id, { epgTime: 'auto' });
+  assert.equal(e.epg.isStale(), true, 'another setting: rebuilt');
+  assert.equal((await e.epg.refresh(p.id, channels).result).ok, true);
+  assert.equal(e.epg.isStale(), false);
+  assert.equal(midday().start, Date.UTC(2025, 10, 23, 12, 0));
+  // A shift: rounded to 30 minutes, at most 3 hours.
+  await e.playlists.update(p.id, { epgShiftMin: 47 });
+  assert.equal(e.playlists.get(p.id).epgShiftMin, 60);
+  assert.equal(e.epg.isStale(), true);
+  assert.equal((await e.epg.refresh(p.id, channels).result).ok, true);
+  assert.equal(midday().start, Date.UTC(2025, 10, 23, 13, 0), 'automatic + 1:00');
+  await e.playlists.update(p.id, { epgShiftMin: 500 });
+  assert.equal(e.playlists.get(p.id).epgShiftMin, 180);
+  await e.playlists.update(p.id, { epgShiftMin: 0 });
+  assert.equal('epgShiftMin' in e.playlists.get(p.id), false, 'no shift: the field goes away');
+  // Stored values are checked when the list is read.
+  const def = { ...e.playlists.get(p.id) };
+  assert.equal(isPlaylistDef({ ...def, epgShiftMin: 45 }), false);
+  assert.equal(isPlaylistDef({ ...def, epgTime: 'utc' }), false);
+  assert.equal(isPlaylistDef({ ...def, epgTime: 'local', epgShiftMin: -90 }), true);
 });

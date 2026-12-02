@@ -156,6 +156,8 @@ export interface Platform {
   memory(): MemoryInfo;
   /** Storage units and their free space; resolves [] when the platform cannot tell. Read-only. */
   storage?(): Promise<StorageUnitInfo[]>;
+  /** 'ETHERNET', 'WIFI', … as the platform names it; '' when it cannot tell. */
+  networkType?(): Promise<string>;
   /** Leaves the application (Tizen) or does nothing (browser). */
   exit(): void;
   /** false when hidden (Home key, source change), true when shown again. */

@@ -8,6 +8,7 @@
 // prepareAsync's error callback may never fire, so the live controller adds a watchdog.
 // setStreamingProperty('USER_AGENT', …) is attempted when a channel asks for a user agent; its
 // effect on this TV is unverified [A].
+// Never setVideoStillMode (2026-12-02): zapping with it closed the whole app on the UE50MU6100 [M].
 // AVPlay renders on the video plane behind the web page: an <object type="application/avplayer">
 // marks the hole; the player screen keeps its own layer transparent.
 import type { PlaybackSource } from '../models/content.ts';
@@ -303,6 +304,8 @@ export function createAvplayEngine(host: AvplayHost, log?: Logger): PlaybackEngi
             onstreamcompleted: function () { if (my === session) { emit({ type: 'ended' }); } },
             onerror: function (type: unknown) {
               trace('onerror', { sid: my, current: session, type: String(type) });
+              // The error name also reaches the release log (letters only: never a URL).
+              if (log && my === session) { log.warn('avplay: error', { type: String(type).replace(/[^A-Z_]/g, '').slice(0, 48), ms: Date.now() - t0 }); }
               fail(errorCode(type));
             },
             onevent: function (type: unknown) { trace('onevent', { sid: my, current: session, type: String(type) }); },
@@ -476,7 +479,11 @@ export function createAvplayEngine(host: AvplayHost, log?: Logger): PlaybackEngi
       emit({ type: 'tracks' });
     },
     suspend: function () { try { player.suspend(); } catch (e) { /* not open */ } },
-    restore: function () { try { player.restore(); } catch (e) { /* not open */ } },
+    restore: function () {
+      try { player.restore(); } catch (e) {
+        if (log && st !== 'idle') { log.warn('avplay: restore failed', { name: String(e && (e as { name?: string }).name) }); }
+      }
+    },
     on: function (cb) {
       listeners.push(cb);
       return function () {

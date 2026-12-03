@@ -13,10 +13,12 @@
 //   POST /v1/s/<sid>          phone: body = envelope {v:1, epk, n, c} (≤ 2048 bytes), once per session
 //   POST /v1/s/<sid>/cancel   TV cancel
 //   POST /v1/d/<mac>…         playlists by MAC address (device.js)
+//   GET  /v1/release          newest version per platform (release.js)
 //   GET  /v1/cast?name=<p>    actor search (works of a person, from Wikidata; see below)
 //   GET  /v1/subs/search, /v1/subs/download   OpenSubtitles for the TV (S3, see subs.js)
 // Everything else is served from ./public (the phone page) by the static-assets binding.
 import { subsRoute, SubsGate } from './subs.js';
+import { RELEASE } from './release.js';
 import { createDeviceBox, deviceRoute } from './device.js';
 
 export { SubsGate };
@@ -135,6 +137,10 @@ export default {
     }
     if (url.pathname.indexOf('/v1/subs/') === 0) {
       return subsRoute(request, url, env);
+    }
+    if (url.pathname === '/v1/release') {
+      if (request.method === 'OPTIONS') { return new Response(null, { status: 204, headers: API_HEADERS }); }
+      return request.method === 'GET' ? json(200, RELEASE) : json(405, { error: 'method' });
     }
     if (url.pathname.indexOf('/v1/d/') === 0) {
       return deviceRoute(request, url, env, { json: json, headers: API_HEADERS, validEnvelope: validEnvelope, maxBody: MAX_BODY + 200 });

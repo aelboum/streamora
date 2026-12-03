@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import worker, { SECURITY_HEADERS } from '../worker.js';
 import { createAssets } from '../preview.mjs';
+import { RELEASE } from '../../relay/src/release.js';
 import { PAGES, TITLES, FEATURES, FAQ } from '../src/data.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -68,7 +69,7 @@ test('pages work under the strict CSP: no inline styles, inline scripts (except 
     const scripts = [...h.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/g)];
     for (const s of scripts) { assert.ok(/src="\/site\.[0-9a-f]{10}\.js"/.test(s[1]) || /application\/ld\+json/.test(s[1]) || (p === 'add' && /src="\/(?:add|vendor\/nacl-fast\.min)\.js"/.test(s[1])), p + ': inline script'); }
     for (const m of h.matchAll(/\s(?:src|href)="([^"]+)"/g)) {
-      assert.ok(/^\/[^/]/.test(m[1]) || m[1] === '/' || m[1] === '#main' || /^https:\/\/elitestreamplayer\.com\//.test(m[1]), p + ': ' + m[1]);
+      assert.ok(/^\/[^/]/.test(m[1]) || m[1] === '/' || m[1] === '#main' || /^https:\/\/elitestreamplayer\.com\//.test(m[1]) || (p === 'downloads' && /^https:\/\/github\.com\/aelboum\/streamora\/releases\//.test(m[1])), p + ': ' + m[1]);
     }
   }
 });
@@ -94,7 +95,10 @@ test('content follows the design: navigation, current page, features, FAQ, statu
   assert.equal((support.match(/class="faq-group"/g) || []).length, FAQ.length);
   assert.equal((support.match(/class="faq-group" id="faq-g[0-9]+" hidden/g) || []).length, FAQ.length - 1, 'one topic shown at a time');
   const dl = html('downloads');
-  assert.equal((dl.match(/Coming soon/g) || []).length, 4);
+  const published = Object.values(RELEASE.apps).filter((r) => r && r.url);
+  assert.equal((dl.match(/Coming soon/g) || []).length, 4 - published.length);
+  assert.equal((dl.match(/View release/g) || []).length, published.length);
+  for (const r of published) { assert.ok(dl.includes('<dd>' + r.version + '</dd>') && dl.includes(r.url)); }
   assert.equal(/\.(apk|wgt|ipk)"/.test(dl), false, 'no download files are offered');
   assert.match(html('about'), /Legal &amp; trust/);
 });

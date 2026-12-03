@@ -55,6 +55,16 @@ export const DE: Record<string, string> = {
   'sub.basis.server-time-implausible': "TV-Uhr (die Serverzeit ist nicht plausibel)",
   // S1: About screen
   'set.aboutRow': "Über EliteStream",
+  'upd.check': 'Nach Updates suchen',
+  'upd.auto': 'Automatisch suchen',
+  'upd.checking': 'Suche läuft…',
+  'upd.new': 'Version {version} ist verfügbar',
+  'upd.yours': 'Sie haben Version {version}.',
+  'upd.where': 'Erhältlich unter {page}',
+  'upd.latest': 'Sie haben die neueste Version ({version}).',
+  'upd.none': 'Für dieses Gerät wurde noch keine Version veröffentlicht.',
+  'upd.offline': 'Die Website ist nicht erreichbar. Versuchen Sie es später erneut.',
+  'upd.skip': 'Diese Version überspringen',
   // AI-02: Settings → AI Intelligence (multi-provider)
   'set.aiRow': "KI-Funktionen",
   'ai.title': "KI-Funktionen",

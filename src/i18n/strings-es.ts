@@ -55,6 +55,16 @@ export const ES: Record<string, string> = {
   'sub.basis.server-time-implausible': 'Reloj del televisor (la hora del servidor no es verosímil)',
   // S1: About screen
   'set.aboutRow': 'Acerca de EliteStream',
+  'upd.check': 'Buscar actualizaciones',
+  'upd.auto': 'Buscar automáticamente',
+  'upd.checking': 'Buscando…',
+  'upd.new': 'La versión {version} está disponible',
+  'upd.yours': 'Tiene la versión {version}.',
+  'upd.where': 'Disponible en {page}',
+  'upd.latest': 'Tiene la versión más reciente ({version}).',
+  'upd.none': 'Aún no hay ninguna versión publicada para este dispositivo.',
+  'upd.offline': 'No se puede acceder al sitio web. Inténtelo más tarde.',
+  'upd.skip': 'Omitir esta versión',
   // AI-02: Settings → AI Intelligence (multi-provider)
   'set.aiRow': 'Inteligencia artificial',
   'ai.title': 'Inteligencia artificial',

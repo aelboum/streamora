@@ -120,6 +120,8 @@ import type { PlaylistInput } from '../services/playlist-service.ts';
 import { createDeviceLink } from '../services/device-link.ts';
 import type { ReceivedPlaylist } from '../services/device-link.ts';
 import { createDevicePanel } from '../components/device-panel.ts';
+import { createUpdateChecker, DOWNLOAD_PAGE } from '../services/update-check.ts';
+import type { UpdateInfo, UpdateResult } from '../services/update-check.ts';
 import { createRecordedIndex } from '../services/recorded.ts';
 import { createScheduler } from '../services/schedule.ts';
 import type { Scheduler } from '../services/schedule.ts';
@@ -624,6 +626,30 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
   const linkStore = ctx.platform.keyStore;
   const device = ctx.playlists && ctx.ai.pairing && linkStore && linkStore.persistent && pairingCryptoAvailable()
     ? createDeviceLink({ http: ctx.ai.pairing.http, baseUrl: ctx.ai.pairing.baseUrl, keyStore: linkStore }) : null;
+  // Update check against the website's version file (Settings → About; automatically once a day).
+  const updateApp = ctx.platform.name === 'tizen' ? 'samsung' : ctx.platform.name === 'android' ? 'android' : '';
+  const updates = ctx.ai.pairing && updateApp ? createUpdateChecker({
+    http: ctx.ai.pairing.http, baseUrl: ctx.ai.pairing.baseUrl, kv: ctx.kv, now: now, version: ctx.build.version, app: updateApp, lang: function () { return lang; }
+  }) : null;
+  function updateDialog(title: string, paragraphs: string[], buttons: DialogButton[]): void {
+    router.openOverlay('confirm', { title: title, paragraphs: paragraphs, buttons: buttons, variant: 'ss-dialog--programme' } as unknown as Record<string, unknown>);
+  }
+  function updateText(i: UpdateInfo, current: string): string[] {
+    return [t('upd.yours', { version: current })].concat(i.notes.map(function (n) { return '• ' + n; })).concat([t('upd.where', { page: DOWNLOAD_PAGE })]);
+  }
+  const updateRows = updates ? {
+    auto: updates.auto, setAuto: updates.setAuto,
+    open: function (done: () => void): void {
+      updates.check().then(undefined, function (): UpdateResult { return { state: 'offline' }; }).then(function (r) {
+        done();
+        const st = router.stack();
+        if (router.overlay() || st[st.length - 1] !== 'settings') { return; } // the viewer went on
+        const close = [{ label: t('common.close') }];
+        if (r.state === 'new') { updateDialog(t('upd.new', { version: r.info.version }), updateText(r.info, updates.current), close); return; }
+        updateDialog(t('upd.check'), [r.state === 'latest' ? t('upd.latest', { version: updates.current }) : r.state === 'none' ? t('upd.none') : t('upd.offline')], close);
+      });
+    }
+  } : null;
   let askAgain = false;
   let deviceLook: () => Promise<'offline' | 'none' | 'found'> = function () { return Promise.resolve('none'); };
   if (device && ctx.playlists) {
@@ -978,6 +1004,7 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
         doc: doc, t: t, playlists: pl2, progress: ctx.progress, trackPrefs: ctx.trackPrefs, kv: ctx.kv, parental: ctx.parental,
         language: function () { return lang; }, setLanguage: setLanguage,
         about: aboutLines,
+        update: updateRows,
         subscription: function (pid: string) { return subscriptionFor(pid, false); }
       }, nav);
     });
@@ -1023,6 +1050,32 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
   if (schedule) {
     const sc: Scheduler = schedule;
     if (whenFree) { whenFree(sc.run); } else { sc.run(); }
+  }
+  let updateTimer: unknown = null;
+  let offUpdate: (() => void) | null = null;
+  if (updates) {
+    const look = function (): void {
+      updateTimer = null;
+      if (!updates.due()) { return; }
+      updates.check().then(function (r) {
+        if (r.state === 'offline') { return; } // again at the next start
+        if (r.state !== 'new' || updates.skipped(r.info.version)) { updates.checked(); return; }
+        const st = router.stack();
+        const top = st[st.length - 1];
+        // Never over something that is being watched or recorded, or another dialog: asked the next time.
+        if (router.overlay() || top === 'player' || top === 'vod-player' || top === 'live-tv' || (recorder && recorder.active())) { return; }
+        updates.checked();
+        const v = r.info.version;
+        updateDialog(t('upd.new', { version: v }), updateText(r.info, updates.current), [
+          { label: t('device.later') }, { label: t('upd.skip'), run: function () { updates.skip(v); } }]);
+      }, function () { /* next time */ });
+    };
+    const soon = function (): void {
+      if (updateTimer !== null) { tm.clearTimer(updateTimer); }
+      updateTimer = tm.setTimer(look, 10000);
+    };
+    if (whenFree) { whenFree(soon); } else { soon(); }
+    offUpdate = ctx.platform.onVisibilityChange(function (visible: boolean) { if (visible) { soon(); } });
   }
   // A moment after the start (and again when the app comes back): playlists sent by MAC address.
   let deviceTimer: unknown = null;
@@ -1075,6 +1128,8 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
     registeredKeys: registeredKeys,
     stop: function () {
       if (reminderTimer !== null) { tm.clearTimer(reminderTimer); reminderTimer = null; }
+      if (updateTimer !== null) { tm.clearTimer(updateTimer); }
+      if (offUpdate) { offUpdate(); }
       if (deviceTimer !== null) { tm.clearTimer(deviceTimer); }
       if (offVisible) { offVisible(); }
       if (schedule) { schedule.dispose(); }

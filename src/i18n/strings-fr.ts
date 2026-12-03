@@ -55,6 +55,16 @@ export const FR: Record<string, string> = {
   "sub.basis.server-time-implausible": "Horloge du téléviseur (l’heure du serveur n’est pas plausible)",
   // S1: About screen
   "set.aboutRow": "À propos d’EliteStream",
+  "upd.check": "Rechercher des mises à jour",
+  "upd.auto": "Recherche automatique",
+  "upd.checking": "Recherche…",
+  "upd.new": "La version {version} est disponible",
+  "upd.yours": "Vous avez la version {version}.",
+  "upd.where": "Disponible sur {page}",
+  "upd.latest": "Vous avez la dernière version ({version}).",
+  "upd.none": "Aucune version n’est encore publiée pour cet appareil.",
+  "upd.offline": "Le site est inaccessible. Réessayez plus tard.",
+  "upd.skip": "Ignorer cette version",
   // AI-02: Settings → AI Intelligence (multi-provider)
   "set.aiRow": "Intelligence artificielle",
   "ai.title": "Intelligence artificielle",

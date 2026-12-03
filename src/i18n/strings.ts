@@ -63,6 +63,16 @@ const EN: Record<string, string> = {
   'sub.basis.server-time-implausible': "TV clock (the server time is not plausible)",
   // S1: About screen
   'set.aboutRow': "About EliteStream",
+  'upd.check': 'Check for updates',
+  'upd.auto': 'Check automatically',
+  'upd.checking': 'Checking…',
+  'upd.new': 'Version {version} is available',
+  'upd.yours': 'You have version {version}.',
+  'upd.where': 'Get it at {page}',
+  'upd.latest': 'You have the latest version ({version}).',
+  'upd.none': 'No version has been published for this device yet.',
+  'upd.offline': 'The website cannot be reached. Try again later.',
+  'upd.skip': 'Skip this version',
   // AI-02: Settings → AI Intelligence (multi-provider)
   'set.aiRow': "AI Intelligence",
   'ai.title': "AI Intelligence",
@@ -985,6 +995,16 @@ const NL: Record<string, string> = {
   'sub.basis.server-time-implausible': "Klok van de tv (de servertijd is niet aannemelijk)",
   // S1: Over-scherm
   'set.aboutRow': "Over EliteStream",
+  'upd.check': 'Controleren op updates',
+  'upd.auto': 'Automatisch controleren',
+  'upd.checking': 'Controleren…',
+  'upd.new': 'Versie {version} is beschikbaar',
+  'upd.yours': 'Je hebt versie {version}.',
+  'upd.where': 'Te vinden op {page}',
+  'upd.latest': 'Je hebt de nieuwste versie ({version}).',
+  'upd.none': 'Voor dit apparaat is nog geen versie gepubliceerd.',
+  'upd.offline': 'De website is niet bereikbaar. Probeer het later opnieuw.',
+  'upd.skip': 'Deze versie overslaan',
   // AI-02: Instellingen → AI-intelligentie (meerdere aanbieders)
   'set.aiRow': "AI-intelligentie",
   'ai.title': "AI-intelligentie",

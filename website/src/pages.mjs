@@ -3,6 +3,9 @@
 // "EliteStream Website.dc.html" one to one; dynamic values come from data.mjs.
 import { FEATURES, FAQ, PRINCIPLES, SHOTS, STATUS, aiItems, platforms } from './data.mjs';
 import { esc } from './layout.mjs';
+import { RELEASE } from '../../relay/src/release.js';
+
+const APP_OF = { Tizen: 'samsung', webOS: 'lg', 'Android TV': 'android', 'Titan OS': 'titan' };
 
 const CH_WIDTHS = ['w77', 'w69', 'w61', 'w53', 'w45', 'w82', 'w74']; // design: 40 + ((i*37) % 45) %
 const EPG = [['er1', ['c-v55', 'c-w08', 'c-w08']], ['er2', ['c-w10', 'c-c35', 'c-w08']], ['er3', ['c-w10', 'c-w08', 'c-w06']]];
@@ -223,18 +226,18 @@ export function downloads() {
   <h1 class="es-h1">Get EliteStream for your TV.</h1>
   <p class="es-lead">Downloads appear here only once an approved public release exists. No third‑party mirrors are endorsed.</p>
   <div class="dl-list">
-    ${platforms().map((p) => `<article class="dl es-card">
+    ${platforms().map((p) => [p, RELEASE.apps[APP_OF[p.os]]]).map(([p, r]) => [p, r && r.url ? r : null]).map(([p, r]) => `<article class="dl es-card">
       <div>
         <div class="brand">${esc(p.brand)}</div>
         <h2>${esc(p.os)}</h2>
       </div>
       <dl>
-        <dt>VERSION</dt><dd>—</dd>
-        <dt>RELEASED</dt><dd>—</dd>
+        <dt>VERSION</dt><dd>${r ? esc(r.version) : '—'}</dd>
+        <dt>RELEASED</dt><dd>${r ? esc(r.date) : '—'}</dd>
         <dt>STATUS</dt><dd class="${p.cls}">${esc(p.status)}</dd>
       </dl>
-      <p>Release notes and installation instructions will be published with the first public build.</p>
-      <div class="act"><span class="soon" aria-disabled="true">Coming soon</span></div>
+      <p>${r ? esc(r.notes.en.join('. ') + '.') : 'Release notes and installation instructions will be published with the first public build.'}</p>
+      <div class="act">${r ? '<a class="btn-ghost" href="' + esc(r.url) + '" rel="noopener">View release</a>' : '<span class="soon" aria-disabled="true">Coming soon</span>'}</div>
     </article>`).join('\n    ')}
   </div>
 </div>`;

@@ -54,10 +54,13 @@ export interface Router {
   stack(): string[];
   overlay(): string | null;
   setRootBackHandler(fn: () => void): void;
+  /** Asked before every push; false = the push does not happen (push returns false). */
+  setPushGuard(fn: (id: string, params: Record<string, unknown>) => boolean): void;
 }
 
 export function createRouter(host: ScreenHost, log: Logger): Router {
   const factories: Record<string, ScreenFactory> = {};
+  let guard: (id: string, params: Record<string, unknown>) => boolean = function () { return true; };
   const stack: Entry[] = [];
   let overlay: Entry | null = null;
   let rootBack: () => void = function () { /* none */ };
@@ -122,6 +125,9 @@ export function createRouter(host: ScreenHost, log: Logger): Router {
     },
     isRegistered: function (id) { return Object.prototype.hasOwnProperty.call(factories, id); },
     push: function (id, params) {
+      let allowed = true;
+      try { allowed = guard(id, params || {}); } catch (x) { log.error('router: push guard failed', { id: id }, x); }
+      if (!allowed) { return false; }
       const entry = create(id, params || {}, false);
       if (!entry) {
         return false;
@@ -239,7 +245,8 @@ export function createRouter(host: ScreenHost, log: Logger): Router {
       return out;
     },
     overlay: function () { return overlay ? overlay.id : null; },
-    setRootBackHandler: function (fn) { rootBack = fn; }
+    setRootBackHandler: function (fn) { rootBack = fn; },
+    setPushGuard: function (fn) { guard = fn; }
   };
   return api;
 }

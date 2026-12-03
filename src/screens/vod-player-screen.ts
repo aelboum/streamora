@@ -57,6 +57,8 @@ export interface VodPlayerDeps {
   doc: Document;
   t: Translate;
   lifecycle: Lifecycle;
+  /** False = playing this would break a recording (run is called when the viewer stops it). */
+  mayPlay?: (playlistId: string, run: () => void) => boolean;
   createController: (playlistId: string) => VodController;
   setTimer: (fn: () => void, ms: number) => unknown;
   clearTimer: (h: unknown) => void;
@@ -720,15 +722,27 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, nav:
     paintFocus();
   }
 
+  // Another screen lies over this one (a reminder opened live TV); playback stopped at coveredAt.
+  let covered = false;
+  let coveredAt = 0;
+  /** Plays on where the player was covered, unless a recording needs the connection. */
+  function playOn(): void {
+    if (d.mayPlay && !d.mayPlay(p.playlistId, function () { if (alive && !covered) { ctl.reopen(coveredAt); } })) { return; }
+    ctl.reopen(coveredAt);
+  }
+
   // Viewing progress (Stage 7B.2). `end` = the title finished (counts as watched).
   function save(end: boolean): void {
-    if (!d.progress || !p.progress || finished) {
+    // Covered: the position is old; it was saved when the player was covered.
+    if (!d.progress || !p.progress || finished || covered) {
       return;
     }
     const s = ctl.state();
     if (s.durationMs <= 0) {
       return;
     }
+    // The file could not start where the player was covered: the better position stays.
+    if (!end && s.startFailed && s.positionMs < coveredAt) { return; }
     const m = p.progress;
     d.progress.save(p.playlistId, {
       key: m.key, section: m.section, title: m.title, sub: m.sub, poster: m.poster, item: m.item, ref: p.ref,
@@ -838,7 +852,7 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, nav:
 
   function tick(): void {
     tickTimer = null;
-    if (!alive) {
+    if (!alive || covered) {
       return;
     }
     ctl.tick();
@@ -894,6 +908,7 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, nav:
       p.subs = { kind: 'episode', tmdbId: p.subs.tmdbId, title: p.subs.title, year: p.subs.year, season: e.season, episode: e.episode };
     }
     ticks = 0;
+    coveredAt = 0;
     ctl.play(e.streamRef, part ? part.pos : 0);
     showBar(false);
   }
@@ -934,10 +949,24 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, nav:
     },
     // The router hides the previous screen after this one is mounted: the TV guide's video (catch-up
     // from the guide) then stops and makes the page opaque again. Shown = transparent again.
-    onShow: function () { setPlaying(true); },
-    onHide: function () { save(false); ctl.stop(); },
+    onShow: function () {
+      setPlaying(true);
+      if (!covered) { return; }
+      covered = false;
+      playOn();
+      tickTimer = d.setTimer(tick, 1000);
+    },
+    onHide: function () {
+      if (covered) { return; }
+      save(false);
+      coveredAt = ctl.resumePoint();
+      covered = true;
+      if (tickTimer !== null) { d.clearTimer(tickTimer); tickTimer = null; }
+      ctl.stop();
+    },
     onKey: function (e: RemoteKeyEvent) {
       const phase = ctl.state().phase;
+      if (phase === 'idle' && (e.key === 'ok' || e.key === 'play' || e.key === 'playPause')) { playOn(); showBar(true); return true; }
       if (promptOpen && (e.key === 'left' || e.key === 'right' || e.key === 'ok')) {
         // The prompt takes ←/→/OK; other keys (pause, ▲▼, info) still work on the playing episode.
         if (e.key === 'ok') { if (promptBtn === 0) { playNext(); } else { closePrompt(); showBar(true); } } else { promptBtn = e.key === 'left' ? 0 : 1; paintPrompt(); }

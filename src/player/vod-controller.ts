@@ -67,6 +67,10 @@ export interface VodController {
   /** Absolute seek (clamped to [0, duration − 1 s]); the position is shown at once. */
   seekTo(ms: number): void;
   retry(): void;
+  /** Opens the title again at a position, keeping the chosen tracks (a covered player is shown again). */
+  reopen(ms: number): void;
+  /** Where reopen() should start: the position, or the start position while it is still loading. */
+  resumePoint(): number;
   togglePause(): void;
   stop(): void;
   suspend(): void;
@@ -107,6 +111,9 @@ export function createVodController(o: VodControllerOptions): VodController {
   let ref: StreamRef | null = null;
   let off: (() => void) | null = null;
   let suspended = false;
+  /** The engine itself was suspended (picture on screen); otherwise the title is opened on return. */
+  let held = false;
+  let waiting = false;
   let startAt = 0;
   let tries = 0;
   let playingSince = 0;
@@ -177,7 +184,7 @@ export function createVodController(o: VodControllerOptions): VodController {
     clearReconnect();
     reconnectTimer = o.setTimer(function () {
       reconnectTimer = null;
-      if (my === gen && !suspended) { start(r, true); }
+      if (my === gen) { start(r, true); }
     }, delay);
     return true;
   }
@@ -196,7 +203,14 @@ export function createVodController(o: VodControllerOptions): VodController {
     set({ phase: 'error', error: code });
   }
 
+  /** The engine is shared: a controller that does not play must not hear the next one's events. */
+  function unsubscribe(): void {
+    if (off) { off(); off = null; }
+  }
+  function resumeAt(): number { return pictured ? (pendingSeek >= 0 ? pendingSeek : s.positionMs) : (startAt || s.positionMs); }
+
   function onEngine(e: EngineEvent): void {
+    if (s.phase === 'idle') { return; }
     const my = gen;
     if (e.type === 'playing') {
       clearWatchdog();
@@ -288,6 +302,7 @@ export function createVodController(o: VodControllerOptions): VodController {
       earlyEndAt = -1;
     }
     ref = r;
+    waiting = false;
     const engine = o.engine;
     if (!engine) {
       set({ phase: 'error', error: 'unavailable' });
@@ -308,6 +323,7 @@ export function createVodController(o: VodControllerOptions): VodController {
     }
     started = o.now();
     set({ phase: 'loading', error: null, bufferPercent: 0, positionMs: again ? startAt : 0, durationMs: again ? s.durationMs : 0, subtitle: '', seekable: true, startFailed: false, noSeekIndex: false });
+    if (suspended) { waiting = true; return; } // hidden: opened on return
     watchdog = o.setTimer(function () {
       watchdog = null;
       fail('timeout', my);
@@ -372,6 +388,15 @@ export function createVodController(o: VodControllerOptions): VodController {
         if (my === gen && o.engine && o.engine.seek && s.seekable && pendingSeek >= 0) { o.engine.seek(pendingSeek); }
       }, SEEK_SETTLE_MS);
     },
+    resumePoint: resumeAt,
+    reopen: function (ms) {
+      if (!ref) { return; }
+      startAt = ms > 0 ? ms : 0;
+      tries = 0;
+      earlyEndAt = -1;
+      reopening = true;
+      start(ref, true);
+    },
     retry: function () { if (ref) { startAt = s.positionMs > 0 ? s.positionMs : 0; start(ref); } },
     togglePause: function () {
       if (!o.engine) {
@@ -391,19 +416,34 @@ export function createVodController(o: VodControllerOptions): VodController {
       clearWatchdog();
       clearReconnect();
       reopening = false;
+      waiting = false;
+      held = false;
       clearSeek();
       if (o.engine) {
         o.engine.stop();
       }
       pictured = false;
+      unsubscribe();
       set({ phase: 'idle', error: null, bufferPercent: 0 });
     },
     suspend: function () {
-      if (suspended || !o.engine || s.phase === 'idle' || s.phase === 'error') {
+      if (suspended || !o.engine) {
         return;
       }
       suspended = true;
-      o.engine.suspend();
+      if (s.phase === 'loading') {
+        // AVPlay cannot be suspended while it opens: let go now, open again on return.
+        startAt = resumeAt();
+        waiting = true;
+        gen++;
+        clearWatchdog();
+        clearReconnect();
+        clearSeek();
+        o.engine.stop();
+      } else if (s.phase !== 'idle' && s.phase !== 'error') {
+        held = true;
+        o.engine.suspend();
+      }
     },
     restore: function () {
       if (!suspended || !o.engine) {
@@ -411,11 +451,14 @@ export function createVodController(o: VodControllerOptions): VodController {
       }
       suspended = false;
       lastMoveAt = o.now();
-      if (reopening && reconnectTimer === null && ref && !pictured) {
-        start(ref, true); // the wait ran out while the app was hidden
+      const was = held;
+      held = false;
+      if (waiting && ref) {
+        waiting = false;
+        start(ref, true);
         return;
       }
-      o.engine.restore();
+      if (was && s.phase !== 'idle' && s.phase !== 'error' && s.phase !== 'loading') { o.engine.restore(); }
     },
     tick: function () {
       const e = o.engine;
@@ -462,7 +505,7 @@ export function createVodController(o: VodControllerOptions): VodController {
       if (o.engine) {
         o.engine.stop();
       }
-      if (off) { off(); off = null; }
+      unsubscribe();
       listeners.length = 0;
     }
   };

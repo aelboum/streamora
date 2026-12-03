@@ -21,6 +21,18 @@ html, body {
   background: radial-gradient(120% 90% at 85% 0%, #2A2A5C 0%, rgba(42, 42, 92, 0) 55%), radial-gradient(90% 80% at 10% 100%, #10324A 0%, rgba(16, 50, 74, 0) 60%), {{color.bg}};
 }
 
+/* Start film (app/splash.ts); removed when it ends. */
+#ss-splash { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: #000000; z-index: 9999; opacity: 1; transition: opacity 0.8s ease-in-out; }
+#ss-splash.is-out { opacity: 0; pointer-events: none; }
+#ss-splash img { position: absolute; left: 720px; top: 290px; visibility: hidden; }
+#ss-splash.is-logo img { visibility: visible; }
+#ss-splash video { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
+/* Samsung: AVPlay draws behind the page; the layer is black until its first picture. */
+html.ss-splashing,
+html.ss-splashing body { background: transparent; }
+html.ss-splashing #ss-root { visibility: hidden; }
+#ss-splash.is-playing { background: transparent; }
+
 .ss-boot-status {
   position: absolute;
   left: {{space.safeX}};

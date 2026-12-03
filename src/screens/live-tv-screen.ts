@@ -437,7 +437,7 @@ export function createLiveTvScreen(d: LiveTvDeps, p: LiveTvParams, nav: Router):
       if (!alive) { return; }
       playing = true;
       savePlace();
-      nav.push('player', pp as unknown as Record<string, unknown>);
+      if (!nav.push('player', pp as unknown as Record<string, unknown>)) { playing = false; } // a recording keeps the connection
     });
   }
 

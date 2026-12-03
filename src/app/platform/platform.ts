@@ -94,6 +94,26 @@ export interface ExternalDrive {
   list(): Promise<string[]>;
 }
 
+/** One recording on the USB drive. */
+export interface RecordFile { name: string; size: number }
+
+/**
+ * Recordings: binary files in EliteStream/Recordings/ on a USB drive. Measured on the UE50MU6100
+ * (2026-12-02/03): base64 writes of 262,143 bytes reach about 9 Mbit/s, and AVPlay plays the file.
+ * Free space cannot be read: the TV reports its own storage for the drive. A full drive = a failed append.
+ */
+export interface RecordDrive {
+  check(): Promise<'ready' | 'absent' | 'error'>;
+  /** Creates an empty file; rejects when the name exists. */
+  create(name: string): Promise<void>;
+  /** Appends all bytes in pieces (the app stays usable) and closes the file. */
+  append(name: string, bytes: Uint8Array): Promise<void>;
+  list(): Promise<RecordFile[]>;
+  remove(name: string): Promise<void>;
+  /** Playable address of a recording; null when it does not exist. */
+  uri(name: string): Promise<string | null>;
+}
+
 /** Secure storage for secrets (tizen.keymanager on the TV [V]). Values never touch FileStore or LocalStore. */
 export interface KeyStore {
   /** Persistent across restarts. False for the in-memory browser/test double. */
@@ -134,6 +154,9 @@ export interface XhrLike {
   responseURL?: string;
   timeout: number;
   withCredentials?: boolean;
+  /** 'arraybuffer' for binary downloads (recordings); `response` then holds the bytes. */
+  responseType?: string;
+  response?: unknown;
   onreadystatechange: ((ev?: unknown) => void) | null;
   onprogress: ((ev?: unknown) => void) | null;
   onload: ((ev?: unknown) => void) | null;
@@ -169,6 +192,10 @@ export interface Platform {
   readonly fileStore: FileStore | null;
   /** AI-05: USB drive (Tizen only); absent or null elsewhere. */
   readonly externalDrive?: ExternalDrive | null;
+  /** Recordings on a USB drive (Tizen only); absent or null elsewhere. */
+  readonly recordDrive?: RecordDrive | null;
+  /** Address of a file of the app package that the player can open (Tizen only). */
+  packageUri?(name: string): Promise<string>;
   readonly keyStore: KeyStore | null;
   readonly crypto: CryptoProvider | null;
   xhrFactory(): XhrLike;

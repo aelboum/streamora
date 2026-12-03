@@ -34,6 +34,8 @@ export interface LivePreviewDeps {
   createController: () => LiveController;
   /** 2026-11-30: full-screen video (the TV guide plays the channel behind itself). */
   fullScreen?: boolean;
+  /** A recording needs the account's only connection: logo only. */
+  blocked?: (ch: Channel) => boolean;
 }
 
 export interface LivePreview {
@@ -170,7 +172,7 @@ export function createLivePreview(d: LivePreviewDeps): LivePreview {
     ground: ground,
     show: function (ch, allowed) {
       setLogo(ch);
-      if (!ch || !allowed) {
+      if (!ch || !allowed || (d.blocked && d.blocked(ch))) {
         if (ctl) { release(); }
         return;
       }

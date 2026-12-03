@@ -77,7 +77,7 @@ export interface LiveControllerOptions {
   /**
    * A select() after at least this long without one tunes at once; quicker presses are debounced
    * (zapDebounceMs after the last one), so AVPlay never gets a burst of loads. 0 / absent = always
-   * debounce (the Live TV preview).
+   * debounce.
    */
   zapQuietMs?: number;
   retryDelaysMs: number[];
@@ -134,6 +134,9 @@ export function createLiveController(o: LiveControllerOptions): LiveController {
   // Counters of this tune, for one log line when it ends (no channel name, no URL).
   let watching = false;
   let tunedAt = 0;
+  /** Paused time of this tune (not watching); pausedAt 0 = not paused. */
+  let pausedMs = 0;
+  let pausedAt = 0;
   let rebuffers = 0;
   let rebufferMs = 0;
   let buffering = false;
@@ -183,12 +186,18 @@ export function createLiveController(o: LiveControllerOptions): LiveController {
     if (buffering) { buffering = false; rebufferMs += o.now() - bufferSince; }
   }
 
+  function pauseEnd(): void {
+    if (pausedAt) { pausedMs += o.now() - pausedAt; pausedAt = 0; }
+  }
+
   /** One line per channel that showed a picture: how well it played. */
   function summary(): void {
     bufferEnd();
+    pauseEnd();
+    const watchedMs = o.now() - tunedAt - pausedMs;
     if (watching) {
-      o.log.info('live: watched', { channel: s.channel ? s.channel.id : '', sec: Math.round((o.now() - tunedAt) / 1000), rebuffers: rebuffers, rebufferMs: rebufferMs, drops: drops, buffer: calm ? 'large' : 'normal' });
-      if (calm && rebuffers === 0 && drops === 0 && s.channel && o.slow && o.slow.clear && o.now() - tunedAt >= RECOVERED_MS) { o.slow.clear(s.channel.id); }
+      o.log.info('live: watched', { channel: s.channel ? s.channel.id : '', sec: Math.round(watchedMs / 1000), rebuffers: rebuffers, rebufferMs: rebufferMs, drops: drops, buffer: calm ? 'large' : 'normal' });
+      if (calm && rebuffers === 0 && drops === 0 && s.channel && o.slow && o.slow.clear && watchedMs >= RECOVERED_MS) { o.slow.clear(s.channel.id); }
     }
     watching = false;
     rebuffers = rebufferMs = drops = 0;
@@ -267,6 +276,7 @@ export function createLiveController(o: LiveControllerOptions): LiveController {
       o.engine.stop();
     }
     bufferEnd();
+    pauseEnd();
     const playedMs = loadPictured ? o.now() - playingSince : 0;
     if (playedMs >= STABLE_MS) { tries = 0; }
     if (pictured && tries < o.retryDelaysMs.length && code !== 'no-source' && code !== 'unavailable') {
@@ -289,7 +299,13 @@ export function createLiveController(o: LiveControllerOptions): LiveController {
     set({ phase: 'error', error: code });
   }
 
+  /** The engine is shared: a controller that does not play must not hear the next one's events. */
+  function unsubscribe(): void {
+    if (off) { off(); off = null; }
+  }
+
   function onEngine(e: EngineEvent): void {
+    if (suspended || s.phase === 'idle') { return; }
     const my = gen;
     if (e.type === 'playing') {
       watchdog = clear(watchdog);
@@ -298,7 +314,7 @@ export function createLiveController(o: LiveControllerOptions): LiveController {
       loadPictured = true;
       stallTimer = clear(stallTimer);
       playingSince = o.now();
-      if (!watching) { watching = true; tunedAt = o.now(); }
+      if (!watching) { watching = true; tunedAt = o.now(); pausedMs = 0; pausedAt = 0; }
       bufferEnd();
       restartPoll();
       set({ phase: 'playing', bufferPercent: 100, error: null, attempt: 0, startupMs: first ? o.now() - loadStarted : s.startupMs });
@@ -347,6 +363,11 @@ export function createLiveController(o: LiveControllerOptions): LiveController {
     const engine = o.engine;
     if (!engine) {
       set({ phase: 'error', channel: channel, error: 'unavailable', attempt: 0 });
+      return;
+    }
+    if (suspended) {
+      // Hidden: the channel is only remembered; restore() opens it.
+      set({ phase: 'loading', channel: channel, bufferPercent: 0, error: null, attempt: 0, ready: false });
       return;
     }
     if (!off) {
@@ -417,7 +438,7 @@ export function createLiveController(o: LiveControllerOptions): LiveController {
     select: function (channel) {
       gen++; // anything still loading belongs to the old channel now
       clearAll();
-      if (o.engine) {
+      if (o.engine && !suspended) {
         o.engine.stop();
       }
       summary();
@@ -450,9 +471,11 @@ export function createLiveController(o: LiveControllerOptions): LiveController {
       if (s.phase === 'playing' || s.phase === 'buffering') {
         o.engine.pause();
         bufferEnd();
+        pausedAt = o.now();
         set({ phase: 'paused' });
       } else if (s.phase === 'paused') {
         o.engine.resume();
+        pauseEnd();
         lastMoveAt = o.now();
         storm = []; // buffering after a pause says nothing about the source
         set({ phase: 'playing' });
@@ -466,13 +489,16 @@ export function createLiveController(o: LiveControllerOptions): LiveController {
       }
       summary();
       pictured = false;
+      unsubscribe();
       set({ phase: 'idle', channel: null, bufferPercent: 0, error: null, attempt: 0 });
     },
     suspend: function () {
-      if (suspended || !o.engine || s.phase === 'idle') {
+      if (suspended || !o.engine) {
         return;
       }
       suspended = true;
+      if (s.phase === 'idle') { return; } // nothing of ours is open (another player may be)
+      summary(); // time in the background is not watching
       // Hidden: release the stream entirely; it is reopened at the live edge on restore.
       gen++;
       clearAll();
@@ -502,7 +528,7 @@ export function createLiveController(o: LiveControllerOptions): LiveController {
       if (o.engine) {
         o.engine.stop();
       }
-      if (off) { off(); off = null; }
+      unsubscribe();
       listeners.length = 0;
     }
   };

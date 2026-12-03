@@ -114,6 +114,12 @@ import { createUserLists } from '../services/user-lists.ts';
 import type { UserLists } from '../services/user-lists.ts';
 import { createMyList } from '../services/my-list.ts';
 import type { MyList } from '../services/my-list.ts';
+import { createRecorder } from '../services/recorder.ts';
+import type { PlayerParams } from '../screens/live-tv-screen.ts';
+import type { RecordLink } from '../services/recorder.ts';
+import { createRecordingsScreen, RECORDINGS_SCREEN, RECORDING_PLAYER } from '../screens/recordings-screen.ts';
+import { createRecordingPlayer } from '../screens/recording-player.ts';
+import { createVodController } from '../player/vod-controller.ts';
 import { createSlowChannelStore } from '../content/slow-channels.ts';
 import { createLivePlaceStore } from '../content/live-place.ts';
 import { createCategoryPrefsStore } from '../content/category-prefs.ts';
@@ -429,7 +435,7 @@ export interface StartTimers {
   clearTimer: (handle: unknown) => void;
 }
 
-export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: () => number, timers?: StartTimers): StartedApp {
+export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: () => number, timers?: StartTimers, whenFree?: (fn: () => void) => void): StartedApp {
   const log = ctx.log.child('app');
   const router = createRouter(host, ctx.log.child('router'));
 
@@ -483,6 +489,8 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
       sections: function () { return storageDiagnostics(ctx, storageRep, t); }
     }, nav);
   });
+  /** A recording uses the account's only connection (set below where recording exists). */
+  let recBusy: (playlistId: string) => boolean = function () { return false; };
   // Speed test (owner, 2026-12-02): internet (Cloudflare) and the provider; only when the viewer starts it.
   router.register('speed-test', function (_params, nav) {
     const pid = ctx.playlists ? ctx.playlists.activeId() : null;
@@ -492,7 +500,7 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
       /** A movie from the middle of the list (no adult title). */
       source: function () {
         const vod = ctx.vod;
-        if (!vod || !pid || !vod.supported(pid)) { return Promise.resolve(null); }
+        if (!vod || !pid || !vod.supported(pid) || recBusy(pid)) { return Promise.resolve(null); }
         // A running list or guide update would share the line.
         vod.abortRefresh();
         return vod.load(pid, 'movie').then(function (l): Promise<string | null> | null {
@@ -626,6 +634,69 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
       return createLiveKeyboardOverlay({ doc: doc, t: t, setTimer: tm.setTimer, clearTimer: tm.clearTimer }, p as unknown as LiveKeyboardParams, nav);
     });
   }
+  // Recording a live channel to a USB drive (Samsung only): its own HLS connection, so zapping goes on.
+  const recPlaylists = ctx.playlists;
+  const recDrive = ctx.platform.recordDrive || null;
+  const recorder = recPlaylists && recDrive && ctx.engine ? createRecorder({
+    drive: recDrive, xhrFactory: ctx.platform.xhrFactory,
+    resolve: function (pid, ch) {
+      const ref = ch.streamRef;
+      return ref.kind === 'xtream' ? recPlaylists.resolveStream(pid, { kind: 'xtream', type: 'live', id: ref.id, ext: 'm3u8' }) : Promise.resolve(null);
+    },
+    memoryLow: function () { return ctx.memory.low(); },
+    now: now, setTimer: tm.setTimer, clearTimer: tm.clearTimer, log: ctx.log.child('record')
+  }) : null;
+  let recLink: RecordLink | null = null;
+  if (recorder) {
+    const rec = recorder;
+    // Unknown counts as one: a second stream would drop the first (TV, 2026-12-03).
+    const single = function (playlistId: string): boolean {
+      const acc = ctx.accounts.get(playlistId);
+      const def = recPlaylists ? recPlaylists.get(playlistId) : null;
+      const max = acc && acc.maxConnections !== null ? acc.maxConnections : def && def.lastStatus ? def.lastStatus.maxConnections : 0;
+      return !max || max < 2;
+    };
+    const link: RecordLink = {
+      session: function (playlistId, channelId) { return single(playlistId) ? rec.session(playlistId, channelId) : ''; },
+      busy: function (playlistId, channelId) {
+        const s = rec.state();
+        return (s.phase === 'starting' || s.phase === 'recording') && s.playlistId === playlistId && s.channelId !== channelId && single(playlistId);
+      },
+      ask: function (run) {
+        const cp: ConfirmParams = {
+          title: t('rec.switchTitle'), paragraphs: [t('rec.switchText', { name: rec.state().channel })],
+          buttons: [{ label: t('rec.keep') }, { label: t('rec.stop'), run: function () { rec.stop(); run(); } }]
+        };
+        router.openOverlay('confirm', cp as unknown as Record<string, unknown>);
+      }
+    };
+    recLink = link;
+    recBusy = function (playlistId) { return link.busy(playlistId, ''); };
+    router.setPushGuard(function (id, params) {
+      let cid = '';
+      if (id === 'player') {
+        const pp = params as unknown as PlayerParams;
+        const c = pp.index.channels[pp.list[pp.pos]];
+        cid = c ? c.id : '';
+      } else if (id !== 'vod-player') { return true; }
+      if (!link.busy(String(params.playlistId), cid)) { return true; }
+      link.ask(function () { router.push(id, params); });
+      return false;
+    });
+    router.register(RECORDINGS_SCREEN, function (_p, nav) { return createRecordingsScreen({ doc: doc, t: t, recorder: rec }, nav); });
+    router.register(RECORDING_PLAYER, function (p, nav) {
+      return createRecordingPlayer({
+        doc: doc, t: t, lifecycle: ctx.lifecycle, setTimer: tm.setTimer, clearTimer: tm.clearTimer,
+        createController: function (name) {
+          return createVodController({
+            engine: ctx.engine, now: now, setTimer: tm.setTimer, clearTimer: tm.clearTimer,
+            prepareTimeoutMs: ctx.config.player.prepareTimeoutMs, log: ctx.log.child('recording'),
+            resolve: function () { return rec.drive.uri(name).then(function (u) { return u ? { url: u, type: 'ts' as const, live: false } : null; }); }
+          });
+        }
+      }, p as unknown as { name: string; title: string }, nav);
+    });
+  }
   if (ctx.playlists && ctx.epg) {
     registerLiveScreens(router, {
       doc: doc, t: t, playlists: ctx.playlists, epg: ctx.epg, lists: ctx.lists, lifecycle: ctx.lifecycle, engine: ctx.engine,
@@ -635,9 +706,11 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
       // AI-08: AI info in the TV guide and Live TV (Red key / "AI info"); off until set up.
       ai: ctx.ai,
       reminders: reminders,
+      recorder: recorder,
+      recLink: recLink,
       // Stage 7E: the focused channel plays in the details column once the focus rested 0.7 s
       // (+0.12 s info delay); the TV's single decoder, so nothing else plays meanwhile.
-      preview: { debounceMs: 700 },
+      preview: { debounceMs: 350, quietMs: 600 },
       player: {
         bufferSec: ctx.config.player.liveBufferSec, prepareTimeoutMs: ctx.config.player.prepareTimeoutMs, prepareStallMs: ctx.config.player.prepareStallMs,
         zapDebounceMs: ctx.config.player.zapDebounceMs, retryDelaysMs: [2000, 5000, 10000], numberEntryMs: ctx.config.player.numberEntryMs,
@@ -651,6 +724,11 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
       doc: doc, t: t, playlists: ctx.playlists, vod: ctx.vod, progress: ctx.progress, trackPrefs: ctx.trackPrefs, parental: ctx.parental, myList: ctx.myList, catPrefs: ctx.catPrefs,
       memoryMB: ctx.memory.freeMB, minFreeMB: ctx.memory.workFloorMB,
       lifecycle: ctx.lifecycle, engine: ctx.engine, openText: textOpener(preferIme), openLiveText: liveText,
+      mayPlay: function (playlistId, run) {
+        if (!recLink || !recLink.busy(playlistId, '')) { return true; }
+        recLink.ask(run);
+        return false;
+      },
       now: now, setTimer: tm.setTimer, clearTimer: tm.clearTimer, log: ctx.log, prepareTimeoutMs: ctx.config.player.prepareTimeoutMs,
       // Stage 7E: real track languages / codecs / bitrates from the file (a few small range requests).
       probe: function (src) { return probeSource(ctx.platform.xhrFactory, src, 8000); },
@@ -828,7 +906,8 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
     log.error('root screen could not be opened');
   }
   if (resume) {
-    resume.run();
+    // The start film holds the only decoder: the last channel waits for it.
+    if (whenFree) { whenFree(resume.run); } else { resume.run(); }
   }
   // Reminders: when one is due and no dialog is open, "Starting now: <title> on <channel>" with
   // Watch (Live TV tunes the channel) and Close. Due reminders wait while another dialog is open.

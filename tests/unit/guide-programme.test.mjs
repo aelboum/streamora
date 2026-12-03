@@ -8,6 +8,8 @@ import { createTranslator } from '../../src/i18n/strings.ts';
 import { createLogger } from '../../src/utils/log.ts';
 import { createKeyValueStore } from '../../src/storage/kv-store.ts';
 import { createMemoryLocalStore } from '../../src/app/platform/memory-stores.ts';
+import { createFakeEngine } from '../fakes/fake-engine.mjs';
+import { createRecordedIndex } from '../../src/services/recorded.ts';
 import { createReminderStore, KV_REMINDERS, MAX_REMINDERS } from '../../src/services/reminders.ts';
 import { buildXtreamTimeshiftUrl } from '../../src/api/xtream/xtream-client.ts';
 import { createTvGuideScreen, catchupAvailable } from '../../src/screens/tv-guide-screen.ts';
@@ -62,7 +64,7 @@ test('Catch-up: Xtream timeshift URL (TV local time, minutes) and which programm
   assert.equal(catchupAvailable({ ...c, streamRef: { kind: 'url', url: 'http://x/1.ts' } }, ended, NOW), false, 'plain URL channels: no archive layout');
 });
 
-function guide(reminders, catchupDays, withSearch) {
+function guide(reminders, catchupDays, withSearch, schedule, recorded) {
   const doc = createFakeDocument();
   const t = createTranslator('en');
   const router = createRouter(createDomHost(doc, doc.body), createLogger(200).child('router'));
@@ -76,7 +78,7 @@ function guide(reminders, catchupDays, withSearch) {
     shortEpg: () => Promise.resolve([])
   };
   const pushed = [];
-  router.register('tv-guide', (p, nav) => createTvGuideScreen({ doc, t, epg, now: () => NOW, setTimer: () => 0, clearTimer: () => {}, reminders }, p, nav));
+  router.register('tv-guide', (p, nav) => createTvGuideScreen({ doc, t, epg, now: () => NOW, setTimer: () => 0, clearTimer: () => {}, reminders, schedule, recorded }, p, nav));
   router.register(PROGRAMME_SCREEN, (p, nav) => createProgrammeOverlay({ doc, t }, p, nav));
   const stub = (name) => (p) => { pushed.push({ name, p }); return { mount() {}, onShow() {}, onHide() {}, onKey: () => false, onBack: () => false, destroy() {} }; };
   router.register('player', stub('player'));
@@ -186,4 +188,110 @@ test('Reminder message: due reminder opens "Starting now" with Watch and Close; 
   assert.match(doc2.body.textContent, /Watch/);
   assert.equal(ctx2.kv.get(KV_REMINDERS, (x) => Array.isArray(x), []).length, 0, 'shown once');
   app2.stop();
+});
+
+test('guide: Record schedules an upcoming programme, a red dot marks it, the second press cancels', () => {
+  const calls = [];
+  let on = false;
+  let answer = 'ok';
+  const schedule = {
+    list: () => (on ? [{ playlistId: 'p1', channelId: 'a', start: at(20, 30), end: at(21, 0), state: 'set' }] : []),
+    has: () => on,
+    add: (p, c, title, start, end) => { calls.push([p, c.id, title, start, end]); on = answer === 'ok'; return answer; },
+    remove: () => { on = false; }
+  };
+  const g = guide(createReminderStore(createKeyValueStore(createMemoryLocalStore(), createLogger(50)), () => NOW), 0, false, schedule);
+  g.key('right');
+  g.key('ok');
+  assert.deepEqual(g.buttons(), ['Remind me', 'Record', 'Watch channel', 'AI info']);
+  g.key('right');
+  g.key('ok');
+  assert.deepEqual(calls, [['p1', 'a', 'Weather', at(20, 30), at(21, 0)]]);
+  assert.deepEqual(g.buttons(), ['Remind me', 'Cancel recording', 'Watch channel', 'AI info']);
+  assert.match(g.dialog().textContent, /does not record in standby/);
+  assert.equal(g.cell('Weather').findAll('ss-guide__rec').length, 1);
+  g.key('ok');
+  assert.equal(g.cell('Weather').findAll('ss-guide__rec').length, 0);
+  answer = 'overlap';
+  g.key('ok');
+  assert.match(g.dialog().textContent, /at the same time/);
+  assert.deepEqual(g.buttons()[1], 'Record');
+});
+
+test('app: a scheduled recording is announced with Cancel, starts by itself and shows its channel when one is watched', async () => {
+  for (const mode of ['home', 'watching', 'cancel']) {
+    const fp = createFakePlatform();
+    const clock = createFakeClock(NOW);
+    const urls = [];
+    fp.platform.recordDrive = { check: () => Promise.resolve('absent'), list: () => Promise.resolve([]), create: () => Promise.resolve(), append: () => Promise.resolve(), remove: () => Promise.resolve(), uri: () => Promise.resolve(null) };
+    const ctx = createAppContext({ platform: fp.platform, build: { mode: 'test', version: '0.0.0-test', devSinkUrl: '' }, now: clock.now, setTimer: clock.setTimer, clearTimer: clock.clearTimer, engineFactory: () => createFakeEngine().engine });
+    ctx.kv.set('rec.schedule', [{ playlistId: 'p1', channelId: 'a', streamId: '7', channel: 'One', title: 'Late Movie', start: clock.now() + 5 * 60000, end: clock.now() + H, state: 'set', reason: '', begun: false }]);
+    const doc = createFakeDocument();
+    const app = startApp(ctx, createDomHost(doc, doc.body), doc, clock.now, { setTimer: clock.setTimer, clearTimer: clock.clearTimer });
+    const stub = (id) => (p) => { urls.push([id, p]); return { mount() {}, onShow() {}, onHide() {}, onKey: () => false, onBack: () => false, destroy() {} }; };
+    if (mode === 'watching') {
+      app.router.register('player', stub('player'));
+      app.router.register('live-tv', stub('live-tv'));
+      app.router.push('player', { playlistId: 'p1', index: { channels: [{ id: 'x' }] }, list: [0], pos: 0 });
+    }
+    const go = async (ms) => { for (let i = 0; i < ms / 5000; i++) { clock.advance(5000); for (let k = 0; k < 5; k++) { await Promise.resolve(); } } };
+    await go(3 * 60000 + 10000);
+    assert.equal(app.router.overlay(), 'confirm', mode);
+    assert.match(doc.body.textContent, /A recording starts soon/);
+    assert.match(doc.body.textContent, /Late Movie on One/);
+    assert.match(doc.body.textContent, /No USB drive found/);
+    assert.equal(/switches to this channel/.test(doc.body.textContent), mode === 'watching');
+    if (mode === 'cancel') {
+      app.router.handleKey({ key: 'right', code: 0, repeat: false, heldMs: 0 });
+      app.router.handleKey({ key: 'ok', code: 0, repeat: false, heldMs: 0 });
+    }
+    await go(70000);
+    const jobs = ctx.kv.get('rec.schedule', (x) => Array.isArray(x), []);
+    assert.equal(jobs.length, mode === 'cancel' ? 0 : 1);
+    const opened = urls.filter((u) => u[0] === 'live-tv');
+    assert.deepEqual(opened.map((u) => u[1]), mode === 'watching' ? [{ playlistId: 'p1', resume: { channelId: 'a' } }] : []);
+    assert.equal(ctx.log.entries().some((e) => e.msg === 'record: start'), mode !== 'cancel', mode);
+    app.stop();
+  }
+});
+
+test('recorded programmes: counted only while a file is on the drive; parts are kept together', async () => {
+  const kv = createKeyValueStore(createMemoryLocalStore(), createLogger(50));
+  let state = 'ready';
+  let files = ['a.ts', 'b.ts'];
+  const drive = { check: () => Promise.resolve(state), list: () => Promise.resolve(files.map((name) => ({ name, size: 1 }))) };
+  const x = createRecordedIndex(kv, drive);
+  x.add({ playlistId: 'p1', channelId: 'a', title: 'T', start: 1e9, files: ['a.ts'] });
+  x.add({ playlistId: 'p1', channelId: 'a', title: 'T', start: 1e9, files: ['b.ts'] });
+  assert.deepEqual(x.files('p1', 'a', 1e9 + 120000), ['a.ts', 'b.ts'], 'the guide moved it by 2 minutes');
+  assert.deepEqual(x.files('p1', 'a', 1e9 + 6 * 60000), []);
+  assert.deepEqual([x.files('p2', 'a', 1e9), x.files('p1', 'b', 1e9)], [[], []]);
+  const y = createRecordedIndex(kv, drive);
+  assert.deepEqual(y.files('p1', 'a', 1e9), [], 'the drive is not read yet');
+  assert.equal(await y.refresh(), true);
+  assert.equal(await y.refresh(), false);
+  files = ['b.ts'];
+  assert.equal(await y.refresh(), true);
+  assert.deepEqual(y.files('p1', 'a', 1e9), ['b.ts']);
+  state = 'absent';
+  await y.refresh();
+  assert.deepEqual(y.files('p1', 'a', 1e9), []);
+  drive.check = () => Promise.reject(new Error('x'));
+  assert.equal(await y.refresh(), false);
+  for (let i = 0; i < 150; i++) { y.add({ playlistId: 'p1', channelId: 'z', title: '', start: 2e9 + i * 1e6, files: ['f' + i] }); }
+  assert.equal(kv.get('rec.done', (v) => Array.isArray(v), []).length, 100);
+});
+
+test('guide: a recorded programme has the dotted line while the drive is there; OK plays the recording', async () => {
+  let there = ['f.ts'];
+  let first = true;
+  const recorded = { add() {}, refresh: () => { const c = first; first = false; return Promise.resolve(c); }, files: (p, c, start) => (p === 'p1' && c === 'a' && start === at(19, 0) ? there : []) };
+  const g = guide(createReminderStore(createKeyValueStore(createMemoryLocalStore(), createLogger(50)), () => NOW), 0, false, null, recorded);
+  for (let i = 0; i < 5; i++) { await Promise.resolve(); }
+  assert.match(g.cell('Early News').className, /is-recorded/);
+  assert.doesNotMatch(g.cell('Evening News').className, /is-recorded/);
+  g.router.register('recording-player', (p) => { g.pushed.push({ name: 'recording-player', p }); return { mount() {}, onShow() {}, onHide() {}, onKey: () => false, onBack: () => true, destroy() {} }; });
+  g.key('left');
+  g.key('ok');
+  assert.deepEqual(g.pushed, [{ name: 'recording-player', p: { name: 'f.ts', title: 'One · Early News' } }]);
 });

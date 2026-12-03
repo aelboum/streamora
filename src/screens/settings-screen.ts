@@ -43,6 +43,8 @@ export interface SettingsDeps {
   freeGuides?: { get(): boolean; set(on: boolean): void };
   /** C8-C2: EliteStream guide service (staging; off by default); `open` shows the activation screen. */
   epgCloud?: { get(): boolean; set(on: boolean): void; open(): void };
+  /** Update check; `open` checks and shows the result, then calls done. */
+  update?: { auto(): boolean; setAuto(on: boolean): void; open(done: () => void): void } | null;
   /** S2: subscription rows of a playlist (information only). */
   subscription?: (playlistId: string) => Array<{ label: string; value: string }>;
   /** Stage 7B.2 part 4 (null: no PIN support on this device). */
@@ -64,6 +66,7 @@ export function createSettingsScreen(d: SettingsDeps, nav: Router): Screen {
   let inRail = false;
   let railIdx = rail.currentIndex();
   let top = 0;
+  let checking = false;
   const VISIBLE = 11; // lines (rows and headings) that fit under the header
 
   function next(cur: string): string {
@@ -165,6 +168,15 @@ export function createSettingsScreen(d: SettingsDeps, nav: Router): Screen {
       rows.push({ id: 'ai', label: t('set.aiRow'), value: '', act: function () { nav.push('ai-settings'); } });
     }
     group(t('set.about'));
+    const up = d.update;
+    if (up) {
+      rows.push({ id: 'update', label: t('upd.check'), value: checking ? t('upd.checking') : '', act: function () {
+        if (checking) { return; }
+        checking = true;
+        up.open(function () { checking = false; build(); paint(); });
+      } });
+      rows.push({ id: 'update-auto', label: t('upd.auto'), value: up.auto() ? t('set.on') : t('set.off'), act: function () { up.setAuto(!up.auto()); build(); paint(); } });
+    }
     // S1: one focusable row opens the About screen (version shown as its value); the details moved there.
     const info = d.about();
     rows.push({

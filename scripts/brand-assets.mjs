@@ -7,6 +7,7 @@
 //   tizen/icon.png                                       Samsung app icon, 512 x 512
 //   android/app/src/main/res/drawable-nodpi/ic_launcher.png  Android app icon, 192 x 192
 //   android/app/src/main/res/drawable-nodpi/tv_banner.png    Android TV launcher banner, 640 x 360
+//   website/public/assets/mark.png, favicon.png          website and pairing page logo (256, 64 px)
 // Crop boxes are in source pixels and were checked visually against the source image.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
@@ -67,6 +68,10 @@ try {
   mkdirSync(res, { recursive: true });
   onDark(join(res, 'ic_launcher.png'), 192, 192, MARK, 150, 150);
   onDark(join(res, 'tv_banner.png'), 640, 360, LOGO, 260, 300);
+  // Website (website/build.mjs copies them to the pairing page too).
+  const site = join(root, 'website', 'public', 'assets');
+  transparent(join(site, 'mark.png'), MARK, 256, 256);
+  transparent(join(site, 'favicon.png'), MARK, 64, 64);
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }

@@ -1,7 +1,7 @@
 // Start film: every way out removes it and frees the decoder before a stream may open.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createSplash, enginePlayer, SKIP_AFTER_MS, START_MS, LOGO_MS, MAX_MS, FADE_MS } from '../../src/app/splash.ts';
+import { createSplash, elementPlayer, enginePlayer, SKIP_AFTER_MS, START_MS, LOGO_MS, MAX_MS, FADE_MS } from '../../src/app/splash.ts';
 import { createFakeEngine } from '../fakes/fake-engine.mjs';
 import { createFakeClock } from '../fakes/fake-clock.mjs';
 
@@ -90,4 +90,19 @@ test('splash: hidden while it fades removes the layer at once', async () => {
   e.fe.emit({ type: 'ended' }); e.clock.advance(100);
   e.doc.hidden = true; e.doc.fire('visibilitychange');
   assert.ok(e.box.gone);
+});
+
+test('splash on Android: no play sign (placeholder poster), shown from the first picture', () => {
+  const attrs = {};
+  const v = { ...target(), currentTime: 0, style: {}, setAttribute(k, x) { attrs[k] = x; }, removeAttribute(k) { delete attrs[k]; }, pause() {}, load() {} };
+  const seen = [];
+  const stop = elementPlayer({ createElement: () => v }, 'splash.mp4')({ appendChild() {} }, { playing: () => seen.push('playing'), ended: () => seen.push('ended'), failed: () => seen.push('failed') });
+  assert.match(attrs.poster, /^data:image\/gif/);
+  v.fire('playing'); v.fire('timeupdate');
+  assert.deepEqual(seen, [], 'playing without a picture does not show it');
+  v.currentTime = 0.1; v.fire('timeupdate');
+  v.fire('ended');
+  assert.deepEqual(seen, ['playing', 'ended']);
+  stop();
+  assert.equal(v.style.visibility, 'hidden');
 });

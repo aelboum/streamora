@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import worker, { SECURITY_HEADERS } from '../worker.js';
 import { createAssets } from '../preview.mjs';
+import { RELEASE } from '../../relay/src/release.js';
 import { PAGES, TITLES, FEATURES, FAQ } from '../src/data.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -66,9 +67,9 @@ test('pages work under the strict CSP: no inline styles, inline scripts (except 
     assert.equal(/\sstyle=/.test(h), false, p + ': inline style');
     assert.equal(/\son[a-z]+=/.test(h), false, p + ': inline handler');
     const scripts = [...h.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/g)];
-    for (const s of scripts) { assert.ok(/src="\/site\.[0-9a-f]{10}\.js"/.test(s[1]) || /application\/ld\+json/.test(s[1]), p + ': inline script'); }
+    for (const s of scripts) { assert.ok(/src="\/site\.[0-9a-f]{10}\.js"/.test(s[1]) || /application\/ld\+json/.test(s[1]) || (p === 'add' && /src="\/(?:add|vendor\/nacl-fast\.min)\.js"/.test(s[1])), p + ': inline script'); }
     for (const m of h.matchAll(/\s(?:src|href)="([^"]+)"/g)) {
-      assert.ok(/^\/[^/]/.test(m[1]) || m[1] === '/' || m[1] === '#main' || /^https:\/\/elitestreamplayer\.com\//.test(m[1]), p + ': ' + m[1]);
+      assert.ok(/^\/[^/]/.test(m[1]) || m[1] === '/' || m[1] === '#main' || /^https:\/\/elitestreamplayer\.com\//.test(m[1]) || (p === 'downloads' && /^https:\/\/github\.com\/aelboum\/streamora\/releases\//.test(m[1])), p + ': ' + m[1]);
     }
   }
 });
@@ -94,7 +95,10 @@ test('content follows the design: navigation, current page, features, FAQ, statu
   assert.equal((support.match(/class="faq-group"/g) || []).length, FAQ.length);
   assert.equal((support.match(/class="faq-group" id="faq-g[0-9]+" hidden/g) || []).length, FAQ.length - 1, 'one topic shown at a time');
   const dl = html('downloads');
-  assert.equal((dl.match(/Coming soon/g) || []).length, 4);
+  const published = Object.values(RELEASE.apps).filter((r) => r && r.url);
+  assert.equal((dl.match(/Coming soon/g) || []).length, 4 - published.length);
+  assert.equal((dl.match(/View release/g) || []).length, published.length);
+  for (const r of published) { assert.ok(dl.includes('<dd>' + r.version + '</dd>') && dl.includes(r.url)); }
   assert.equal(/\.(apk|wgt|ipk)"/.test(dl), false, 'no download files are offered');
   assert.match(html('about'), /Legal &amp; trust/);
 });
@@ -112,4 +116,16 @@ test('site.js: old prototype links (#/features) go to the real page; unknown has
   assert.deepEqual(run('#/evil.example', '/'), []);
   assert.deepEqual(run('#/admin', '/'), []);
   assert.deepEqual(run('#main', '/'), []);
+});
+
+test('add playlist: only this page may connect, and only to the relay; the crypto library is the vetted file', async () => {
+  const csp = (await get('/add/')).headers.get('Content-Security-Policy');
+  assert.match(csp, /connect-src https:\/\/pair\.elitestreamplayer\.com;/);
+  assert.match(csp, /script-src 'self'/);
+  assert.match((await get('/')).headers.get('Content-Security-Policy'), /connect-src 'none'/);
+  assert.match((await get('/add/x')).headers.get('Content-Security-Policy'), /connect-src 'none'/);
+  const lib = (f) => readFileSync(join(root, f));
+  assert.ok(lib('public/vendor/nacl-fast.min.js').equals(lib('../relay/public/vendor/nacl-fast.min.js')));
+  assert.equal(/localStorage|sessionStorage|cookie|innerHTML/.test(lib('public/add.js').toString().replace(/\/\/.*$/gm, '')), false);
+  for (const id of ['devMac', 'devKey', 'addSend', 'xtServer', 'm3uLink']) { assert.ok(html('add').includes('id="' + id + '"'), id); }
 });

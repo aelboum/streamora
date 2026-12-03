@@ -31,8 +31,9 @@ function setup(server, driveOpts) {
   const d = drive(driveOpts);
   const log = quiet();
   let low = false;
+  const saved = [];
   const rec = createRecorder({
-    drive: d, log, now: clock.now, setTimer: clock.setTimer, clearTimer: clock.clearTimer, memoryLow: () => low,
+    saved: (x) => saved.push(x), drive: d, log, now: clock.now, setTimer: clock.setTimer, clearTimer: clock.clearTimer, memoryLow: () => low,
     resolve: () => Promise.resolve(server.none ? null : { url: SECRET, type: 'hls', live: true }),
     xhrFactory: () => {
       const x = {
@@ -55,7 +56,7 @@ function setup(server, driveOpts) {
     }
   });
   const go = async (ms) => { for (let i = 0; i < ms / 250; i++) { clock.advance(250); for (let k = 0; k < 4; k++) { await flush(); } } };
-  return { rec, d, go, urls, log, setLow: (v) => { low = v; }, clock };
+  return { rec, saved, d, go, urls, log, setLow: (v) => { low = v; }, clock };
 }
 const ts = (n = 1000) => { const b = new Uint8Array(n); b[0] = 0x47; return b; };
 
@@ -222,7 +223,7 @@ import { createFakeDocument } from '../fakes/fake-dom.mjs';
 function fakeRecorder() {
   const cbs = [];
   const r = {
-    calls: [], drive: drive(), s: { phase: 'idle', playlistId: '', channelId: '', channel: '', seconds: 0, bytes: 0, missing: 0, end: '' }, name: '',
+    calls: [], drive: drive(), s: { phase: 'idle', playlistId: '', channelId: '', channel: '', seconds: 0, bytes: 0, missing: 0, until: 0, end: '' }, name: '',
     state: () => r.s, active: () => r.s.phase !== 'idle', file: () => r.name,
     start(p, c, t) { r.calls.push(['start', p, c.id, t]); }, stop() { r.calls.push(['stop']); },
     onChange(cb) { cbs.push(cb); return () => cbs.splice(cbs.indexOf(cb), 1); },
@@ -232,6 +233,57 @@ function fakeRecorder() {
 }
 const t = createTranslator('en');
 const key = (s, k) => s.onKey({ key: k, repeat: false });
+
+test('record: stops by itself at the given time, also without anybody asking', async () => {
+  let n = 1;
+  const t = setup({ list: () => list(n++, 3), seg: () => ts() });
+  t.rec.start('p', channel, 'Film', { start: 123, until: t.clock.now() + 60000 });
+  await t.go(50000);
+  assert.equal(t.rec.state().phase, 'recording');
+  await t.go(20000);
+  assert.deepEqual([t.rec.state().phase, t.rec.state().end], ['idle', 'done']);
+  assert.deepEqual(t.saved, [{ playlistId: 'p', channelId: '7', title: 'Film', start: 123, files: Object.keys(t.d.files) }]);
+});
+
+test('record: a write that never answers ends the recording instead of blocking its stop', async () => {
+  const t = setup({ list: () => list(1, 3), seg: () => ts() });
+  t.d.append = () => new Promise(() => {});
+  t.rec.start('p', channel, '');
+  await t.go(5000);
+  t.rec.stop();
+  assert.equal(t.rec.state().phase, 'stopping');
+  await t.go(40000);
+  assert.equal(t.rec.state().phase, 'idle');
+});
+
+test('recordings screen: scheduled and missed ones first with their reason; deleting asks', async () => {
+  const doc = createFakeDocument();
+  const r = fakeRecorder();
+  r.drive.setState('absent');
+  const at = new Date(2026, 11, 4, 20, 30).getTime();
+  let jobs = [
+    { playlistId: 'p', channelId: '7', channel: 'NPO', title: 'Film', start: at, end: at + 3600000, state: 'set', reason: '' },
+    { playlistId: 'p', channelId: '7', channel: 'NPO', title: 'Old', start: at - 9e6, end: at - 6e6, state: 'missed', reason: 'closed' },
+    { playlistId: 'p', channelId: '7', channel: 'NPO', title: 'Half', start: at - 9e6, end: at - 6e6, state: 'partial', reason: 'write' }];
+  let changed = null;
+  const schedule = { list: () => jobs, remove: (p, c, st) => { jobs = jobs.filter((j) => j.start !== st); changed(); }, onChange: (f) => { changed = f; return () => {}; } };
+  const seen = [];
+  const s = createRecordingsScreen({ doc, t, recorder: r, schedule }, { openOverlay: (i, p) => seen.push(p), push: () => assert.fail('nothing to play') });
+  const root = doc.createElement('div');
+  s.mount({ element: root }); s.onShow();
+  for (let i = 0; i < 6; i++) { await flush(); }
+  const text = root.textContent;
+  assert.match(text, /Scheduled {2}· {2}NPO {2}· {2}04-12-2026 {2}20:30–21:30/);
+  assert.match(text, /Missed\. EliteStream was closed/);
+  assert.match(text, /Not complete\. Recording stopped: the USB drive is full/);
+  assert.match(text, /No USB drive found/);
+  key(s, 'ok');
+  assert.equal(seen[0].buttons[0].label, 'Cancel');
+  assert.equal(jobs.length, 3);
+  seen[0].buttons[1].run();
+  assert.equal(jobs.length, 2);
+  assert.ok(root.textContent.indexOf('Film') < 0);
+});
 
 test('recordings screen: newest first, OK plays, delete asks with Cancel first, the running one is stopped instead', async () => {
   const doc = createFakeDocument();

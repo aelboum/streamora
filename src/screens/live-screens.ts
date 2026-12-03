@@ -24,6 +24,8 @@ import { AI_INFO_SCREEN, createAiInfoOverlay } from './ai-info-overlay.ts';
 import type { AiInfoAi, AiInfoParams } from './ai-info-overlay.ts';
 import { PROGRAMME_SCREEN, createProgrammeOverlay } from './programme-overlay.ts';
 import type { ProgrammeParams } from './programme-overlay.ts';
+import type { RecordedIndex } from '../services/recorded.ts';
+import type { Scheduler } from '../services/schedule.ts';
 import type { ReminderStore } from '../services/reminders.ts';
 
 import type { CategoryPrefsStore } from '../content/category-prefs.ts';
@@ -66,6 +68,8 @@ export interface LiveScreenDeps {
   ai?: AiInfoAi | null;
   /** TV guide "Remind me" (absent = no reminders). */
   reminders?: ReminderStore | null;
+  schedule?: Scheduler | null;
+  recorded?: RecordedIndex | null;
   /** Recording to a USB drive (absent where the platform has none). */
   recorder?: Recorder | null;
   recLink?: RecordLink | null;
@@ -154,7 +158,7 @@ export function registerLiveScreens(router: Router, d: LiveScreenDeps): void {
     const engine = d.engine;
     const pv = d.preview;
     return createTvGuideScreen({
-      doc: d.doc, t: d.t, epg: d.epg, now: d.now, setTimer: d.setTimer, clearTimer: d.clearTimer, reminders: d.reminders || null,
+      doc: d.doc, t: d.t, epg: d.epg, now: d.now, setTimer: d.setTimer, clearTimer: d.clearTimer, reminders: d.reminders || null, schedule: d.schedule || null, recorded: d.recorded || null,
       // 2026-11-30: the channel keeps playing full screen behind the (semi-transparent) guide.
       video: engine && pv ? function () {
         return createLivePreview({

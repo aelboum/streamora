@@ -3,6 +3,9 @@
 // "EliteStream Website.dc.html" one to one; dynamic values come from data.mjs.
 import { FEATURES, FAQ, PRINCIPLES, SHOTS, STATUS, aiItems, platforms } from './data.mjs';
 import { esc } from './layout.mjs';
+import { RELEASE } from '../../relay/src/release.js';
+
+const APP_OF = { Tizen: 'samsung', webOS: 'lg', 'Android TV': 'android', 'Titan OS': 'titan' };
 
 const CH_WIDTHS = ['w77', 'w69', 'w61', 'w53', 'w45', 'w82', 'w74']; // design: 40 + ((i*37) % 45) %
 const EPG = [['er1', ['c-v55', 'c-w08', 'c-w08']], ['er2', ['c-w10', 'c-c35', 'c-w08']], ['er3', ['c-w10', 'c-w08', 'c-w06']]];
@@ -39,7 +42,7 @@ export function home() {
         <div class="mock" role="img" aria-label="Illustrative concept of the EliteStream TV interface">
           <div class="mock-screen">
             <div class="mock-rail">
-              <img src="/assets/mark.png" alt="" width="256" height="256">
+              <img src="/assets/mark.png?v=2" alt="" width="256" height="256">
               <i class="on"></i><i></i><i></i><i class="round"></i>
             </div>
             <div class="mock-list">
@@ -223,18 +226,18 @@ export function downloads() {
   <h1 class="es-h1">Get EliteStream for your TV.</h1>
   <p class="es-lead">Downloads appear here only once an approved public release exists. No third‑party mirrors are endorsed.</p>
   <div class="dl-list">
-    ${platforms().map((p) => `<article class="dl es-card">
+    ${platforms().map((p) => [p, RELEASE.apps[APP_OF[p.os]]]).map(([p, r]) => [p, r && r.url ? r : null]).map(([p, r]) => `<article class="dl es-card">
       <div>
         <div class="brand">${esc(p.brand)}</div>
         <h2>${esc(p.os)}</h2>
       </div>
       <dl>
-        <dt>VERSION</dt><dd>—</dd>
-        <dt>RELEASED</dt><dd>—</dd>
+        <dt>VERSION</dt><dd>${r ? esc(r.version) : '—'}</dd>
+        <dt>RELEASED</dt><dd>${r ? esc(r.date) : '—'}</dd>
         <dt>STATUS</dt><dd class="${p.cls}">${esc(p.status)}</dd>
       </dl>
-      <p>Release notes and installation instructions will be published with the first public build.</p>
-      <div class="act"><span class="soon" aria-disabled="true">Coming soon</span></div>
+      <p>${r ? esc(r.notes.en.join('. ') + '.') : 'Release notes and installation instructions will be published with the first public build.'}</p>
+      <div class="act">${r ? '<a class="btn-ghost" href="' + esc(r.url) + '" rel="noopener">View release</a>' : '<span class="soon" aria-disabled="true">Coming soon</span>'}</div>
     </article>`).join('\n    ')}
   </div>
 </div>`;
@@ -266,7 +269,7 @@ export function support() {
 export function about() {
   return `
 <div class="es-fade es-page about">
-  <div class="about-top"><img src="/assets/mark.png" alt="EliteStream logo" width="56" height="56"><span class="es-eyebrow">ABOUT ELITESTREAM</span></div>
+  <div class="about-top"><img src="/assets/mark.png?v=2" alt="EliteStream logo" width="56" height="56"><span class="es-eyebrow">ABOUT ELITESTREAM</span></div>
   <h1>Television software should feel effortless.</h1>
   <p class="intro">EliteStream is a cross‑platform entertainment player for Smart TVs. Our goal is a single, consistent experience across Samsung, LG and Philips televisions — fast to navigate with a remote, pleasant to look at, and honest about what it does.</p>
   <div class="principles">
@@ -302,4 +305,45 @@ export function notFound() {
 </div>`;
 }
 
-export const RENDER = { home, features, platforms: platformsPage, ai, screenshots, downloads, support, about };
+/** Playlists by MAC address (2026-12-03; not in the design, built from its pieces). */
+export function add() {
+  const field = (id, label, attrs) => `<label for="${id}">${label}</label>
+      <input id="${id}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" ${attrs}>`;
+  return `
+<div class="es-fade es-page add">
+  <div class="es-eyebrow">ADD A PLAYLIST</div>
+  <h1 class="es-h1">Send it to your TV.</h1>
+  <p class="es-lead">Choose Add account in EliteStream on your TV. It shows a MAC address and a device key.</p>
+  <noscript><p class="add-msg err">This page needs JavaScript.</p></noscript>
+  <div class="add-grid">
+    <section id="addForm" class="add-card es-card" aria-label="Add a playlist">
+      ${field('devMac', 'MAC address', 'type="text" maxlength="20" placeholder="02:00:00:00:00:00"')}
+      ${field('devKey', 'Device key', 'type="text" maxlength="12" placeholder="ABCD-2345"')}
+      <div class="add-kinds" role="group" aria-label="Type of playlist">
+        <button id="kindXtream" type="button" aria-pressed="true">Xtream login</button>
+        <button id="kindM3u" type="button" aria-pressed="false">M3U link</button>
+      </div>
+      <div id="boxXtream">
+      ${field('xtServer', 'Server address', 'type="url" inputmode="url" maxlength="2048" placeholder="http://example.com:8080"')}
+      ${field('xtUser', 'Username', 'type="text" maxlength="256"')}
+      <label for="xtPass">Password</label>
+      <div class="add-row"><input id="xtPass" type="password" autocomplete="off" maxlength="256"><button id="showPass" type="button" class="btn-ghost">Show</button></div>
+      </div>
+      <div id="boxM3u" hidden>
+      ${field('m3uLink', 'Playlist link (M3U)', 'type="url" inputmode="url" maxlength="2048"')}
+      ${field('m3uEpg', 'Guide (EPG) address (optional)', 'type="url" inputmode="url" maxlength="2048"')}
+      </div>
+      ${field('plName', 'Name on the TV (optional)', 'type="text" maxlength="64"')}
+      <button id="addSend" type="button" class="btn-primary">Send to TV</button>
+      <p id="addMsg" class="add-msg" role="status" aria-live="polite"></p>
+    </section>
+    <aside class="add-notes" aria-label="About adding a playlist">
+      <div class="note-box"><div class="h">HOW IT WORKS</div><p>Enter the MAC address and device key from your TV, or scan the QR code on the TV to fill in both. Send your playlist, then choose Add on the TV. If the TV is off, it asks the next time you open EliteStream (within 7 days).</p></div>
+      <div class="note-box cyan"><div class="h">END‑TO‑END ENCRYPTED</div><p>Your details are encrypted in this browser and only your TV can open them. We cannot read them; the sealed message is deleted once the TV has it, or after 7 days.</p></div>
+      <div class="note-box"><div class="h">YOUR OWN CONTENT</div><p>EliteStream is a player and does not provide channels, movies or series. Add only sources you have the rights to use.</p></div>
+    </aside>
+  </div>
+</div>`;
+}
+
+export const RENDER = { add, home, features, platforms: platformsPage, ai, screenshots, downloads, support, about };

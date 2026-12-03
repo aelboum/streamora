@@ -32,7 +32,7 @@ a:hover { color: #00D4FF; }
 .es-brand img { display: block; }
 .es-brand span { font-family: Sora, sans-serif; font-weight: 600; font-size: 19px; letter-spacing: -0.01em; }
 .es-links { display: none; align-items: center; gap: 4px; }
-.es-links a { padding: 8px 14px; border-radius: 999px; font-size: 14px; font-weight: 500; color: #A5AEC0; background: transparent; }
+.es-links a { padding: 8px 11px; white-space: nowrap; border-radius: 999px; font-size: 14px; font-weight: 500; color: #A5AEC0; background: transparent; }
 .es-links a:hover { color: #FFFFFF; }
 .es-links a[aria-current="page"] { color: #FFFFFF; background: rgba(255,255,255,0.07); }
 .es-cta { display: none; padding: 10px 18px; border-radius: 999px; background: #6C63FF; color: #fff; font-size: 14px; font-weight: 600; box-shadow: 0 6px 24px rgba(108,99,255,0.35); }
@@ -276,3 +276,28 @@ a:hover { color: #00D4FF; }
 
 /* ---- 404 (not in the design: built from its page pieces) ----------------------------------- */
 .nf-actions { margin-top: 36px; display: flex; flex-wrap: wrap; gap: 12px; }
+
+/* Add playlist by MAC address */
+.add-grid { margin-top: 40px; display: grid; grid-template-columns: minmax(0,1fr); gap: 40px; align-items: start; }
+.add-card { padding: clamp(24px,4vw,40px); border-radius: 24px; display: flex; flex-direction: column; }
+.add-card label { display: block; margin: 20px 0 8px; font-family: 'JetBrains Mono', monospace; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: #A5AEC0; }
+.add-card > label:first-child { margin-top: 0; }
+.add-card input { width: 100%; min-width: 0; padding: 14px 16px; font: 400 16px 'DM Sans', system-ui, sans-serif; color: #FFFFFF; border-radius: 14px; border: 1px solid rgba(255,255,255,0.1); background: rgba(255,255,255,0.03); }
+.add-card input::placeholder { color: #6E7891; }
+.add-card input:focus { border-color: rgba(108,99,255,0.7); background: rgba(108,99,255,0.06); }
+#devMac, #devKey { font-family: 'JetBrains Mono', monospace; text-transform: uppercase; letter-spacing: 0.06em; }
+.add-kinds { margin-top: 28px; display: flex; gap: 8px; }
+.add-kinds button { flex: 1; cursor: pointer; padding: 12px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.16); background: transparent; color: #A5AEC0; font: 500 15px 'DM Sans', system-ui, sans-serif; }
+.add-kinds button[aria-pressed="true"] { background: rgba(108,99,255,0.22); border-color: rgba(108,99,255,0.7); color: #FFFFFF; }
+.add-row { display: flex; gap: 8px; }
+.add-row .btn-ghost { cursor: pointer; padding: 10px 20px; font: 500 15px 'DM Sans', system-ui, sans-serif; }
+.add-card #addSend { margin-top: 28px; border: 0; cursor: pointer; font-family: 'DM Sans', system-ui, sans-serif; text-align: center; justify-content: center; }
+#addSend:disabled { opacity: .5; cursor: default; }
+.add-msg { margin: 16px 0 0; min-height: 1.5em; color: #A5AEC0; font-size: 15px; line-height: 1.55; }
+.add-msg.err { color: #FF8A8A; }
+.add-msg.ok { color: #5FE0B0; }
+.add-notes { display: flex; flex-direction: column; gap: 16px; }
+.add-card [hidden] { display: none; }
+@media (min-width: 1000px) { .add-grid { grid-template-columns: minmax(0,1.35fr) minmax(0,1fr); gap: 56px; } }
+@media (min-width: 1000px) and (max-width: 1140px) { .es-links a { padding: 8px 7px; font-size: 13px; } .es-nav { gap: 12px; } }
+.es-cta { white-space: nowrap; }

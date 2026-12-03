@@ -31,17 +31,18 @@ export function layout(o) {
 ${canonical}
 <meta property="og:title" content="${esc(page === 'home' ? OG.title : title)}">
 <meta property="og:description" content="${esc(page === 'home' ? OG.description : desc)}">
-<meta property="og:image" content="${SITE_URL}/assets/mark.png">
+<meta property="og:image" content="${SITE_URL}/assets/mark.png?v=2">
 <meta property="og:type" content="website">
 ${page === '404' ? '' : '<meta property="og:url" content="' + SITE_URL + href(page) + '">'}
 <meta name="theme-color" content="#080B12">
 ${page === '404' ? '<meta name="robots" content="noindex">' : ''}
-<link rel="icon" href="/assets/favicon.png" type="image/png">
-<link rel="apple-touch-icon" href="/assets/mark.png">
+<link rel="icon" href="/assets/favicon.png?v=2" type="image/png">
+<link rel="apple-touch-icon" href="/assets/mark.png?v=2">
 <link rel="preload" href="/fonts/sora-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/dm-sans-latin-opsz-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="${o.assets.css}">
 <script src="${o.assets.js}" defer></script>
+${page === 'add' ? '<script src="/vendor/nacl-fast.min.js" defer></script>\n<script src="/add.js" defer></script>' : ''}
 ${page === 'home' ? '<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"EliteStream","applicationCategory":"MultimediaApplication","operatingSystem":"Tizen, webOS, Android TV, Titan OS","description":"A cross-platform media player for compatible Smart TVs. EliteStream does not supply content."}</script>' : ''}
 </head>
 <body>
@@ -50,7 +51,7 @@ ${page === 'home' ? '<script type="application/ld+json">{"@context":"https://sch
 <header class="es-header">
   <nav class="es-nav" aria-label="Primary">
     <a class="es-brand" href="/">
-      <img src="/assets/mark.png" alt="" width="34" height="34">
+      <img src="/assets/mark.png?v=2" alt="" width="34" height="34">
       <span>elitestream</span>
     </a>
     <div class="es-links">${navLinks}</div>
@@ -70,7 +71,7 @@ ${o.body}
 <footer class="es-footer">
   <div class="cols">
     <div class="col brandcol">
-      <a href="/"><img src="/assets/mark.png" alt="" width="30" height="30"><span>elitestream</span></a>
+      <a href="/"><img src="/assets/mark.png?v=2" alt="" width="30" height="30"><span>elitestream</span></a>
       <p>A cross‑platform media player. EliteStream does not provide content.</p>
     </div>
     <div class="col">

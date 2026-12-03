@@ -55,7 +55,7 @@ import type { ResumeToastParams } from '../screens/resume-toast.ts';
 import { createResumeLive } from '../services/resume-live.ts';
 import { createReminderStore } from '../services/reminders.ts';
 import type { Reminder, ReminderStore } from '../services/reminders.ts';
-import type { ConfirmParams } from '../screens/confirm-dialog.ts';
+import type { ConfirmParams, DialogButton } from '../screens/confirm-dialog.ts';
 import type { DiagnosticsSection } from '../screens/diagnostics-screen.ts';
 import type { StorageReport } from '../services/playlist-service.ts';
 import { formatDateTime } from '../screens/format.ts';
@@ -114,6 +114,12 @@ import { createUserLists } from '../services/user-lists.ts';
 import type { UserLists } from '../services/user-lists.ts';
 import { createMyList } from '../services/my-list.ts';
 import type { MyList } from '../services/my-list.ts';
+import { MAX_PLAYLISTS } from '../services/playlist-service.ts';
+import { xtreamFromLink } from '../content/credential-template.ts';
+import type { PlaylistInput } from '../services/playlist-service.ts';
+import { createDeviceLink } from '../services/device-link.ts';
+import type { ReceivedPlaylist } from '../services/device-link.ts';
+import { createDevicePanel } from '../components/device-panel.ts';
 import { createRecordedIndex } from '../services/recorded.ts';
 import { createScheduler } from '../services/schedule.ts';
 import type { Scheduler } from '../services/schedule.ts';
@@ -614,6 +620,65 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
   // Stage 5 keyboard strategy: the system keyboard where available (Samsung IME on Tizen, the
   // Android keyboard, which also offers Paste), the app keyboard otherwise.
   const preferIme = (ctx.platform.name === 'tizen' || ctx.platform.name === 'android') && ctx.config.ui.keyboard === 'auto';
+  // Playlists by MAC address: asked for when the app starts, when it comes back and on the Add forms.
+  const linkStore = ctx.platform.keyStore;
+  const device = ctx.playlists && ctx.ai.pairing && linkStore && linkStore.persistent && pairingCryptoAvailable()
+    ? createDeviceLink({ http: ctx.ai.pairing.http, baseUrl: ctx.ai.pairing.baseUrl, keyStore: linkStore }) : null;
+  let askAgain = false;
+  let deviceLook: () => Promise<'offline' | 'none' | 'found'> = function () { return Promise.resolve('none'); };
+  if (device && ctx.playlists) {
+    const link = device;
+    const store = ctx.playlists;
+    const later: Record<string, boolean> = {};
+    const offer = function (r: ReceivedPlaylist): void {
+      let saving = false;
+      // An M3U link that is an Xtream login: many providers answer such a download with HTTP 884.
+      const x = r.input.kind === 'm3u' ? xtreamFromLink(r.input.url || '') : null;
+      const asXtream: PlaylistInput | null = x
+        ? { name: r.input.name, kind: 'xtream', server: x.server, username: x.username, password: x.password, epgUrl: r.input.epgUrl, liveFormat: r.input.liveFormat } : null;
+      const add = function (input: PlaylistInput): void {
+        if (saving) { return; }
+        saving = true;
+        store.add(input).then(function (res) {
+          if (!res.ok) { failed(t('form.err.' + res.code, { max: MAX_PLAYLISTS })); return; }
+          link.done(r.id);
+          const st = router.stack();
+          const go = { id: res.playlist.id, autoRefresh: true };
+          if (st[st.length - 1] === 'playlist-form') { router.replace('playlist-details', go); } else { router.push('playlist-details', go); }
+        }, function () { failed(t('form.err.storage')); });
+      };
+      const cp: ConfirmParams = {
+        title: t('device.received'),
+        variant: 'ss-dialog--programme',
+        paragraphs: [r.input.name + (r.host && r.host !== r.input.name ? ' · ' + r.host : ''), t('kind.' + r.input.kind)].concat(asXtream ? [t('form.xtLinkText')] : []),
+        buttons: ((asXtream ? [
+          { label: t('form.xtLinkUse'), run: function () { add(asXtream); } },
+          { label: t('form.xtLinkKeep'), run: function () { add(r.input); } }
+        ] : [{ label: t('device.add'), run: function () { add(r.input); } }]) as DialogButton[]).concat([
+          { label: t('device.later') },
+          { label: t('pair.discard'), run: function () { link.done(r.id); } }
+        ])
+      };
+      later[r.id] = true; // asked once per session, unless it could not be saved
+      router.openOverlay('confirm', cp as unknown as Record<string, unknown>);
+      function failed(text: string): void {
+        later[r.id] = false;
+        if (!router.overlay()) { router.openOverlay('confirm', { title: t('device.received'), paragraphs: [text], buttons: [{ label: t('common.close') }] } as unknown as Record<string, unknown>); }
+      }
+    };
+    deviceLook = function () {
+      return link.check().then(function (l) {
+        if (!l) { return 'offline'; }
+        const st = router.stack();
+        const top = st[st.length - 1];
+        // Never over something that is being watched or another dialog.
+        if (router.overlay() || top === 'player' || top === 'vod-player' || top === 'live-tv') { return 'none'; }
+        const inForm = top === 'playlist-form';
+        for (let i = 0; i < l.length; i++) { if (!later[l[i].id] || (inForm && askAgain)) { askAgain = false; offer(l[i]); return 'found'; } }
+        return 'none';
+      });
+    };
+  }
   if (ctx.playlists) {
     // AI-02: the Add M3U / Add Xtream forms show the phone pairing QR code next to the fields.
     const formPairing = ctx.ai.pairing && pairingCryptoAvailable() ? ctx.ai.pairing : null;
@@ -621,6 +686,10 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
       doc: doc, playlists: ctx.playlists, t: t, now: now,
       setTimer: tm.setTimer, clearTimer: tm.clearTimer, openText: textOpener(preferIme), live: !!ctx.epg, vod: !!ctx.vod,
       subscription: function (pid: string) { return subscriptionFor(pid, true); },
+      devicePanel: device ? function (ev: PairPanelEvents) {
+        askAgain = true; // opening the form asks once more for what was put off
+        return createDevicePanel({ doc: doc, t: t, link: device, look: function () { return deviceLook(); }, now: now, setTimer: tm.setTimer, clearTimer: tm.clearTimer, qrMaxPx: 300 }, ev);
+      } : undefined,
       pairPanel: formPairing ? function (purpose: PairPurpose, ev: PairPanelEvents) {
         return createPairPanel({
           doc: doc, t: t, http: formPairing.http, baseUrl: formPairing.baseUrl, purpose: purpose, now: now,
@@ -955,6 +1024,17 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
     const sc: Scheduler = schedule;
     if (whenFree) { whenFree(sc.run); } else { sc.run(); }
   }
+  // A moment after the start (and again when the app comes back): playlists sent by MAC address.
+  let deviceTimer: unknown = null;
+  let offVisible: (() => void) | null = null;
+  if (device) {
+    const ask = function (): void {
+      if (deviceTimer !== null) { tm.clearTimer(deviceTimer); }
+      deviceTimer = tm.setTimer(function () { deviceTimer = null; deviceLook().then(undefined, function () { /* next time */ }); }, 4000);
+    };
+    if (whenFree) { whenFree(ask); } else { ask(); }
+    offVisible = ctx.platform.onVisibilityChange(function (visible: boolean) { if (visible) { ask(); } });
+  }
   // Reminders: when one is due and no dialog is open, "Starting now: <title> on <channel>" with
   // Watch (Live TV tunes the channel) and Close. Due reminders wait while another dialog is open.
   let reminderTimer: unknown = null;
@@ -995,6 +1075,8 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
     registeredKeys: registeredKeys,
     stop: function () {
       if (reminderTimer !== null) { tm.clearTimer(reminderTimer); reminderTimer = null; }
+      if (deviceTimer !== null) { tm.clearTimer(deviceTimer); }
+      if (offVisible) { offVisible(); }
       if (schedule) { schedule.dispose(); }
       if (files && files.setWriteGate) { files.setWriteGate(null); }
       detachKeys();

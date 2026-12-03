@@ -19,7 +19,7 @@ import naclLib from 'tweetnacl';
 interface BoxKeyPair { publicKey: Uint8Array; secretKey: Uint8Array }
 interface NaclLike {
   box: {
-    keyPair(): BoxKeyPair;
+    keyPair: { (): BoxKeyPair; fromSecretKey(sk: Uint8Array): BoxKeyPair };
     open(box: Uint8Array, nonce: Uint8Array, theirPublicKey: Uint8Array, mySecretKey: Uint8Array): Uint8Array | null;
     publicKeyLength: number;
     nonceLength: number;
@@ -87,6 +87,31 @@ export function sessionIdFor(publicKey: Uint8Array): string {
   for (let i = 0; i < tag.length; i++) { m[i] = tag.charCodeAt(i); }
   m.set(publicKey, tag.length);
   return b64url(nacl.hash(m).subarray(0, 16));
+}
+
+/** Playlists by MAC address: everything about the device follows from one 32-byte secret. */
+export interface DeviceKeys { mac: string; key: string; token: string; publicKey: Uint8Array; secretKey: Uint8Array }
+const DEVICE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+
+function tagged(tag: string, b: Uint8Array): Uint8Array {
+  const m = new Uint8Array(tag.length + b.length);
+  for (let i = 0; i < tag.length; i++) { m[i] = tag.charCodeAt(i); }
+  m.set(b, tag.length);
+  return nacl.hash(m);
+}
+
+export function newDeviceSecret(): Uint8Array { return nacl.randomBytes(32); }
+
+/** MAC address and device key from the public key (relay/src/device.js and website/public/add.js do the same). */
+export function deviceFromSecret(secret: Uint8Array): DeviceKeys {
+  const kp = nacl.box.keyPair.fromSecretKey(secret);
+  const m = tagged('ES-DEV-MAC', kp.publicKey);
+  const k = tagged('ES-DEV-KEY', kp.publicKey);
+  let mac = '02';
+  for (let i = 0; i < 5; i++) { mac += ':' + ('0' + m[i].toString(16)).slice(-2).toUpperCase(); }
+  let key = '';
+  for (let i = 0; i < 8; i++) { key += DEVICE_ALPHABET.charAt(k[i] & 31); }
+  return { mac: mac, key: key, token: b64url(tagged('ES-DEV-TOKEN', secret).subarray(0, 32)), publicKey: kp.publicKey, secretKey: kp.secretKey };
 }
 
 /** True when the platform offers a cryptographic random source (TweetNaCl needs it). */

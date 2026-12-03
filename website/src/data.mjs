@@ -21,7 +21,7 @@ export const PROPS = {
   aiStatus: 'Planned'
 };
 
-export const PAGES = ['home', 'features', 'platforms', 'ai', 'screenshots', 'downloads', 'support', 'about'];
+export const PAGES = ['home', 'features', 'platforms', 'ai', 'screenshots', 'downloads', 'support', 'about', 'add'];
 
 export const TITLES = {
   home: 'EliteStream – Premium Cross-Platform IPTV Player',
@@ -31,7 +31,8 @@ export const TITLES = {
   screenshots: 'Screenshots – EliteStream',
   downloads: 'Downloads – EliteStream',
   support: 'Support & FAQ – EliteStream',
-  about: 'About – EliteStream'
+  about: 'About – EliteStream',
+  add: 'Add a playlist – EliteStream'
 };
 
 /** Meta descriptions: the home text is the design's; the others are each page's own intro text. */
@@ -43,7 +44,8 @@ export const DESCRIPTIONS = {
   screenshots: 'Genuine captures from the application will appear here. We never publish mock‑ups as product screenshots.',
   downloads: 'Downloads appear here only once an approved public release exists. No third‑party mirrors are endorsed.',
   support: 'Installation, supported devices, troubleshooting, playback, playlists, EPG and AI — answers to common EliteStream questions.',
-  about: 'EliteStream is a cross‑platform entertainment player for Smart TVs. EliteStream does not provide content.'
+  about: 'EliteStream is a cross‑platform entertainment player for Smart TVs. EliteStream does not provide content.',
+  add: 'Add your own M3U or Xtream playlist to your TV with its MAC address and device key.'
 };
 
 export const OG = {
@@ -51,7 +53,7 @@ export const OG = {
   description: 'A modern media player for compatible Smart TVs. Bring your own lawful content sources.'
 };
 
-export const NAV = [['home', 'Home'], ['features', 'Features'], ['platforms', 'Platforms'], ['ai', 'AI'], ['screenshots', 'Screenshots'], ['downloads', 'Downloads'], ['support', 'Support']];
+export const NAV = [['home', 'Home'], ['features', 'Features'], ['platforms', 'Platforms'], ['ai', 'AI'], ['screenshots', 'Screenshots'], ['downloads', 'Downloads'], ['support', 'Support'], ['add', 'Add playlist']];
 
 export const FEATURES = [
   { num: '01', title: 'Live TV', accent: 'ac-cyan', headline: 'Live television, beautifully organised.', blurb: 'Browse channels by category, check what is on and switch instantly — all from the remote.', items: [
@@ -95,7 +97,7 @@ export const FAQ = [
   ['Supported devices', [['Which TVs are supported?', 'EliteStream is being developed for Samsung (Tizen), LG (webOS), Philips Android TV and Philips Titan OS. See the Platforms page for the current status of each.'], ['Will my TV model work?', 'Tested models and OS versions will be listed per platform once testing is complete. We do not claim compatibility for untested devices.']]],
   ['Troubleshooting', [['The app is slow or unresponsive.', 'Restart the TV fully (unplug for 30 seconds), check your network connection and make sure your TV firmware is up to date.']]],
   ['Playback problems', [['A channel will not play.', 'Check that the stream works from your content provider and that your source is active. EliteStream plays content but does not host or repair streams.'], ['Audio is in the wrong language.', 'Use audio track selection in the player to choose another available track.']]],
-  ['Playlist configuration', [['Does EliteStream include channels?', 'No. EliteStream is a media player. You add your own lawful content source, supplied by a provider you have rights with.'], ['Where do I add my source?', 'Content sources are added inside the app. Step‑by‑step guidance will be published with the release.']]],
+  ['Playlist configuration', [['Does EliteStream include channels?', 'No. EliteStream is a media player. You add your own lawful content source, supplied by a provider you have rights with.'], ['Where do I add my source?', 'In the app, choose Add account: it shows a MAC address and a device key. Enter both on the Add playlist page of this website together with your M3U link or Xtream login, then choose Add on the TV. You can also type the details in the app.']]],
   ['EPG configuration', [['The programme guide is empty.', 'Guide data comes from your content source or EPG provider. Confirm your source supplies EPG data and allow time for it to load.']]],
   ['AI functionality', [['Do AI features need the internet?', 'Yes. AI functionality may require an internet connection and an API provider, and requests may be processed by third parties.'], ['Does playback depend on AI?', 'No. Core playback works without AI features.']]],
   ['Contact support', [['How do I contact the team?', 'A dedicated support channel will open alongside the first public release and will be listed here.']]]

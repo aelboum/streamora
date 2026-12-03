@@ -12,12 +12,15 @@
 //   GET  /v1/s/<sid>/status   phone: state only, never the envelope
 //   POST /v1/s/<sid>          phone: body = envelope {v:1, epk, n, c} (≤ 2048 bytes), once per session
 //   POST /v1/s/<sid>/cancel   TV cancel
+//   POST /v1/d/<mac>…         playlists by MAC address (device.js)
 //   GET  /v1/cast?name=<p>    actor search (works of a person, from Wikidata; see below)
 //   GET  /v1/subs/search, /v1/subs/download   OpenSubtitles for the TV (S3, see subs.js)
 // Everything else is served from ./public (the phone page) by the static-assets binding.
 import { subsRoute, SubsGate } from './subs.js';
+import { createDeviceBox, deviceRoute } from './device.js';
 
 export { SubsGate };
+export const DeviceBox = createDeviceBox(json);
 
 export const TTL_MS = 5 * 60000;
 /** The session record is removed this long after it was opened (alarm). */
@@ -132,6 +135,9 @@ export default {
     }
     if (url.pathname.indexOf('/v1/subs/') === 0) {
       return subsRoute(request, url, env);
+    }
+    if (url.pathname.indexOf('/v1/d/') === 0) {
+      return deviceRoute(request, url, env, { json: json, headers: API_HEADERS, validEnvelope: validEnvelope, maxBody: MAX_BODY + 200 });
     }
     const m =/^\/v1\/s\/([^\/]+)(\/status|\/cancel)?$/.exec(url.pathname);
     if (!m) {

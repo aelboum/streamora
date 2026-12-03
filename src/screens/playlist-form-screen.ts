@@ -36,6 +36,8 @@ export interface FormDeps {
   openText?: (nav: Router, p: KeyboardParams) => void;
   /** Phone pairing panel: Add forms show the QR code on the left, the fields on the right. */
   pairPanel?: (purpose: PairPurpose, ev: PairPanelEvents) => PairPanel;
+  /** Playlists by MAC address: takes the place of the pairing panel. */
+  devicePanel?: (ev: PairPanelEvents) => PairPanel;
 }
 
 export interface FormParams {
@@ -62,7 +64,7 @@ export function createPlaylistForm(d: FormDeps, p: FormParams, nav: Router): Scr
   const editing = p.mode === 'edit';
   // Add: the pairing panel sits next to the fields. Edit: a "Fill in with phone (QR)" row opens
   // the full-screen pairing screen.
-  const embedded = !editing && !!d.pairPanel;
+  const embedded = !editing && !!(d.devicePanel || d.pairPanel);
   const fields: Field[] = [];
   if (!embedded && nav.isRegistered(PHONE_PAIR_SCREEN)) {
     fields.push({ id: 'phone', label: t('form.phoneQr'), kind: 'action', max: 0, credential: false });
@@ -259,20 +261,21 @@ export function createPlaylistForm(d: FormDeps, p: FormParams, nav: Router): Scr
   }
 
   // Embedded pairing panel (Add forms): confirmed details fill the fields at once and Save is focused.
-  const panel: PairPanel | null = embedded && d.pairPanel ? d.pairPanel(
+  const panelEvents: PairPanelEvents = {
+    close: function () { /* embedded: never closes the form */ },
+    buttonsChanged: function (want: boolean) {
+      const cur = focus.current();
+      if (want || (cur && cur.zone === 'pair')) {
+        focus.focus('pair', 0);
+        if (panel) { panel.setFocused(0, true); } // new elements: the focus manager skips an unchanged position
+      }
+    }
+  };
+  const panel: PairPanel | null = embedded && d.devicePanel ? d.devicePanel(panelEvents) : embedded && d.pairPanel ? d.pairPanel(
     kind === 'm3u'
       ? m3uPurpose(t, function (v) { fillM3uFromPhone(v); filledHere(); })
       : xtreamPurpose(t, function (v) { fillFromPhone(v); filledHere(); }),
-    {
-      close: function () { /* embedded: never closes the form */ },
-      buttonsChanged: function (want: boolean) {
-        const cur = focus.current();
-        if (want || (cur && cur.zone === 'pair')) {
-          focus.focus('pair', 0);
-          if (panel) { panel.setFocused(0, true); } // new elements: the focus manager skips an unchanged position
-        }
-      }
-    }) : null;
+    panelEvents) : null;
 
   function filledHere(): void {
     filledFromPhone = false;
@@ -309,8 +312,8 @@ export function createPlaylistForm(d: FormDeps, p: FormParams, nav: Router): Scr
         // QR code on the left, the input fields on the right.
         frame.body.appendChild(h(d.doc, 'div', { className: 'ss-form-split' }, [
           h(d.doc, 'div', { className: 'ss-panel ss-form-split__pair' }, [
-            h(d.doc, 'div', { className: 'ss-panel__label', text: t('form.phoneQr') }),
-            h(d.doc, 'div', { className: 'ss-message ss-form-split__hint', text: kind === 'm3u' ? t('form.phoneQrHintM3u') : t('form.phoneQrHint') }),
+            h(d.doc, 'div', { className: 'ss-panel__label', text: d.devicePanel ? t('device.title') : t('form.phoneQr') }),
+            h(d.doc, 'div', { className: 'ss-message ss-form-split__hint', text: d.devicePanel ? t('device.hint') : kind === 'm3u' ? t('form.phoneQrHintM3u') : t('form.phoneQrHint') }),
             panel.element
           ]),
           formPanel

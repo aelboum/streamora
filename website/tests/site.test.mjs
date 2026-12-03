@@ -66,7 +66,7 @@ test('pages work under the strict CSP: no inline styles, inline scripts (except 
     assert.equal(/\sstyle=/.test(h), false, p + ': inline style');
     assert.equal(/\son[a-z]+=/.test(h), false, p + ': inline handler');
     const scripts = [...h.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/g)];
-    for (const s of scripts) { assert.ok(/src="\/site\.[0-9a-f]{10}\.js"/.test(s[1]) || /application\/ld\+json/.test(s[1]), p + ': inline script'); }
+    for (const s of scripts) { assert.ok(/src="\/site\.[0-9a-f]{10}\.js"/.test(s[1]) || /application\/ld\+json/.test(s[1]) || (p === 'add' && /src="\/(?:add|vendor\/nacl-fast\.min)\.js"/.test(s[1])), p + ': inline script'); }
     for (const m of h.matchAll(/\s(?:src|href)="([^"]+)"/g)) {
       assert.ok(/^\/[^/]/.test(m[1]) || m[1] === '/' || m[1] === '#main' || /^https:\/\/elitestreamplayer\.com\//.test(m[1]), p + ': ' + m[1]);
     }
@@ -112,4 +112,16 @@ test('site.js: old prototype links (#/features) go to the real page; unknown has
   assert.deepEqual(run('#/evil.example', '/'), []);
   assert.deepEqual(run('#/admin', '/'), []);
   assert.deepEqual(run('#main', '/'), []);
+});
+
+test('add playlist: only this page may connect, and only to the relay; the crypto library is the vetted file', async () => {
+  const csp = (await get('/add/')).headers.get('Content-Security-Policy');
+  assert.match(csp, /connect-src https:\/\/pair\.elitestreamplayer\.com;/);
+  assert.match(csp, /script-src 'self'/);
+  assert.match((await get('/')).headers.get('Content-Security-Policy'), /connect-src 'none'/);
+  assert.match((await get('/add/x')).headers.get('Content-Security-Policy'), /connect-src 'none'/);
+  const lib = (f) => readFileSync(join(root, f));
+  assert.ok(lib('public/vendor/nacl-fast.min.js').equals(lib('../relay/public/vendor/nacl-fast.min.js')));
+  assert.equal(/localStorage|sessionStorage|cookie|innerHTML/.test(lib('public/add.js').toString().replace(/\/\/.*$/gm, '')), false);
+  for (const id of ['devMac', 'devKey', 'addSend', 'xtServer', 'm3uLink']) { assert.ok(html('add').includes('id="' + id + '"'), id); }
 });

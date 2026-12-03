@@ -18,6 +18,12 @@ export const SECURITY_HEADERS = {
   'Cross-Origin-Opener-Policy': 'same-origin'
 };
 
+/** The Add playlist page sends the sealed playlist to the relay; every other page connects to nothing. */
+export function cspFor(pathname) {
+  const c = SECURITY_HEADERS['Content-Security-Policy'];
+  return /^\/add\/?$/.test(pathname) ? c.replace("connect-src 'none'", 'connect-src https://pair.elitestreamplayer.com') : c;
+}
+
 export function cacheControl(pathname) {
   if (/^\/fonts\//.test(pathname) || /^\/(styles|site)\.[0-9a-f]{10}\.(css|js)$/.test(pathname)) { return 'public, max-age=31536000, immutable'; }
   if (/^\/assets\//.test(pathname)) { return 'public, max-age=604800'; }
@@ -27,6 +33,7 @@ export function cacheControl(pathname) {
 export function withHeaders(res, pathname) {
   const r = new Response(res.body, res);
   for (const k in SECURITY_HEADERS) { r.headers.set(k, SECURITY_HEADERS[k]); }
+  r.headers.set('Content-Security-Policy', cspFor(pathname));
   if (res.status < 300) { r.headers.set('Cache-Control', cacheControl(pathname)); }
   return r;
 }

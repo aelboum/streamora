@@ -114,6 +114,9 @@ import { createUserLists } from '../services/user-lists.ts';
 import type { UserLists } from '../services/user-lists.ts';
 import { createMyList } from '../services/my-list.ts';
 import type { MyList } from '../services/my-list.ts';
+import { createRecordedIndex } from '../services/recorded.ts';
+import { createScheduler } from '../services/schedule.ts';
+import type { Scheduler } from '../services/schedule.ts';
 import { createRecorder } from '../services/recorder.ts';
 import type { PlayerParams } from '../screens/live-tv-screen.ts';
 import type { RecordLink } from '../services/recorder.ts';
@@ -637,6 +640,7 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
   // Recording a live channel to a USB drive (Samsung only): its own HLS connection, so zapping goes on.
   const recPlaylists = ctx.playlists;
   const recDrive = ctx.platform.recordDrive || null;
+  const recorded = recDrive ? createRecordedIndex(ctx.kv, recDrive) : null;
   const recorder = recPlaylists && recDrive && ctx.engine ? createRecorder({
     drive: recDrive, xhrFactory: ctx.platform.xhrFactory,
     resolve: function (pid, ch) {
@@ -644,9 +648,11 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
       return ref.kind === 'xtream' ? recPlaylists.resolveStream(pid, { kind: 'xtream', type: 'live', id: ref.id, ext: 'm3u8' }) : Promise.resolve(null);
     },
     memoryLow: function () { return ctx.memory.low(); },
+    saved: function (r) { if (recorded) { recorded.add(r); } },
     now: now, setTimer: tm.setTimer, clearTimer: tm.clearTimer, log: ctx.log.child('record')
   }) : null;
   let recLink: RecordLink | null = null;
+  let schedule: Scheduler | null = null;
   if (recorder) {
     const rec = recorder;
     // Unknown counts as one: a second stream would drop the first (TV, 2026-12-03).
@@ -656,7 +662,9 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
       const max = acc && acc.maxConnections !== null ? acc.maxConnections : def && def.lastStatus ? def.lastStatus.maxConnections : 0;
       return !max || max < 2;
     };
+    let watched = '';
     const link: RecordLink = {
+      watching: function (playlistId, channelId) { watched = channelId ? playlistId + '@' + channelId : ''; },
       session: function (playlistId, channelId) { return single(playlistId) ? rec.session(playlistId, channelId) : ''; },
       busy: function (playlistId, channelId) {
         const s = rec.state();
@@ -683,7 +691,39 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
       link.ask(function () { router.push(id, params); });
       return false;
     });
-    router.register(RECORDINGS_SCREEN, function (_p, nav) { return createRecordingsScreen({ doc: doc, t: t, recorder: rec }, nav); });
+    // What is on screen now and uses the account's only connection.
+    const inTheWay = function (playlistId: string, channelId: string): boolean {
+      const st = router.stack();
+      const top = st[st.length - 1];
+      return single(playlistId) && ctx.lifecycle.visible() && (top === 'player' || top === 'vod-player' || top === 'live-tv' || top === 'tv-guide') &&
+        !(top === 'player' && watched === playlistId + '@' + channelId);
+    };
+    const sched = createScheduler({
+      kv: ctx.kv, recorder: rec, now: now, setTimer: tm.setTimer, clearTimer: tm.clearTimer, log: ctx.log.child('schedule'),
+      warn: function (job, busy) {
+        if (router.overlay()) { return false; }
+        const show = function (noDrive: boolean): void {
+          if (router.overlay() || !sched.has(job.playlistId, job.channelId, job.start)) { return; }
+          const text = [t('rem.text', { title: job.title || job.channel, channel: job.channel })];
+          if (noDrive) { text.push(t('rec.end.no-usb')); }
+          if (busy) { text.push(t('sched.busy', { name: busy })); } else if (inTheWay(job.playlistId, job.channelId)) { text.push(t('sched.switch')); }
+          const cancel = { label: t('prog.unrecord'), run: function () { sched.remove(job.playlistId, job.channelId, job.start); } };
+          const cp: ConfirmParams = {
+            title: t('sched.soon'), paragraphs: text,
+            buttons: busy ? [{ label: t('rec.keep') }, { label: t('sched.prefer'), run: function () { sched.prefer(job); } }] : [{ label: t('common.close') }, cancel]
+          };
+          router.openOverlay('confirm', cp as unknown as Record<string, unknown>);
+        };
+        rec.drive.check().then(function (c) { show(c !== 'ready'); }, function () { show(true); });
+        return true;
+      },
+      takeOver: function (job) {
+        if (!inTheWay(job.playlistId, job.channelId)) { return false; }
+        return router.push('live-tv', { playlistId: job.playlistId, resume: { channelId: job.channelId } });
+      }
+    });
+    schedule = sched;
+    router.register(RECORDINGS_SCREEN, function (_p, nav) { return createRecordingsScreen({ doc: doc, t: t, recorder: rec, schedule: sched }, nav); });
     router.register(RECORDING_PLAYER, function (p, nav) {
       return createRecordingPlayer({
         doc: doc, t: t, lifecycle: ctx.lifecycle, setTimer: tm.setTimer, clearTimer: tm.clearTimer,
@@ -706,6 +746,8 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
       // AI-08: AI info in the TV guide and Live TV (Red key / "AI info"); off until set up.
       ai: ctx.ai,
       reminders: reminders,
+      schedule: schedule,
+      recorded: recorder ? recorded : null,
       recorder: recorder,
       recLink: recLink,
       // Stage 7E: the focused channel plays in the details column once the focus rested 0.7 s
@@ -909,6 +951,10 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
     // The start film holds the only decoder: the last channel waits for it.
     if (whenFree) { whenFree(resume.run); } else { resume.run(); }
   }
+  if (schedule) {
+    const sc: Scheduler = schedule;
+    if (whenFree) { whenFree(sc.run); } else { sc.run(); }
+  }
   // Reminders: when one is due and no dialog is open, "Starting now: <title> on <channel>" with
   // Watch (Live TV tunes the channel) and Close. Due reminders wait while another dialog is open.
   let reminderTimer: unknown = null;
@@ -949,6 +995,7 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
     registeredKeys: registeredKeys,
     stop: function () {
       if (reminderTimer !== null) { tm.clearTimer(reminderTimer); reminderTimer = null; }
+      if (schedule) { schedule.dispose(); }
       if (files && files.setWriteGate) { files.setWriteGate(null); }
       detachKeys();
       ctx.lifecycle.dispose();

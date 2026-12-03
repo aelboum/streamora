@@ -591,6 +591,8 @@ body.ss-playing #ss-root {
 }
 
 /* AI-08: AI info dialog (TV guide and Live TV). */
+.ss-dialog--programme .ss-buttons { flex-wrap: wrap; }
+
 .ss-dialog--aiinfo {
   width: 1100px;
 }
@@ -669,6 +671,10 @@ body.ss-playing #ss-root {
   text-overflow: ellipsis;
   font-size: 30px;
   color: {{color.text}};
+}
+
+.ss-recs__title.is-missed {
+  color: {{color.textMuted}};
 }
 
 .ss-recs__title.is-live {

@@ -183,6 +183,9 @@ export function createPlayerScreen(d: PlayerDeps, p: PlayerParams, _nav: Router)
   let hidden = false;
   /** Another screen lies over this one (a reminder opened live TV). */
   let covered = false;
+  function watching(on: boolean): void {
+    if (d.recLink && d.recLink.watching) { d.recLink.watching(p.playlistId, on ? channelAt(pos).id : ''); }
+  }
   function shown(): void { hidden = false; used = sessionHere(); ctl.restore(); }
   function sessionHere(): string { return d.recLink ? d.recLink.session(p.playlistId, channelAt(pos).id) : ''; }
   /** Another channel would break the recording: asks first. True = asked. */
@@ -212,6 +215,7 @@ export function createPlayerScreen(d: PlayerDeps, p: PlayerParams, _nav: Router)
     used = sessionHere();
     renderBanner();
     showBanner(true);
+    watching(true);
     ctl.select(channelAt(pos));
   }
 
@@ -225,6 +229,7 @@ export function createPlayerScreen(d: PlayerDeps, p: PlayerParams, _nav: Router)
     used = sessionHere();
     renderBanner();
     showBanner(true);
+    watching(true);
     ctl.selectNow(channelAt(pos));
   }
 
@@ -333,7 +338,7 @@ export function createPlayerScreen(d: PlayerDeps, p: PlayerParams, _nav: Router)
   let offRec: (() => void) | null = null;
   function paintRec(s: RecordState): void {
     const on = s.phase !== 'idle';
-    recBadge.textContent = on ? t('rec.badge') + ' ' + formatTime(s.seconds * 1000) + '  ' + s.channel : '';
+    recBadge.textContent = on ? t('rec.badge') + ' ' + formatTime(s.seconds * 1000) + '  ' + (s.until ? t('rec.until', { time: clock(s.until) }) + '  ' : '') + s.channel : '';
     recBadge.className = 'ss-recbadge' + (on ? '' : ' is-hidden');
     follow(s.phase === 'recording' && recPhase !== 'recording');
     if (s.phase === recPhase) { return; }
@@ -358,7 +363,7 @@ export function createPlayerScreen(d: PlayerDeps, p: PlayerParams, _nav: Router)
     if (c.adult) { showNumber(t('rec.adult'), true, REC_NOTE_MS); return; }
     if (c.streamRef.kind !== 'xtream') { showNumber(t('rec.end.no-stream'), true, REC_NOTE_MS); return; }
     const now = d.epg.nowNext(c).now;
-    recorder.start(p.playlistId, c, now ? now.title : '');
+    recorder.start(p.playlistId, c, now ? now.title : '', now ? { start: now.start } : undefined);
   }
 
   return {
@@ -382,6 +387,7 @@ export function createPlayerScreen(d: PlayerDeps, p: PlayerParams, _nav: Router)
       renderBanner();
       showBanner(true);
       used = sessionHere();
+      watching(true);
       ctl.selectNow(channelAt(pos));
     },
     // The router hides the previous screen after this one is mounted: the TV guide's video then stops
@@ -392,6 +398,7 @@ export function createPlayerScreen(d: PlayerDeps, p: PlayerParams, _nav: Router)
     },
     onHide: function () {
       covered = true;
+      watching(false);
       entry.cancel(); // a half-typed number must not tune behind the other screen
       ctl.stop();
     },

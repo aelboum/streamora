@@ -100,7 +100,7 @@ async function setup(opts = {}) {
   registerLiveScreens(router, {
     doc, t, playlists, epg, lists, lifecycle, engine: fe.engine, textInput, preferIme: !!opts.ime, touch: !!opts.touch, now: clockNow, ...timers, log,
     player: { bufferSec: 2, prepareTimeoutMs: 15000, zapDebounceMs: 40, retryDelaysMs: [50, 50, 50] },
-    preview: opts.preview ? { debounceMs: 60 } : null,
+    preview: opts.preview ? { debounceMs: opts.debounceMs || 60, quietMs: opts.quietMs } : null,
     parental: opts.parental || null,
     ai: opts.ai || null
   });
@@ -669,4 +669,21 @@ test('TV guide (2026-12-01 TV finding): OK on the programme on now opens the pla
   env.press('back'); // player → guide
   env.press('back'); // guide → Live TV (its preview ends with the test, as in the test above)
   assert.equal(env.router.stack().slice(-1)[0], 'live-tv');
+});
+
+test('preview: a single move opens without the scroll wait; held keys open only the channel the focus rests on', async () => {
+  const env = await setup({ preview: true, quietMs: 500, debounceMs: 900 });
+  await openLive(env);
+  await until(() => env.fe.loads().length === 1, 2000, 'preview');
+  await sleep(600);
+  env.press('down');
+  await until(() => env.fe.loads().length === 2, 700, 'no scroll wait after a rest (only the 120 ms of the details)');
+  env.press('down');
+  await sleep(250); // the details moved on; the preview waits, the last move was just now
+  env.press('down');
+  await sleep(250);
+  assert.equal(env.fe.loads().length, 2, 'scrolling waits');
+  await until(() => env.fe.loads().length === 3, 3000, 'the last one');
+  await sleep(1000);
+  assert.equal(env.fe.loads().length, 3, 'nothing in between');
 });

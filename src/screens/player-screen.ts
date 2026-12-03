@@ -5,6 +5,10 @@
 //   0–9      Stage 10: channel number (123 pad); tuned 2 s after the last digit or on OK; Back cancels
 //   Blue     Stage 10: previous channel (also PreviousChannel, should a remote send it)
 //   Play/Pause/PlayPause  pause or resume where the stream allows it
+//   Red, or ▶ in the channel list: record the channel to the USB drive; again (twice) stops
+//   While a channel is recorded: zapping goes on at once. On an account with one connection the
+//   recording lets go of the stream while another channel plays and goes on at the live edge after
+//   (2026-12-03); the badge shows it as paused.
 //   Info, ← → show the banner        Back  close the list / number, else stop and return to the list
 // The banner (number, logo, name, now/next, state) appears immediately on every zap; the stream
 // opens after the controller's debounce. Recently watched is recorded when the picture starts.
@@ -23,6 +27,8 @@ import { h } from '../utils/dom.ts';
 import { createVirtualList } from '../components/virtual-list.ts';
 import { createNumberEntry, createZapHistory, findById, findByNumber } from './live-controls.ts';
 import type { ZapHistory } from './live-controls.ts';
+import type { Recorder, RecordLink, RecordState } from '../services/recorder.ts';
+import { formatTime } from './vod-player-screen.ts';
 
 export interface PlayerDeps {
   doc: Document;
@@ -37,12 +43,17 @@ export interface PlayerDeps {
   history?: ZapHistory;
   /** Stage 10: a channel number is tuned this long after its last digit (ms). */
   numberEntryMs?: number;
+  /** Recording to a USB drive (absent where the platform has none). */
+  recorder?: Recorder | null;
+  recLink?: RecordLink | null;
 }
 
 const BANNER_MS = 5000;
 /** Stage 10: rows of the channel list over the video (virtualised: 22,000 channels cost 9 rows). */
 export const CHLIST_ROWS = 9;
 const NOTE_MS = 2000;
+/** Recording notes are longer; the second press that stops must come within this time. */
+const REC_NOTE_MS = 5000;
 
 export function createPlayerScreen(d: PlayerDeps, p: PlayerParams, _nav: Router): Screen & { controller(): LiveController } {
   const t = d.t;
@@ -132,12 +143,14 @@ export function createPlayerScreen(d: PlayerDeps, p: PlayerParams, _nav: Router)
   }
 
   function render(s: LiveState): void {
-    const txt = stateText(s);
+    // Only opening counts: a retry, an error or the picture ends the recording's switch.
+    if (s.phase !== 'loading' && s.phase !== 'tuning' && s.phase !== 'buffering') { switching = false; }
+    const txt = switching ? t('rec.starting') : stateText(s);
     bState.textContent = txt;
     status.textContent = s.phase === 'error' ? txt + ' ' + t('player.errorHint') : ((s.phase === 'loading' && !s.ready) || s.phase === 'tuning' || s.phase === 'buffering' || s.phase === 'retrying' ? txt : '');
     status.className = 'ss-player__status' + (s.phase === 'error' ? ' ss-player__status--error' : '') + (status.textContent ? '' : ' is-empty');
     if (s.phase !== 'playing') {
-      showBanner(false);
+      if (!switching) { showBanner(false); }
     } else {
       armHide();
     }
@@ -162,11 +175,41 @@ export function createPlayerScreen(d: PlayerDeps, p: PlayerParams, _nav: Router)
     }
   }
 
+  // ---------------------------------------------------------------- one connection, also recording
+  /** The recording's stream address the player was last tuned with ('' = the channel's own). */
+  let used = '';
+  /** The channel reopens because its recording starts: that is said instead of "loading". */
+  let switching = false;
+  let hidden = false;
+  /** Another screen lies over this one (a reminder opened live TV). */
+  let covered = false;
+  function shown(): void { hidden = false; used = sessionHere(); ctl.restore(); }
+  function sessionHere(): string { return d.recLink ? d.recLink.session(p.playlistId, channelAt(pos).id) : ''; }
+  /** Another channel would break the recording: asks first. True = asked. */
+  function askFirst(l: number[], i: number, run: () => void): boolean {
+    if (!d.recLink || !d.recLink.busy(p.playlistId, p.index.channels[l[i]].id)) { return false; }
+    d.recLink.ask(run);
+    return true;
+  }
+  /** The channel being watched is recorded (or its recording got a new session): play that stream. */
+  function follow(first: boolean): void {
+    const u = sessionHere();
+    const ph = ctl.state().phase;
+    if (!u || u === used || hidden || ph === 'paused' || ph === 'idle') { return; }
+    used = u;
+    switching = first;
+    ctl.retry();
+  }
+
   function zap(delta: number): void {
     if (list.length < 2) {
       return;
     }
-    pos = (pos + delta + list.length) % list.length;
+    const to = (pos + delta + list.length) % list.length;
+    if (askFirst(list, to, function () { tuneTo(list, to); })) { return; }
+    pos = to;
+    switching = false;
+    used = sessionHere();
     renderBanner();
     showBanner(true);
     ctl.select(channelAt(pos));
@@ -175,8 +218,11 @@ export function createPlayerScreen(d: PlayerDeps, p: PlayerParams, _nav: Router)
   // ---------------------------------------------------------------- Stage 10 controls
   /** Tunes position `i` of `l` at once (number entry, previous channel, the channel list). */
   function tuneTo(l: number[], i: number): void {
+    if (askFirst(l, i, function () { tuneTo(l, i); })) { return; }
     list = l;
     pos = i;
+    switching = false;
+    used = sessionHere();
     renderBanner();
     showBanner(true);
     ctl.selectNow(channelAt(pos));
@@ -185,12 +231,12 @@ export function createPlayerScreen(d: PlayerDeps, p: PlayerParams, _nav: Router)
   // The number box: the digits being typed, or a short note ("No channel 999").
   const numBox = h(d.doc, 'div', { className: 'ss-numentry is-hidden' });
   let noteTimer: unknown = null;
-  function showNumber(text: string, note: boolean): void {
+  function showNumber(text: string, note: boolean, ms?: number): void {
     if (noteTimer !== null) { d.clearTimer(noteTimer); noteTimer = null; }
     numBox.textContent = text;
     numBox.className = 'ss-numentry' + (text ? '' : ' is-hidden') + (note ? ' ss-numentry--note' : '');
     if (note && text) {
-      noteTimer = d.setTimer(function () { noteTimer = null; numBox.className = 'ss-numentry is-hidden'; }, NOTE_MS);
+      noteTimer = d.setTimer(function () { noteTimer = null; numBox.className = 'ss-numentry is-hidden'; }, ms || NOTE_MS);
     }
   }
   const entry = createNumberEntry({
@@ -237,7 +283,7 @@ export function createPlayerScreen(d: PlayerDeps, p: PlayerParams, _nav: Router)
     }
   });
   const chPanel = h(d.doc, 'div', { className: 'ss-chlist is-hidden' }, [chTitle, chList.element]);
-  function paintTitle(): void { chTitle.textContent = t('player.channels') + '  ' + (listFocus + 1) + ' / ' + list.length; }
+  function paintTitle(): void { chTitle.textContent = t('player.channels') + '  ' + (listFocus + 1) + ' / ' + list.length + (d.recorder ? '  ·  ' + t('rec.key') : ''); }
   function openList(): void {
     listOpen = true;
     listFocus = pos;
@@ -278,17 +324,55 @@ export function createPlayerScreen(d: PlayerDeps, p: PlayerParams, _nav: Router)
     }
   }
 
+  // ---------------------------------------------------------------- recording
+  const recorder = d.recorder || null;
+  const recBadge = h(d.doc, 'div', { className: 'ss-recbadge is-hidden' });
+  let recPhase = recorder ? recorder.state().phase : 'idle';
+  let stopAsked = 0;
+  let stopTimer: unknown = null;
+  let offRec: (() => void) | null = null;
+  function paintRec(s: RecordState): void {
+    const on = s.phase !== 'idle';
+    recBadge.textContent = on ? t('rec.badge') + ' ' + formatTime(s.seconds * 1000) + '  ' + s.channel : '';
+    recBadge.className = 'ss-recbadge' + (on ? '' : ' is-hidden');
+    follow(s.phase === 'recording' && recPhase !== 'recording');
+    if (s.phase === recPhase) { return; }
+    recPhase = s.phase;
+    if (s.phase === 'recording') { showNumber(t('rec.started', { name: s.channel }), true, REC_NOTE_MS); }
+    if (s.phase === 'idle' && s.end) { showNumber(t('rec.end.' + s.end), true, REC_NOTE_MS); }
+  }
+  function record(): void {
+    if (!recorder) { return; }
+    closeList();
+    const s = recorder.state();
+    if (s.phase !== 'idle') {
+      if (stopAsked) { stopAsked = 0; recorder.stop(); return; }
+      stopAsked = 1;
+      if (stopTimer !== null) { d.clearTimer(stopTimer); }
+      stopTimer = d.setTimer(function () { stopTimer = null; stopAsked = 0; }, REC_NOTE_MS);
+      showNumber(t('rec.again', { name: s.channel }), true, REC_NOTE_MS);
+      return;
+    }
+    const c = channelAt(pos);
+    // A recording is a plain file: the parental lock could not guard it.
+    if (c.adult) { showNumber(t('rec.adult'), true, REC_NOTE_MS); return; }
+    if (c.streamRef.kind !== 'xtream') { showNumber(t('rec.end.no-stream'), true, REC_NOTE_MS); return; }
+    const now = d.epg.nowNext(c).now;
+    recorder.start(p.playlistId, c, now ? now.title : '');
+  }
+
   return {
     mount: function (layer: HostLayer) {
       const root = layer.element as HTMLElement;
       root.className += ' ss-layer--video';
       setPlaying(true);
       banner.appendChild(h(d.doc, 'div', { className: 'ss-banner__row' }, [bNum, bLogo, h(d.doc, 'div', { className: 'ss-banner__text' }, [bName, bNow, bNext]), bState]));
-      root.appendChild(h(d.doc, 'div', { className: 'ss-player' }, [status, banner, chPanel, numBox]));
+      root.appendChild(h(d.doc, 'div', { className: 'ss-player' }, [status, banner, chPanel, numBox, recBadge]));
+      if (recorder) { paintRec(recorder.state()); offRec = recorder.onChange(paintRec); }
       offState = ctl.onChange(render);
       offLife = d.lifecycle.on(function (e) {
-        if (e === 'hidden') { ctl.suspend(); }
-        if (e === 'visible') { ctl.restore(); }
+        if (e === 'hidden') { hidden = true; ctl.suspend(); }
+        if (e === 'visible') { shown(); }
         // The network is back: a channel that failed for lack of it starts again by itself.
         if (e === 'online') {
           const st = ctl.state();
@@ -297,13 +381,22 @@ export function createPlayerScreen(d: PlayerDeps, p: PlayerParams, _nav: Router)
       });
       renderBanner();
       showBanner(true);
+      used = sessionHere();
       ctl.selectNow(channelAt(pos));
     },
     // The router hides the previous screen after this one is mounted: the TV guide's video then stops
     // and makes the page opaque again (sound but a black picture). Shown = transparent again.
-    onShow: function () { setPlaying(true); },
-    onHide: function () { ctl.stop(); },
+    onShow: function () {
+      setPlaying(true);
+      if (covered) { covered = false; tuneTo(list, pos); } // playback stopped when it was covered
+    },
+    onHide: function () {
+      covered = true;
+      entry.cancel(); // a half-typed number must not tune behind the other screen
+      ctl.stop();
+    },
     onKey: function (e: RemoteKeyEvent) {
+      if (hidden) { shown(); } // a key press proves that the app is visible
       // Stage 10: digits build a channel number (also while the list is open).
       if (e.key === 'digit' && typeof e.digit === 'number') { entry.digit(e.digit); return true; }
       if (entry.active()) {
@@ -311,6 +404,7 @@ export function createPlayerScreen(d: PlayerDeps, p: PlayerParams, _nav: Router)
         entry.cancel(); // any other key: the typed number is dropped, the key acts as usual
       }
       if (e.key === 'blue' || e.key === 'prevChannel') { previousChannel(); return true; }
+      if (recorder && !e.repeat && (e.key === 'red' || (listOpen && e.key === 'right'))) { record(); return true; }
       if (listOpen) { return listKey(e); }
       if (e.key === 'channelList') { openList(); return true; }
       switch (e.key) {
@@ -319,7 +413,9 @@ export function createPlayerScreen(d: PlayerDeps, p: PlayerParams, _nav: Router)
         case 'down':
         case 'chDown': zap(-1); return true;
         case 'ok':
-          if (ctl.state().phase === 'error') {
+          if (ctl.state().phase === 'idle') {
+            tuneTo(list, pos); // shown again, but a recording was kept
+          } else if (ctl.state().phase === 'error') {
             ctl.retry();
             showBanner(false);
           } else {
@@ -355,6 +451,8 @@ export function createPlayerScreen(d: PlayerDeps, p: PlayerParams, _nav: Router)
       entry.destroy();
       numMemo.list = null;
       numMemo.map = null;
+      if (stopTimer !== null) { d.clearTimer(stopTimer); }
+      if (offRec) { offRec(); }
       if (offState) { offState(); }
       if (offLife) { offLife(); }
       ctl.destroy();

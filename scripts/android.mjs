@@ -54,7 +54,7 @@ const dist = join(root, 'dist', 'release');
 const www = join(root, 'android', 'app', 'src', 'main', 'assets', 'www');
 rmSync(www, { recursive: true, force: true });
 mkdirSync(www, { recursive: true });
-for (const f of ['index.html', 'app.js', 'app.css']) {
+for (const f of ['index.html', 'app.js', 'app.css', 'splash.mp4', 'splash-logo.png']) {
   cpSync(join(dist, f), join(www, f));
 }
 cpSync(join(dist, 'fonts'), join(www, 'fonts'), { recursive: true });

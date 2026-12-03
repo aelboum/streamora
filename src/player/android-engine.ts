@@ -97,6 +97,7 @@ export function createAndroidEngine(host: AndroidPlayerHost): PlaybackEngine | n
       if (pending) { const r = pending; pending = null; r.reject('unknown'); }
       try { player.stop(); } catch (e) { /* not open */ }
       st = 'idle';
+      suspended = false;
       last = null;
     },
     state: function () { return st; },

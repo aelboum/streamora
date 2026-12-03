@@ -624,3 +624,60 @@ body.ss-playing #ss-root {
   font-size: 20px;
   line-height: 28px;
 }
+
+/* Recording to a USB drive. */
+.ss-recbadge {
+  position: absolute;
+  left: {{space.safeX}};
+  top: 30px;
+  padding: 8px 20px;
+  border-radius: 14px;
+  background: rgba(150, 16, 24, 0.88);
+  color: #fff;
+  font-size: 26px;
+}
+
+.ss-recbadge.is-hidden {
+  display: none;
+}
+
+.ss-recs__note {
+  min-height: 40px;
+  margin-bottom: 16px;
+  font-size: 28px;
+  color: {{color.textMuted}};
+}
+
+.ss-recs__row {
+  display: flex;
+  align-items: center;
+  height: 88px;
+  margin-bottom: 4px;
+  padding: 0 24px;
+  border-radius: 14px;
+}
+
+.ss-recs__row.is-focused {
+  background: {{color.accentFill}};
+  box-shadow: {{ring}};
+}
+
+.ss-recs__title {
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 30px;
+  color: {{color.text}};
+}
+
+.ss-recs__title.is-live {
+  color: #ff6b6b;
+}
+
+.ss-recs__sub {
+  margin-left: 24px;
+  white-space: nowrap;
+  font-size: 26px;
+  color: {{color.textMuted}};
+}

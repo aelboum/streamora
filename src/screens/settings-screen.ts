@@ -171,6 +171,9 @@ export function createSettingsScreen(d: SettingsDeps, nav: Router): Screen {
       id: 'about', label: t('set.aboutRow'), value: info.length ? info[0].value : '',
       act: nav.isRegistered('about') ? function () { nav.push('about'); } : null
     });
+    if (nav.isRegistered('recordings')) {
+      rows.push({ id: 'recordings', label: t('rec.title'), value: '', act: function () { nav.push('recordings'); } });
+    }
     if (nav.isRegistered('diagnostics')) {
       rows.push({ id: 'diagnostics', label: t('set.diagnostics'), value: '', act: function () { nav.push('diagnostics'); } });
     }

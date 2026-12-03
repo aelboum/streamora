@@ -5,6 +5,7 @@ import type { WebCryptoLike } from './common.ts';
 import { createTizenFileStore } from './tizen-file-store.ts';
 import { createTizenKeyStore } from './tizen-key-store.ts';
 import { createTizenUsbDrive } from './tizen-usb-drive.ts';
+import { createTizenRecordDrive } from './tizen-record-drive.ts';
 
 export function createTizenPlatform(win: PlatformWindow): Platform {
   const api = win.tizen as TizenApi;
@@ -12,6 +13,7 @@ export function createTizenPlatform(win: PlatformWindow): Platform {
   const keyStore = api.keymanager ? createTizenKeyStore(api.keymanager) : null;
   // AI-05: USB drive for translated subtitles (EliteStream/Subtitles/).
   const externalDrive = api.filesystem && api.filesystem.listStorages ? createTizenUsbDrive(api.filesystem) : null;
+  const recordDrive = api.filesystem && api.filesystem.listStorages ? createTizenRecordDrive(api.filesystem, function (fn, ms) { return setTimeout(fn, ms); }) : null;
   const crypto = createWebCrypto(win.crypto as unknown as WebCryptoLike);
   const localStore = win.localStorage ? createWebLocalStore(win.localStorage) : null;
   const xhr = createXhrFactory(win);
@@ -112,6 +114,17 @@ export function createTizenPlatform(win: PlatformWindow): Platform {
     localStore: localStore,
     fileStore: fileStore,
     externalDrive: externalDrive,
+    recordDrive: recordDrive,
+    packageUri: function (name) {
+      return new Promise<string>(function (resolve, reject) {
+        const fs = api.filesystem;
+        if (!fs) { reject(new Error('no filesystem')); return; }
+        fs.resolve('wgt-package/' + name, function (f) {
+          const u = f.toURI ? f.toURI() : '';
+          if (u) { resolve(u); } else { reject(new Error('no address')); }
+        }, function (e) { reject(new Error(String(e && e.name))); }, 'r');
+      });
+    },
     keyStore: keyStore,
     crypto: crypto,
     xhrFactory: xhr

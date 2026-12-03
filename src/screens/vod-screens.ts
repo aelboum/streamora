@@ -50,6 +50,7 @@ export interface VodScreenDeps {
   clearTimer: (h: unknown) => void;
   log: Logger;
   prepareTimeoutMs: number;
+  mayPlay?: VodPlayerDeps['mayPlay'];
   /** Stage 7E: reads a movie's track table (media-probe.ts); absent = engine track info only. */
   probe?: (src: PlaybackSource) => Promise<ProbeResult | null>;
   /** build 2: file fingerprint for exact online subtitle matches (absent = none). */
@@ -83,6 +84,7 @@ export function registerVodScreens(router: Router, d: VodScreenDeps): void {
       subtitleLog: function (s) { d.log.child('subs').info('subs: search', s); },
       subtitleChoices: d.subtitleChoices,
       subtitleCache: d.subtitleCache,
+      mayPlay: d.mayPlay,
       subtitleTranslate: d.subtitleTranslate,
       createController: function (playlistId) {
         // Playback has priority: a running movie/series list update is stopped (previous list kept).

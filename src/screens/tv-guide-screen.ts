@@ -160,6 +160,7 @@ export function createTvGuideScreen(d: TvGuideDeps, p: PlayerParams, nav: Router
           h(d.doc, 'div', { className: 'ss-guide__ptitle', text: pr.title }),
           h(d.doc, 'div', { className: 'ss-guide__ptime', text: clock(pr.start) + ' – ' + clock(pr.end) })
         ]);
+        if (marked[c.id + '@' + pr.start]) { cell.appendChild(h(d.doc, 'div', { className: 'ss-guide__bell' })); }
         cell.style.left = Math.round(x0) + 'px';
         cell.style.width = Math.max(4, Math.round(x1 - x0) - 6) + 'px';
         track.appendChild(cell);

@@ -49,8 +49,11 @@ export interface LiveScreenDeps {
   log: Logger;
   player: { bufferSec: number; prepareTimeoutMs: number; prepareStallMs: number; zapDebounceMs: number; retryDelaysMs: number[]; numberEntryMs?: number; zapQuietMs?: number };
   parental?: Parental | null;
-  /** Stage 7E: miniature live preview in Live TV (needs an engine); tune delay after the focus rests. */
-  preview?: { debounceMs: number } | null;
+  /**
+   * Stage 7E: miniature live preview in Live TV (needs an engine). A single move opens at once when the
+   * focus rested for quietMs; while scrolling it waits debounceMs after the last move.
+   */
+  preview?: { debounceMs: number; quietMs?: number } | null;
   /** Stage 14: category order / hidden categories, and the memory floor for the manager. */
   catPrefs?: CategoryPrefsStore | null;
   /** Channels that deliver too slowly open with a larger buffer. */
@@ -63,9 +66,14 @@ export interface LiveScreenDeps {
   ai?: AiInfoAi | null;
   /** TV guide "Remind me" (absent = no reminders). */
   reminders?: ReminderStore | null;
+  /** Recording to a USB drive (absent where the platform has none). */
+  recorder?: Recorder | null;
+  recLink?: RecordLink | null;
 }
 
 import type { SlowChannelStore } from '../content/slow-channels.ts';
+import type { Recorder, RecordLink } from '../services/recorder.ts';
+import type { Channel, PlaybackSource } from '../models/content.ts';
 import type { LivePlaceStore } from '../content/live-place.ts';
 import type { Parental } from '../services/parental.ts';
 import type { OpenLiveText } from './live-keyboard-overlay.ts';
@@ -87,6 +95,16 @@ export function registerLiveScreens(router: Router, d: LiveScreenDeps): void {
     const c = d.slow.of(playlistId);
     return watch ? { sec: SLOW_BUFFER_SEC, has: c.has, mark: c.mark, clear: c.clear } : { sec: SLOW_BUFFER_SEC, has: c.has };
   }
+  /** The channel's stream; a channel being recorded plays from the recording's own session. */
+  function sourceOf(playlistId: string, ch: Channel): Promise<PlaybackSource | null> {
+    return d.playlists.resolvePlayback(playlistId, ch).then(function (src): PlaybackSource | null {
+      const u = src && d.recLink ? d.recLink.session(playlistId, ch.id) : '';
+      return src && u ? { url: u, type: 'hls', live: true, userAgent: src.userAgent, referrer: src.referrer } : src;
+    });
+  }
+  function blockedOf(playlistId: string): (ch: Channel) => boolean {
+    return function (ch) { return !!d.recLink && d.recLink.busy(playlistId, ch.id); };
+  }
   const openText = textOpener(d.preferIme);
   router.register('live-tv', function (p, nav) {
     const lp = p as unknown as LiveTvParams;
@@ -98,15 +116,15 @@ export function registerLiveScreens(router: Router, d: LiveScreenDeps): void {
       catPrefs: d.catPrefs, place: d.place, memoryMB: d.memoryMB, minFreeMB: d.minFreeMB,
       preview: engine && pv ? function () {
         return createLivePreview({
-          doc: d.doc, t: d.t, engine: engine, lifecycle: d.lifecycle,
+          doc: d.doc, t: d.t, engine: engine, lifecycle: d.lifecycle, blocked: blockedOf(lp.playlistId),
           createController: function () {
             // Same rules as the full-screen player, but no reconnect loop while browsing.
             return createLiveController({
               engine: engine,
-              resolve: function (ch) { return d.playlists.resolvePlayback(lp.playlistId, ch); },
+              resolve: function (ch) { return sourceOf(lp.playlistId, ch); },
               setTimer: d.setTimer, clearTimer: d.clearTimer, now: d.now,
               bufferSec: d.player.bufferSec, prepareTimeoutMs: d.player.prepareTimeoutMs, prepareStallMs: d.player.prepareStallMs,
-              zapDebounceMs: pv.debounceMs, retryDelaysMs: [], slow: slowOf(lp.playlistId, false), log: d.log.child('preview')
+              zapDebounceMs: pv.debounceMs, zapQuietMs: pv.quietMs, retryDelaysMs: [], slow: slowOf(lp.playlistId, false), log: d.log.child('preview')
             });
           }
         });
@@ -118,11 +136,11 @@ export function registerLiveScreens(router: Router, d: LiveScreenDeps): void {
   router.register('player', function (p, nav) {
     return createPlayerScreen({
       doc: d.doc, t: d.t, epg: d.epg, lifecycle: d.lifecycle, setTimer: d.setTimer, clearTimer: d.clearTimer,
-      history: zapHistory, numberEntryMs: d.player.numberEntryMs,
+      history: zapHistory, numberEntryMs: d.player.numberEntryMs, recorder: d.recorder, recLink: d.recLink,
       createController: function (playlistId) {
         return createLiveController({
           engine: d.engine,
-          resolve: function (ch) { return d.playlists.resolvePlayback(playlistId, ch); },
+          resolve: function (ch) { return sourceOf(playlistId, ch); },
           setTimer: d.setTimer, clearTimer: d.clearTimer, now: d.now,
           bufferSec: d.player.bufferSec, prepareTimeoutMs: d.player.prepareTimeoutMs, prepareStallMs: d.player.prepareStallMs, zapDebounceMs: d.player.zapDebounceMs,
           zapQuietMs: d.player.zapQuietMs, retryDelaysMs: d.player.retryDelaysMs, slow: slowOf(playlistId, true), log: d.log.child('player'),
@@ -140,11 +158,11 @@ export function registerLiveScreens(router: Router, d: LiveScreenDeps): void {
       // 2026-11-30: the channel keeps playing full screen behind the (semi-transparent) guide.
       video: engine && pv ? function () {
         return createLivePreview({
-          doc: d.doc, t: d.t, engine: engine, lifecycle: d.lifecycle, fullScreen: true,
+          doc: d.doc, t: d.t, engine: engine, lifecycle: d.lifecycle, fullScreen: true, blocked: blockedOf(gp.playlistId),
           createController: function () {
             return createLiveController({
               engine: engine,
-              resolve: function (ch) { return d.playlists.resolvePlayback(gp.playlistId, ch); },
+              resolve: function (ch) { return sourceOf(gp.playlistId, ch); },
               setTimer: d.setTimer, clearTimer: d.clearTimer, now: d.now,
               bufferSec: d.player.bufferSec, prepareTimeoutMs: d.player.prepareTimeoutMs, prepareStallMs: d.player.prepareStallMs,
               zapDebounceMs: 0, retryDelaysMs: [], slow: slowOf(gp.playlistId, false), log: d.log.child('guide-video')

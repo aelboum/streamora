@@ -107,9 +107,12 @@ test('Guide OK: upcoming → details with Remind me (toggles, marks the cell), W
   assert.match(g.dialog().textContent, /Reminder set\. A message appears when it starts, while EliteStream is open\./);
   assert.equal(rem.has('p1', 'a', at(20, 30)), true);
   assert.match(g.cell('Weather').className, /is-reminded/, 'the cell is marked');
+  assert.equal(g.cell('Weather').findAll('ss-guide__bell').length, 1, 'with a bell');
+  assert.equal(g.cell('Evening News').findAll('ss-guide__bell').length, 0);
   g.key('ok');
   assert.equal(rem.has('p1', 'a', at(20, 30)), false, 'Cancel reminder removes it');
   assert.doesNotMatch(g.cell('Weather').className, /is-reminded/);
+  assert.equal(g.cell('Weather').findAll('ss-guide__bell').length, 0);
   g.key('right');
   g.key('ok');
   assert.deepEqual(g.pushed.map((x) => x.name), ['player'], 'Watch channel plays what is on now');

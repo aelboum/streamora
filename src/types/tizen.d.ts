@@ -42,6 +42,8 @@ interface TizenFileStream {
   read(charCount: number): string;
   /** [V] probe 2 */
   write(text: string): void;
+  /** [M] recording probes */
+  writeBase64?(base64: string): void;
   /** [V] probe 2 */
   close(): void;
 }
@@ -65,6 +67,10 @@ interface TizenFile {
   listFiles(onSuccess: (files: TizenFile[]) => void, onError?: (e: TizenError) => void): void;
   /** [V] AI-05 USB probe: creates nested directories in one call; throws IOError when it exists. */
   createDirectory?(dirPath: string): TizenFile;
+  /** [M] recording probes */
+  fileSize?: number;
+  /** [M] recording probes: playable by AVPlay. */
+  toURI?(): string;
 }
 
 /** [V] AI-05 USB probe: label e.g. 'removable_sda1', type 'EXTERNAL', state 'MOUNTED' / 'REMOVED'. */

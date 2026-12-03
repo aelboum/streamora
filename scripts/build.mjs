@@ -112,6 +112,7 @@ export async function build(mode, env, platform) {
   // 5. Static files and config
   cpSync(join(root, 'src', 'index.html'), join(out, 'index.html'));
   cpSync(join(root, 'tizen', 'icon.png'), join(out, 'icon.png'));
+  for (const f of ['splash.mp4', 'splash-logo.png']) cpSync(join(root, 'src', 'media', f), join(out, f));
   // Bundled fonts (WOFF2 + licence files), referenced by app.css as fonts/<file>.
   cpSync(join(root, 'src', 'fonts'), join(out, 'fonts'), { recursive: true });
   if (target === 'all' || target === 'tizen') {

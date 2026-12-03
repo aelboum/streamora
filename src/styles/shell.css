@@ -1018,8 +1018,11 @@
   color: {{color.textTertiary}};
 }
 
-/* Reminder set (top bar in the accent colour) and catch-up available (dotted bottom line). */
+/* Reminder set (bell and top bar in the accent colour) and catch-up available (dotted bottom line). */
 .ss-guide__cell.is-reminded { box-shadow: inset 0 4px 0 {{color.accent}}; }
+.ss-guide__cell.is-reminded { padding-right: 52px; }
+.ss-guide__bell { position: absolute; top: 10px; right: 10px; width: 34px; height: 34px; background: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23FFC857' d='M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 0 2 2zm6-6v-5c0-3.1-1.6-5.6-4.5-6.3V4a1.5 1.5 0 0 0-3 0v.7C7.6 5.4 6 7.9 6 11v5l-2 2v1h16v-1z'/%3E%3C/svg%3E") no-repeat center; background-size: 34px 34px; }
+.ss-guide__cell.is-focused .ss-guide__bell { background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23B25E00' d='M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 0 2 2zm6-6v-5c0-3.1-1.6-5.6-4.5-6.3V4a1.5 1.5 0 0 0-3 0v.7C7.6 5.4 6 7.9 6 11v5l-2 2v1h16v-1z'/%3E%3C/svg%3E"); }
 .ss-guide__cell.is-catchup { border-bottom: 3px dotted {{color.accent}}; }
 
 /* Age rating badge (Kijkwijzer: AL, 6, 9, 12, 14, 16, 18), after a programme's time or title. */

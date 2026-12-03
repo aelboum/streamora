@@ -43,7 +43,16 @@ Based on `main` `5b63400` (PRs #7–#10 since `v0.3.5`) plus the version change.
 
 ## 4. Installation
 
-Not installed yet as 0.3.6.
+- `npm run tv:install -- release`: an upgrade, "Tizen application is successfully installed"; no uninstall and no data clearing.
+- The TV reports app_title EliteStream, app_version 0.3.6, installed 2026-12-03 15:34:04 (`vd_applist`); the app was launched.
+
+Checks of this installation by the owner:
+
+| # | Check | Result |
+|---|---|---|
+| P1 | The playlist is still present; live TV plays; About shows 0.3.6 | open |
+| P2 | The splash film plays and fades to Home; a channel opens right after it | open |
+| P3 | A short recording starts, stops and plays back | open |
 
 ## 5. Known limits
 

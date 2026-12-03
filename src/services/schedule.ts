@@ -159,7 +159,7 @@ export function createScheduler(d: ScheduleDeps): Scheduler {
     begun = false;
     finishing = false;
     got[key] = (got[key] || 0) + s.seconds;
-    if (done) {
+    if (done || s.end === 'done') {
       conclude(job, why[key] || 'connection');
     } else if (s.end === 'stopped') {
       without(key); // the viewer stopped it

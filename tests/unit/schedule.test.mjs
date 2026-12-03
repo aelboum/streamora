@@ -194,3 +194,13 @@ test('schedule: the recorder ending the programme by itself counts as done', () 
   e.r.set({ seconds: 1750, bytes: 4 }); e.r.set({ phase: 'idle', end: 'done' });
   assert.deepEqual(e.states(), []);
 });
+
+test('schedule: started late and ended by the recorder: the list keeps why it is partial', () => {
+  const e = setup();
+  e.add('1', 'A', 10, 40);
+  e.to(25); e.s.run();
+  assert.deepEqual(e.r.calls, ['start 1 s1 A']);
+  e.r.set({ seconds: 900, bytes: 4 });
+  e.r.set({ phase: 'idle', end: 'done' });
+  assert.deepEqual(e.states(), [['A', 'partial', 'closed']]);
+});

@@ -716,6 +716,8 @@ export const DE: Record<string, string> = {
   "vod.aiSaved": "KI-Übersetzung auf dem USB-Stick gespeichert · Stick sicher entfernen (Quelle › USB)",
   "vod.aiReused": "KI-Übersetzung vom USB-Stick geladen (keine KI-Anfrage)",
   "vod.aiFrom": "KI-übersetzt aus dem {l}",
+  "vod.ownTranslate": "Gesamten Untertitel mit EliteStream ins {l} übersetzen (Beta)",
+  "vod.ownFrom": "EliteStream-Übersetzung aus {l}",
   "vod.aiExtracting": "Untertitel wird aus dem Film gelesen… {d} / {n}",
   "vod.aiUnusable": "Dieser Untertitel kann nicht aus dem Film gelesen werden",
   "vod.aiSearching": "Untertitel zum Übersetzen wird gesucht…",

@@ -13,11 +13,13 @@
 //   POST /v1/s/<sid>          phone: body = envelope {v:1, epk, n, c} (≤ 2048 bytes), once per session
 //   POST /v1/s/<sid>/cancel   TV cancel
 //   GET  /v1/cast?name=<p>    actor search (works of a person, from Wikidata; see below)
+//   POST /v1/translate        subtitle lines to the owner's model server (translate.js; off unless set up)
 //   GET  /v1/subs/search, /v1/subs/download   OpenSubtitles for the TV (S3, see subs.js)
 // Everything else is served from ./public (the phone page) by the static-assets binding.
 import { subsRoute, SubsGate } from './subs.js';
+import { translateRoute, TranslateGate } from './translate.js';
 
-export { SubsGate };
+export { SubsGate, TranslateGate };
 
 export const TTL_MS = 5 * 60000;
 /** The session record is removed this long after it was opened (alarm). */
@@ -129,6 +131,9 @@ export default {
     if (url.pathname === '/v1/cast') {
       const cache = typeof caches !== 'undefined' && caches.default ? caches.default : null;
       return cast(request, url, (env && env.CAST_FETCH) || fetch, cache);
+    }
+    if (url.pathname === '/v1/translate') {
+      return translateRoute(request, env);
     }
     if (url.pathname.indexOf('/v1/subs/') === 0) {
       return subsRoute(request, url, env);

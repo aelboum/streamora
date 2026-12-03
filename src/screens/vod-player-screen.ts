@@ -43,7 +43,8 @@ import { createEmbeddedTranslation } from '../subtitles/embedded-translate.ts';
 import type { AiTextRequest, AiTextResult } from '../ai/types.ts';
 import type { Cue, SubtitleCandidate } from '../subtitles/types.ts';
 import type { TranslationJob, TranslationStore } from '../subtitles/ai-translate.ts';
-import { AI_LANGUAGES, AI_NOTE_KEY, AI_OTHER_KEY, AI_TO_PREFIX, TRANSLATE_KEY, createTranslationJob, sourceHash } from '../subtitles/ai-translate.ts';
+import type { OwnTranslator } from '../subtitles/own-translate.ts';
+import { AI_LANGUAGES, AI_NOTE_KEY, AI_OTHER_KEY, AI_TO_PREFIX, OWN_KEY, TRANSLATE_KEY, createTranslationJob, hashHex, sourceHash } from '../subtitles/ai-translate.ts';
 import { buildTrack } from '../subtitles/scheduler.ts';
 import type { SheetAction } from './track-sheet.ts';
 import { iso639_1, languageName, normLangLoose, uiLanguage } from '../i18n/languages.ts';
@@ -83,6 +84,8 @@ export interface VodPlayerDeps {
 export interface SubtitleTranslateDeps {
   run(req: AiTextRequest, model: string): Promise<AiTextResult>;
   store: TranslationStore;
+  /** The extra (own) translator; absent or null: no extra row. */
+  own?: OwnTranslator | null;
   enabled(): boolean;
   log?: (msg: string, data?: Record<string, unknown>) => void;
   /** Section 8: byte ranges of the playing file (to read an embedded subtitle); null / absent = not possible. */
@@ -293,6 +296,8 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, nav:
   let aiLastTry = false;
   let aiLastFailed = false;
   let aiJob: TranslationJob | null = null;
+  /** The translator of the current job: the AI layer or the own one. */
+  let aiEngine: 'ai' | 'own' = 'ai';
   let aiFor = '';
   /** Key of the translated subtitle added to the menu (its rows stay while it is on). */
   let aiShownKey = '';
@@ -398,13 +403,41 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, nav:
       if (!autoPossible() && aiAuto === 'idle') { return []; }
       return aiAutoRows(t, to, aiAuto === 'searching' || aiAuto === 'translate' ? 'searching' : aiAuto === 'nothing' ? 'nothing' : 'idle');
     }
-    return aiRows(t, to, aiJob && aiFor === src.key ? aiJob.state() : null, nowFn());
+    const state = aiJob && aiFor === src.key ? aiJob.state() : null;
+    const rows = aiRows(t, to, state, nowFn());
+    if (!ownOk(src, to)) { return rows; }
+    const other = !state || state.phase === 'idle' || state.phase === 'paused' || state.phase === 'failed' || state.phase === 'done';
+    const ownRow: SheetAction = { key: OWN_KEY, label: t('vod.ownTranslate', { l: languageName(to, uiLanguage(t), true) || to }), language: '' };
+    if (state && aiEngine === 'own') {
+      for (let i = 0; i < rows.length; i++) { if (rows[i].key === TRANSLATE_KEY) { rows[i] = { key: OWN_KEY, label: rows[i].label, language: '' }; } }
+      return other ? rows.concat(aiRows(t, to, null, nowFn())) : rows;
+    }
+    return other ? rows.concat([ownRow]) : rows;
+  }
+  /** The own translator can work on this source. */
+  function ownOk(src: AiSource, to: string): boolean {
+    const x = d.subtitleTranslate;
+    const from = src.kind === 'online' ? lang2(src.on.c.language) : src.kind === 'embedded' ? lang2(src.track.language) : '';
+    return !!(x && x.own && from && x.own.supports(from, to));
+  }
+  /** A translator's row was pressed: a job of the other one stops (its finished lines stay on the drive). */
+  function aiPick(engine: 'ai' | 'own'): void {
+    if (engine !== aiEngine) { aiUse(engine); }
+    aiPress();
+  }
+  function aiUse(engine: 'ai' | 'own'): void {
+    if (engine === aiEngine) { return; }
+    if (aiJob) { aiJob.cancel(); }
+    aiJob = null;
+    aiFor = '';
+    aiAsk = false;
+    aiEngine = engine;
   }
   /** No USB drive: the translate row first asks (the translation would not be kept); a second OK starts it. */
   function aiList(): SheetAction[] {
     const rows = aiListBase();
     if (!aiAsk) { return rows.concat(aiOthers()); }
-    for (let i = 0; i < rows.length; i++) { if (rows[i].key === TRANSLATE_KEY) { rows[i] = { key: TRANSLATE_KEY, label: t('vod.aiNoUsbAsk'), language: '' }; } }
+    for (let i = 0; i < rows.length; i++) { if (rows[i].key === (aiEngine === 'own' ? OWN_KEY : TRANSLATE_KEY)) { rows[i] = { key: rows[i].key, label: t('vod.aiNoUsbAsk'), language: '' }; } }
     return rows.concat(aiOthers());
   }
   /** B: the other languages the subtitle can be translated into. */
@@ -418,6 +451,7 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, nav:
     return aiOtherRows(t, langs, aiOpen);
   }
   function aiPickLanguage(l: string): void {
+    aiUse('ai');
     aiTo = l;
     aiOpen = false;
     aiAsk = false;
@@ -459,6 +493,7 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, nav:
     aiFor = '';
     aiSrcs = [];
     aiMade = {};
+    aiEngine = 'ai';
     aiOpen = false;
     aiLastTry = false;
     aiLastFailed = false;
@@ -472,6 +507,8 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, nav:
     if (!x || !src) { return; }
     if (src.kind === 'auto') { aiAutoStart(); return; }
     const to = aiTarget();
+    if (aiEngine === 'own' && !ownOk(src, to)) { aiUse('ai'); return; }
+    const own = aiEngine === 'own' && x.own ? x.own : undefined;
     if (!aiJob || aiFor !== src.key) {
       if (aiJob) { aiJob.cancel(); }
       const key = src.key;
@@ -481,13 +518,13 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, nav:
         if (subtitles.active(ctl.tracks()).key !== on.key) { subtitles.select(on.key, ctl.tracks()); textApplied = true; }
         const from = lang2(on.c.language) || on.c.language;
         aiJob = createTranslationJob({
-          cues: on.cues, hash: sourceHash(on.cues), from: from, to: to, run: x.run, store: x.store, name: p.title,
+          cues: on.cues, hash: own ? hashHex('own|' + sourceHash(on.cues)) : sourceHash(on.cues), from: from, to: to, own: own, run: x.run, store: x.store, name: p.title,
           now: nowFn, setTimer: d.setTimer, clearTimer: d.clearTimer, log: x.log,
           onChange: function () { refreshSheet(); },
           onDone: function (texts) {
             const cues: Cue[] = [];
             for (let i = 0; i < on.cues.length; i++) { cues.push({ startMs: on.cues[i].startMs, endMs: on.cues[i].endMs, text: texts[i] }); }
-            if (aiFor === key) { aiShow(on.key, from, to, cues, on.c.forced, on.c.hearingImpaired); }
+            if (aiFor === key) { aiShow(on.key, from, to, cues, on.c.forced, on.c.hearingImpaired, !!own); }
           }
         });
       } else if (src.kind === 'embedded') {
@@ -498,9 +535,9 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, nav:
         if (subtitles.active(ctl.tracks()).key !== embeddedKey(tr.id)) { subtitles.select(embeddedKey(tr.id), ctl.tracks()); textApplied = true; }
         aiJob = createEmbeddedTranslation({
           read: read, ordinal: src.ordinal, count: src.count, language: tr.language, title: choiceKey(), name: p.title, to: to,
-          run: x.run, store: x.store, now: nowFn, setTimer: d.setTimer, clearTimer: d.clearTimer, log: x.log,
+          own: own, run: x.run, store: x.store, now: nowFn, setTimer: d.setTimer, clearTimer: d.clearTimer, log: x.log,
           onChange: function () { refreshSheet(); },
-          onDone: function (cues, from) { if (aiFor === key) { aiShow(embeddedKey(tr.id), from, to, cues, !!tr.forced, !!tr.sdh); } }
+          onDone: function (cues, from) { if (aiFor === key) { aiShow(embeddedKey(tr.id), from, to, cues, !!tr.forced, !!tr.sdh, !!own); } }
         });
       } else {
         aiFor = '';
@@ -510,13 +547,13 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, nav:
     aiJob.start();
   }
   /** The validated translation as its own subtitle, same times as the source; switched on. */
-  function aiShow(base: string, from: string, to: string, cues: Cue[], forced: boolean, hi: boolean): void {
+  function aiShow(base: string, from: string, to: string, cues: Cue[], forced: boolean, hi: boolean, own: boolean): void {
     if (!alive) { return; }
-    const key = 'ext:ai:' + to + ':' + base;
+    const key = (own ? 'ext:own:' : 'ext:ai:') + to + ':' + base;
     const timing = base.indexOf('ext:') === 0 ? subtitles.externalTiming() : null;
     subtitles.addExternal({
-      key: key, provider: 'AI', language: to, format: 'srt', forced: forced, hearingImpaired: hi,
-      name: t('vod.aiFrom', { l: languageName(from, uiLanguage(t), true) || from }), track: buildTrack(cues), timing: timing || undefined
+      key: key, provider: own ? 'EliteStream' : 'AI', language: to, format: 'srt', forced: forced, hearingImpaired: hi,
+      name: t(own ? 'vod.ownFrom' : 'vod.aiFrom', { l: languageName(from, uiLanguage(t), true) || from }), track: buildTrack(cues), timing: timing || undefined
     });
     aiMade[key] = { base: base, to: to };
     subtitles.select(key, ctl.tracks());
@@ -982,9 +1019,9 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, nav:
         } else if (r && r.key.indexOf(LOOK_PREFIX) === 0) {
           lookStep(r.key);
           refreshSheet();
-        } else if (r && (r.key === TRANSLATE_KEY || r.key === AI_NOTE_KEY)) {
+        } else if (r && (r.key === TRANSLATE_KEY || r.key === OWN_KEY || r.key === AI_NOTE_KEY)) {
           // AI-05: the viewer starts (or resumes) the translation; the note row does nothing.
-          if (r.key === TRANSLATE_KEY) { aiPress(); }
+          if (r.key === TRANSLATE_KEY) { aiPick('ai'); } else if (r.key === OWN_KEY) { aiPick('own'); }
           refreshSheet();
         } else if (r && r.key === AI_OTHER_KEY) {
           aiOpen = !aiOpen;

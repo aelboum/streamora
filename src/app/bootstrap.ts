@@ -94,7 +94,8 @@ import { probeSource, xhrRangeFetch } from '../player/media-probe.ts';
 import { createOpenSubtitlesProvider, installId } from '../subtitles/opensubtitles.ts';
 import { fingerprintSource } from '../subtitles/moviehash.ts';
 import { createChoiceStore } from '../subtitles/memory.ts';
-import { AI_PAIRING_URL } from '../ai/ai-config.ts';
+import { AI_PAIRING_URL, OWN_TRANSLATE } from '../ai/ai-config.ts';
+import { createOwnTranslator } from '../subtitles/own-translate.ts';
 import { createHomeScreen } from '../screens/home-screen.ts';
 import { createSearchScreen } from '../screens/search-screen.ts';
 import { createSettingsScreen } from '../screens/settings-screen.ts';
@@ -744,6 +745,7 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
       subtitleTranslate: {
         run: function (req, model) { return ctx.ai.manager.runTask('subtitle.translate', req, { model: model || undefined, noRetry: true }); },
         store: createTranslationStore(ctx.platform.externalDrive || null),
+        own: OWN_TRANSLATE && ctx.ai.pairing ? createOwnTranslator({ http: ctx.ai.pairing.http, base: ctx.ai.pairing.baseUrl, installId: function () { return installId(ctx.kv); }, now: now }) : null,
         enabled: function () { return ctx.ai.settings.get().enabled; },
         // Section 8: byte ranges of the playing VOD file (MKV / MP4), to read an embedded subtitle.
         readRange: function (src) {

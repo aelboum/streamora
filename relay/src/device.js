@@ -78,6 +78,9 @@ export async function deviceRoute(request, url, env, o) {
   return stub.fetch('https://device.internal/' + op, { method: 'POST', body: text });
 }
 
+/** When the oldest item expires (items are in order of arrival); without items the device itself is looked at now and then. */
+function nextAlarm(items, now) { return items.length ? Math.max(now, items[0].at + ITEM_TTL_MS) : now + 30 * DAY; }
+
 /** State: d = { pk, th, seen }, i = [{ id, at, env }]. */
 export function createDeviceBox(json) {
   return class DeviceBox {
@@ -96,9 +99,11 @@ export function createDeviceBox(json) {
         if (!d || now - d.seen > DAY) {
           d = { pk: b.pk, th: th, seen: now };
           await st.put('d', d);
-          await st.setAlarm(now + ITEM_TTL_MS);
+          await st.setAlarm(nextAlarm((await st.get('i')) || [], now));
         }
-        const items = ((await st.get('i')) || []).filter((x) => now - x.at < ITEM_TTL_MS);
+        const all = (await st.get('i')) || [];
+        const items = all.filter((x) => now - x.at < ITEM_TTL_MS);
+        if (items.length !== all.length) { await st.put('i', items); }
         return json(200, { items: items.map((x) => ({ id: x.id, env: x.env })) });
       }
       if (!d) { return json(404, { error: 'not-found' }); }
@@ -118,6 +123,7 @@ export function createDeviceBox(json) {
         const e = b.env;
         items.push({ id: crypto.randomUUID(), at: now, env: { v: 1, epk: e.epk, n: e.n, c: e.c } });
         await st.put('i', items);
+        await st.setAlarm(nextAlarm(items, now));
         return json(200, { ok: true });
       }
       return json(404, { error: 'not-found' });
@@ -131,7 +137,7 @@ export function createDeviceBox(json) {
       const items = (await st.get('i')) || [];
       const left = items.filter((x) => now - x.at < ITEM_TTL_MS);
       if (left.length !== items.length) { await st.put('i', left); }
-      await st.setAlarm(now + (left.length ? DAY : 30 * DAY));
+      await st.setAlarm(nextAlarm(left, now));
     }
   };
 }

@@ -243,3 +243,39 @@ test('app: a sent playlist is offered after the start; Add saves it, Later asks 
     app.stop();
   }
 });
+
+test('relay: a poll deletes expired playlists', async () => {
+  const pk = b64url(deviceFromSecret(new Uint8Array(32).fill(9)).publicKey);
+  const token = b64url(new Uint8Array(32).fill(3));
+  const storage = memoryStorage();
+  const box = new DeviceBox({ storage });
+  const poll = async () => (await box.fetch(new Request('https://device.internal/poll', { method: 'POST', body: JSON.stringify({ pk, token }) }))).json();
+  await poll();
+  const env = { v: 1, epk: 'e', n: 'n', c: 'c' };
+  await storage.put('i', [{ id: 'old', at: Date.now() - ITEM_TTL_MS - 1, env }, { id: 'new', at: Date.now(), env }]);
+  assert.deepEqual((await poll()).items.map((x) => x.id), ['new']);
+  assert.deepEqual((await storage.get('i')).map((x) => x.id), ['new']);
+});
+
+test('relay: the clean-up runs when the oldest playlist expires, also when the TV stays off', async () => {
+  const pk = b64url(deviceFromSecret(new Uint8Array(32).fill(9)).publicKey);
+  const token = b64url(new Uint8Array(32).fill(3));
+  const key = await keyOf(pk);
+  const storage = memoryStorage();
+  let alarm = 0;
+  storage.setAlarm = async (t) => { alarm = t; };
+  const box = new DeviceBox({ storage });
+  const send = async (op, body) => (await box.fetch(new Request('https://device.internal/' + op, { method: 'POST', body: JSON.stringify(body) }))).json();
+  const env = { v: 1, epk: 'e', n: 'n', c: 'c' };
+  await send('poll', { pk, token });
+  await box.alarm();
+  assert.ok(alarm > Date.now() + 2 * ITEM_TTL_MS, 'nothing waiting: rarely');
+  await send('put', { key, env });
+  const first = (await storage.get('i'))[0];
+  assert.equal(alarm, first.at + ITEM_TTL_MS);
+  await send('put', { key, env });
+  await storage.put('d', { ...(await storage.get('d')), seen: 1 });
+  await send('poll', { pk, token });
+  await box.alarm();
+  assert.equal(alarm, first.at + ITEM_TTL_MS, 'never later than the oldest');
+});

@@ -1,6 +1,6 @@
 // npm run build:dev | build:release
 //   1. tsc (ES5, ES2015 modules) -> build/tsc/<mode>
-//   2. esbuild bundle -> dist/<mode>/app.js (IIFE, target es5; release: minified, dev hooks swapped for a no-op)
+//   2. esbuild bundles -> dist/<mode>/boot.js and app.js (IIFE, target es5; release: minified, dev hooks swapped for a no-op)
 //   3. acorn ES5 gate on the bundle
 //   4. CSS: token substitution + feature gate -> dist/<mode>/app.css
 //   5. index.html, icon.png, config.xml (generated per mode)
@@ -76,8 +76,8 @@ export async function build(mode, env, platform) {
   }
 
   // 2. Bundle
-  const result = await esbuild.build({
-    entryPoints: [join(tscDir, 'app', 'main.js')],
+  const bundle = async (entry, file) => (await esbuild.build({
+    entryPoints: [join(tscDir, 'app', entry)],
     bundle: true,
     format: 'iife',
     target: 'es5',
@@ -86,7 +86,7 @@ export async function build(mode, env, platform) {
     legalComments: 'none',
     charset: 'ascii',
     write: false,
-    outfile: join(out, 'app.js'),
+    outfile: join(out, file),
     define: {
       __SS_BUILD_MODE__: JSON.stringify(mode),
       __SS_VERSION__: JSON.stringify(version),
@@ -95,13 +95,16 @@ export async function build(mode, env, platform) {
     },
     plugins: mode === 'release' ? [releaseDevStub(tscDir)] : [],
     logLevel: 'warning'
-  });
-  const js = result.outputFiles[0].text;
+  })).outputFiles[0].text;
+  const js = await bundle('main.js', 'app.js');
+  const bootJs = await bundle('boot.js', 'boot.js'); // loader: the installed app or a stored update
 
   // 3. ES5 gate
-  const es5 = checkEs5Bundle(js);
-  if (!es5.ok) fail('bundle is not ES5-clean', es5.errors);
-  writeFileSync(join(out, 'app.js'), js);
+  for (const [f, code] of [['app.js', js], ['boot.js', bootJs]]) {
+    const es5 = checkEs5Bundle(code);
+    if (!es5.ok) fail(f + ' is not ES5-clean', es5.errors);
+    writeFileSync(join(out, f), code);
+  }
 
   // 4. CSS
   const css = CSS_ORDER.map((f) => applyTokens(readFileSync(join(root, 'src', 'styles', f), 'utf8'), tokens)).join('\n');

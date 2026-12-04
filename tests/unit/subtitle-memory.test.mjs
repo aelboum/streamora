@@ -115,7 +115,7 @@ test('memory: choose + shift once; next time one OK loads it without a search, s
   const b = session();
   const rows = onlineRows(t, b.on.state(), NOW, () => 'OpenSubtitles');
   assert.deepEqual(rows.map((r) => r.key), [LAST_KEY, SEARCH_KEY]);
-  assert.equal(rows[0].label, 'Last chosen: Dutch · Film (2025) · Rel.7 · OpenSubtitles');
+  assert.equal(rows[0].label, 'Last chosen: NL-Film (2025) · OS');
   b.on.activate(LAST_KEY);
   await settle();
   assert.equal(calls.search, 1, 'no search for the remembered subtitle');
@@ -265,9 +265,9 @@ test('memory: in the player, picking Off or a subtitle from the file forgets the
   fe.setTracks([{ kind: 'audio', id: 0, language: 'eng', selected: true }, { kind: 'text', id: 2, language: 'nld' }]);
   const key = (k) => screen.onKey({ key: k, repeat: false });
   // The "Subtitle look" rows at the end are tested in vod-ui.test.mjs.
-  const names = () => root.findAll('ss-tracks__row').map((r) => r.findAll('ss-tracks__name')[0].textContent).filter((n) => !/^(Size|Colour|Background|Position): /.test(n));
+  const names = () => root.findAll('ss-tracks__row').map((r) => r.findAll('ss-tracks__name')[0].textContent).filter((n) => !/^(Size|Colour|Background|Position): |^Subtitle look /.test(n));
   key('down'); key('right'); key('right'); key('ok');
-  assert.deepEqual(names(), ['English', 'Off', 'Dutch', 'Last chosen: Dutch · Film (2025) · Rel.5 · OpenSubtitles', 'Search online subtitles']);
+  assert.deepEqual(names(), ['English', 'Off', 'Dutch', 'Last chosen: NL-Film (2025) · OS', 'Search online subtitles']);
   // Off (row 1): this title's choice is forgotten; another title keeps its own.
   key('down');
   key('ok');

@@ -5,8 +5,11 @@
 // no persistent subtitle storage). Next time the menu offers it at the top; one OK loads it again
 // (a normal download under all quota rules, no search) with the saved shift applied.
 // Choosing a subtitle from the file or "Off" for that title forgets it.
+// AUTO SYNC (2026-12-04): the reference points the viewer set are kept with the shift.
 import type { KeyValueStore } from '../storage/kv-store.ts';
 import type { SubtitleCandidate } from './types.ts';
+import type { SyncPoint, Timing } from './timing.ts';
+import { MAX_POINTS } from './sync.ts';
 
 const KEY = 'subs.chosen';
 /** Titles remembered at most (the oldest are dropped). */
@@ -23,6 +26,8 @@ export interface RememberedChoice {
   featureTitle: string;
   featureYear: number | null;
   offsetMs: number;
+  /** AUTO SYNC reference points as [subMs, videoMs, subMs, videoMs, …] (absent: none). */
+  points?: number[];
   /** When it was chosen or adjusted (epoch ms). */
   at: number;
 }
@@ -35,7 +40,23 @@ function valid(x: unknown): x is RememberedChoice {
   const c = x as RememberedChoice;
   return !!c && typeof c === 'object' && typeof c.provider === 'string' && /^[a-z0-9-]{1,32}$/.test(c.provider) &&
     typeof c.id === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(c.id) && typeof c.language === 'string' && /^[a-z]{2}(-[a-z]{2})?$/.test(c.language) &&
-    typeof c.offsetMs === 'number' && Math.abs(c.offsetMs) <= MAX_OFFSET_MS && typeof c.at === 'number';
+    typeof c.offsetMs === 'number' && Math.abs(c.offsetMs) <= MAX_OFFSET_MS && typeof c.at === 'number' &&
+    (c.points === undefined || validPoints(c.points));
+}
+
+function validPoints(p: unknown): boolean {
+  if (!Array.isArray(p) || p.length < 2 || p.length > 2 * MAX_POINTS || p.length % 2) { return false; }
+  for (let i = 0; i < p.length; i++) { if (typeof p[i] !== 'number' || !isFinite(p[i]) || p[i] < 0) { return false; } }
+  for (let i = 2; i < p.length; i += 2) { if (!(p[i] > p[i - 2]) || !(p[i + 1] > p[i - 1])) { return false; } }
+  return true;
+}
+
+/** The AUTO SYNC points of a remembered choice; null when it has none. */
+export function pointsOf(r: RememberedChoice): SyncPoint[] | null {
+  if (!r.points || !validPoints(r.points)) { return null; }
+  const out: SyncPoint[] = [];
+  for (let i = 0; i < r.points.length; i += 2) { out.push({ subMs: r.points[i], videoMs: r.points[i + 1] }); }
+  return out;
 }
 
 function isStored(x: unknown): x is Stored {
@@ -49,6 +70,8 @@ export interface ChoiceStore {
   set(title: string, c: SubtitleCandidate, offsetMs?: number): void;
   /** Updates the shift of the remembered choice (after "earlier" / "later"). */
   setOffset(title: string, offsetMs: number): void;
+  /** AUTO SYNC: remembers the whole timing (shift and reference points) of the remembered choice. */
+  setTiming(title: string, t: Timing): void;
   forget(title: string): void;
 }
 
@@ -94,6 +117,18 @@ export function createChoiceStore(kv: KeyValueStore, now: () => number): ChoiceS
       const r = s.items[title];
       if (!r) { return; }
       r.offsetMs = Math.max(-MAX_OFFSET_MS, Math.min(MAX_OFFSET_MS, offsetMs));
+      r.at = now();
+      save(s);
+    },
+    setTiming: function (title, tm) {
+      if (!title) { return; }
+      const s = load();
+      const r = s.items[title];
+      if (!r) { return; }
+      r.offsetMs = Math.max(-MAX_OFFSET_MS, Math.min(MAX_OFFSET_MS, Math.round(tm.offsetMs)));
+      const flat: number[] = [];
+      if (tm.points) { for (let i = 0; i < tm.points.length; i++) { flat.push(Math.round(tm.points[i].subMs), Math.round(tm.points[i].videoMs)); } }
+      if (flat.length && validPoints(flat)) { r.points = flat; } else { delete r.points; }
       r.at = now();
       save(s);
     },

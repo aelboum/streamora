@@ -32,7 +32,7 @@ test('config.xml carries exactly the approved privileges, access rule and CSP', 
   for (const p of PRIVILEGES) assert.ok(cfg.includes('name="' + p + '"'), p);
   assert.equal((cfg.match(/<tizen:privilege /g) || []).length, PRIVILEGES.length);
   assert.ok(cfg.includes('<access origin="*" subdomains="true"/>'));
-  assert.match(cfg, /script-src 'self';/);
+  assert.match(cfg, /script-src 'self' blob:; style-src 'self' blob:;/);
   assert.doesNotMatch(cfg, /unsafe-/);
   assert.doesNotMatch(cfg, /unlimitedstorage/, 'privilege shown to have no effect is not requested');
 });

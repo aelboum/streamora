@@ -729,15 +729,15 @@ test('Audio & subtitles: sheet lists real tracks, picks apply and are remembered
   const sheet = env.layer().findAll('ss-tracks')[0];
   assert.doesNotMatch(sheet.className, /is-hidden/);
   const rows = () => env.layer().findAll('ss-tracks__row');
-  // The "Subtitle look" part (4 rows) comes last.
-  assert.deepEqual(rows().map((r) => r.findAll('ss-tracks__name')[0].textContent), ['English · 5.1', 'Dutch · Stereo', 'Off', 'Dutch', 'Size: Normal', 'Colour: White', 'Background: Dark box', 'Position: Bottom']);
-  assert.deepEqual(rows().map((r) => /is-selected/.test(r.className)), [true, false, true, false, false, false, false, false]);
-  assert.match(rows()[0].className, /is-focused/, 'focus starts on the current audio track');
-  env.press('down', 3);
+  // The "Subtitle look" part comes last, closed (owner, 2026-12-04).
+  assert.deepEqual(rows().map((r) => r.findAll('ss-tracks__name')[0].textContent), ['English · 5.1', 'Dutch · Stereo', 'Off', 'Dutch', 'Subtitle look ▸']);
+  assert.deepEqual(rows().map((r) => /is-selected/.test(r.className)), [true, false, true, false, false]);
+  assert.match(rows()[2].className, /is-focused/, 'round 1: focus starts on the subtitle chosen now (Off)');
+  env.press('down', 1);
   env.press('ok');
   assert.deepEqual(env.fe.calls.filter((c) => c.op === 'track').pop(), { op: 'track', kind: 'text', id: 3 });
   assert.equal(env.trackPrefs.get().text, 'nld', 'subtitle language remembered');
-  assert.deepEqual(rows().map((r) => /is-selected/.test(r.className)), [true, false, false, true, false, false, false, false]);
+  assert.deepEqual(rows().map((r) => /is-selected/.test(r.className)), [true, false, false, true, false]);
   env.press('up', 2);
   env.press('ok');
   assert.deepEqual(env.fe.calls.filter((c) => c.op === 'track').pop(), { op: 'track', kind: 'audio', id: 2 });
@@ -772,7 +772,7 @@ test('Audio & subtitles: sheet lists real tracks, picks apply and are remembered
   env.press('right', 2);
   env.press('ok');
   assert.match(env.layer().findAll('ss-tracks')[0].textContent, /no other audio or subtitle tracks/);
-  assert.equal(rows().length, 4, 'only the 4 subtitle look rows');
+  assert.equal(rows().length, 1, 'only the closed subtitle look row');
   env.press('back');
   env.press('back');
   assert.equal(top(env), 'vod-details');
@@ -1225,7 +1225,7 @@ test('Not seekable (TV finding): toast once, ±10 disabled, no further seeks; fa
   env.press('right', 2);
   env.press('ok');
   assert.doesNotMatch(env.layer().findAll('ss-tracks')[0].className, /is-hidden/);
-  assert.equal(env.layer().findAll('ss-tracks__row').length, 7, 'audio + Off + one subtitle track + 4 subtitle look rows');
+  assert.equal(env.layer().findAll('ss-tracks__row').length, 4, 'audio + Off + one subtitle track + the closed subtitle look row');
   env.press('back');
   env.press('left', 2);
   assert.match(btns[2].className, /is-disabled/);
@@ -1758,11 +1758,18 @@ test('Subtitle look in the Audio & subtitles panel: OK changes it at once, saved
   env.press('ok');
   const names = () => env.layer().findAll('ss-tracks__row').map((r) => r.findAll('ss-tracks__name')[0].textContent);
   assert.ok(/Subtitle look/.test(env.layer().textContent), 'part heading');
+  // Closed by default (owner, 2026-12-04): OK on its name row opens it.
+  assert.equal(names().slice(-1)[0], 'Subtitle look ▸');
+  env.press('up', 30);
+  for (let i = 0; i < names().indexOf('Subtitle look ▸'); i++) { env.press('down'); }
+  env.press('ok');
+  assert.equal(names().indexOf('Subtitle look ▾') >= 0, true);
   assert.deepEqual(names().slice(-4), ['Size: Normal', 'Colour: White', 'Background: Dark box', 'Position: Bottom']);
   const box = () => env.layer().findAll('ss-subs')[0];
   const lines = () => env.layer().findAll('ss-subs__line').map((l) => l.textContent);
   assert.deepEqual(lines(), [], 'no sample before a change');
   const target = names().indexOf('Size: Normal');
+  env.press('up', 30); // round 1: the sheet opens on the chosen subtitle; count from the top
   for (let i = 0; i < target; i++) { env.press('down'); }
   env.press('ok');
   assert.match(box().className, /ss-subs--l\b/, 'applied at once');

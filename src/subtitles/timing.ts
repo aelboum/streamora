@@ -6,9 +6,22 @@
 // Nothing here changes the cues themselves: translation and caching keep the original times.
 import type { Cue } from './types.ts';
 
+/** AUTO SYNC (phase 1): a moment the viewer confirmed: this subtitle time belongs at this video time. */
+export interface SyncPoint {
+  subMs: number;
+  videoMs: number;
+}
+
 export interface Timing {
   offsetMs: number;
   rate: number;
+  /**
+   * AUTO SYNC reference points, sorted by subMs. When present they replace offsetMs: one point shifts
+   * the subtitle through that point (keeping `rate`); two or more give straight pieces between the
+   * points, continued past the first and last point with the slope of the nearest piece. Every
+   * slope is positive (sync.ts checks it), so the cue order never changes and the map has an inverse.
+   */
+  points?: SyncPoint[];
 }
 
 export const NO_TIMING: Timing = { offsetMs: 0, rate: 1 };
@@ -63,18 +76,65 @@ export function suggestRate(cues: Cue[], videoDurationMs: number, subFps?: numbe
   return { rate: 1, reason: null };
 }
 
+/** The timing moved by ms (positive = later), each shift clamped to ±MAX_OFFSET_MS. */
+export function shifted(t: Timing, ms: number): Timing {
+  const o = Math.max(-MAX_OFFSET_MS, Math.min(MAX_OFFSET_MS, t.offsetMs + ms));
+  if (!t.points || !t.points.length) { return { offsetMs: o, rate: t.rate }; }
+  const pts: SyncPoint[] = [];
+  for (let i = 0; i < t.points.length; i++) {
+    const p = t.points[i];
+    const v = p.subMs + Math.max(-MAX_OFFSET_MS, Math.min(MAX_OFFSET_MS, p.videoMs - p.subMs + ms));
+    pts.push({ subMs: p.subMs, videoMs: v });
+  }
+  return { offsetMs: o, rate: t.rate, points: pts };
+}
+
 /** Offset after a nudge (±NUDGE_STEP_MS per press), clamped to ±MAX_OFFSET_MS. */
 export function nudged(t: Timing, steps: number): Timing {
-  const o = Math.max(-MAX_OFFSET_MS, Math.min(MAX_OFFSET_MS, t.offsetMs + steps * NUDGE_STEP_MS));
-  return { offsetMs: o, rate: t.rate };
+  return shifted(t, steps * NUDGE_STEP_MS);
+}
+
+function rateOf(t: Timing): number { return t.rate > 0 ? t.rate : 1; }
+
+/** Index of the piece used for x (0 … n−2): the last point at or before x, kept inside the range. */
+function piece(pts: SyncPoint[], x: number, byVideo: boolean): number {
+  let lo = 0;
+  let hi = pts.length - 2;
+  let found = 0;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if ((byVideo ? pts[mid].videoMs : pts[mid].subMs) <= x) { found = mid; lo = mid + 1; } else { hi = mid - 1; }
+  }
+  return found;
 }
 
 /** Video position → subtitle clock (the inverse of the mapping above). */
 export function toSubtitleMs(videoMs: number, t: Timing): number {
-  return (videoMs - t.offsetMs) / (t.rate > 0 ? t.rate : 1);
+  const pts = t.points;
+  if (pts && pts.length === 1) { return pts[0].subMs + (videoMs - pts[0].videoMs) / rateOf(t); }
+  if (pts && pts.length > 1) {
+    const i = piece(pts, videoMs, true);
+    const a = pts[i];
+    const b = pts[i + 1];
+    return a.subMs + (videoMs - a.videoMs) * (b.subMs - a.subMs) / (b.videoMs - a.videoMs);
+  }
+  return (videoMs - t.offsetMs) / rateOf(t);
 }
 
 /** Subtitle clock → video position. */
 export function toVideoMs(subMs: number, t: Timing): number {
-  return subMs * (t.rate > 0 ? t.rate : 1) + t.offsetMs;
+  const pts = t.points;
+  if (pts && pts.length === 1) { return pts[0].videoMs + (subMs - pts[0].subMs) * rateOf(t); }
+  if (pts && pts.length > 1) {
+    const i = piece(pts, subMs, false);
+    const a = pts[i];
+    const b = pts[i + 1];
+    return a.videoMs + (subMs - a.subMs) * (b.videoMs - a.videoMs) / (b.subMs - a.subMs);
+  }
+  return subMs * rateOf(t) + t.offsetMs;
+}
+
+/** How much later (+) or earlier (−) than its own time the subtitle is shown at this video position. */
+export function correctionAt(videoMs: number, t: Timing): number {
+  return Math.round(videoMs - toSubtitleMs(videoMs, t));
 }

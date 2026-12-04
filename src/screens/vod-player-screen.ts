@@ -32,10 +32,17 @@ import { OFF_KEY, createSubtitleService, embeddedKey } from '../subtitles/servic
 import type { SubtitleService } from '../subtitles/service.ts';
 import type { ChoiceStore } from '../subtitles/memory.ts';
 import type { SubtitleProvider } from '../subtitles/types.ts';
-import { LAST_KEY, SEARCH_KEY, candidateKey, createOnlineSubtitles, preferenceAfterPick, searchLanguages } from '../subtitles/online.ts';
+import { LAST_KEY, SEARCH_KEY, SHOW_ALL_KEY, candidateKey, createOnlineSubtitles, preferenceAfterPick, searchLanguages } from '../subtitles/online.ts';
 import type { OnlineDeps } from '../subtitles/online.ts';
 import { OPENSUBTITLES_ID, OPENSUBTITLES_NAME } from '../subtitles/opensubtitles.ts';
+import { SUBDL_ID, SUBDL_NAME } from '../subtitles/subdl.ts';
 import { onlineRows, aiRows, aiAutoRows, aiOtherRows, lookRows, LOOK_PREFIX } from './track-sheet.ts';
+import { syncRows, SYNC_PREFIX, SYNC_AUTO_KEY, SYNC_SHIFT_KEY, SYNC_RESET_KEY, SYNC_LINE_PREFIX } from './track-sheet.ts';
+import type { SyncView, TrackRow } from './track-sheet.ts';
+import { REACTION_MS, SYNC_STEPS, addSyncPoint, pickLines } from '../subtitles/sync.ts';
+import type { PickLine, SyncKind } from '../subtitles/sync.ts';
+import { correctionAt, shifted, toVideoMs } from '../subtitles/timing.ts';
+import type { Timing } from '../subtitles/timing.ts';
 import type { RangeFetch } from '../player/media-probe.ts';
 import type { MediaTrack } from '../player/engine.ts';
 import type { PlaybackSource } from '../models/content.ts';
@@ -113,6 +120,9 @@ export function subtitleLines(text: string): string[] {
 export const BAR_MS = 3000;
 const TOAST_MS = 5000;
 const SAVE_EVERY_TICKS = 10;
+
+/** The name of an online subtitle source, shown next to each result. */
+function sourceName(id: string): string { return id === OPENSUBTITLES_ID ? OPENSUBTITLES_NAME : id === SUBDL_ID ? SUBDL_NAME : id; }
 
 function two(n: number): string { return (n < 10 ? '0' : '') + n; }
 export function formatTime(ms: number): string {
@@ -256,7 +266,7 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, nav:
       const next = preferenceAfterPick(d.trackPrefs.get().text, language);
       if (next) { d.trackPrefs.set({ text: next }); }
     },
-    providerName: function (id: string) { return id === OPENSUBTITLES_ID ? OPENSUBTITLES_NAME : id; },
+    providerName: sourceName,
     // build 2: the playing file's fingerprint for exact matches (read on the first search only).
     fingerprint: function () { return ctl.fingerprint(); },
     // 2026-12-01: what is known about the video for ranking. The catalogue name may carry a quality
@@ -266,7 +276,12 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, nav:
     // The choice made for this title before, and remembering a new choice and its timing shift.
     remembered: function () { return d.subtitleChoices ? d.subtitleChoices.get(choiceKey()) : null; },
     onPicked: function (c) { if (d.subtitleChoices) { d.subtitleChoices.set(choiceKey(), c); } },
-    onTiming: function (offsetMs) { if (d.subtitleChoices) { d.subtitleChoices.setOffset(choiceKey(), offsetMs); } },
+    onTiming: function (offsetMs) {
+      if (!d.subtitleChoices) { return; }
+      // AUTO SYNC: the whole timing (shift and reference points) of the subtitle on screen.
+      const tm = subtitles.externalTiming();
+      if (tm) { d.subtitleChoices.setTiming(choiceKey(), tm); } else { d.subtitleChoices.setOffset(choiceKey(), offsetMs); }
+    },
     cache: d.subtitleCache || undefined,
     fileTitle: function () { return p.title; },
     // AI-05: what the translate row works on; every download of this title is kept (A, 2026-12-02).
@@ -551,9 +566,11 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, nav:
     if (!alive) { return; }
     const key = (own ? 'ext:own:' : 'ext:ai:') + to + ':' + base;
     const timing = base.indexOf('ext:') === 0 ? subtitles.externalTiming() : null;
+    const reset = base.indexOf('ext:') === 0 ? subtitles.externalResetTiming() : null;
     subtitles.addExternal({
       key: key, provider: own ? 'EliteStream' : 'AI', language: to, format: 'srt', forced: forced, hearingImpaired: hi,
-      name: t(own ? 'vod.ownFrom' : 'vod.aiFrom', { l: languageName(from, uiLanguage(t), true) || from }), track: buildTrack(cues), timing: timing || undefined
+      name: t(own ? 'vod.ownFrom' : 'vod.aiFrom', { l: languageName(from, uiLanguage(t), true) || from }), track: buildTrack(cues), timing: timing || undefined,
+      resetTiming: reset || undefined
     });
     aiMade[key] = { base: base, to: to };
     subtitles.select(key, ctl.tracks());
@@ -633,13 +650,96 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, nav:
   }
   /** The title the subtitle choice is remembered for (playlist + progress key: movie or episode). */
   function choiceKey(): string { return p.progress ? p.playlistId + '|' + p.progress.key : ''; }
+  /** Owner, 2026-12-04: the online results start closed each time the sheet opens. */
+  function closeResults(): void { if (online.state().showAll) { online.activate(SHOW_ALL_KEY); } }
   function onlineList(): SheetAction[] {
-    const rows = online.available() ? onlineRows(t, online.state(), nowFn(), function (id) { return id === OPENSUBTITLES_ID ? OPENSUBTITLES_NAME : id; }, subtitles.externalTiming()) : [];
+    const rows = online.available() ? onlineRows(t, online.state(), nowFn(), sourceName, null) : [];
+    // AUTO SYNC: the earlier / later rows moved to the "Sync" part (syncList).
     return aiList().concat(rows);
   }
   function refreshSheet(): void {
     const cur = ctl.tracks();
-    sheet.update(cur, subtitles.options(cur), onlineList(), lookList());
+    sheet.update(cur, subtitles.options(cur), onlineList(), lookList(), syncList());
+  }
+  // AUTO SYNC (2026-12-04, phase 1): timing of the external subtitle on screen, see subtitles/sync.ts.
+  let syncStep = 500;
+  let syncLast: SyncKind | '' = '';
+  let syncLines: PickLine[] = [];
+  function syncClock(): number {
+    const x = subtitles.externalTrack();
+    return x && x.clockMs >= 0 ? x.clockMs : ctl.state().positionMs;
+  }
+  function syncView(): SyncView | null {
+    const tm = subtitles.externalTiming();
+    return tm ? { shiftMs: correctionAt(syncClock(), tm), stepMs: syncStep, points: tm.points ? tm.points.length : 0, last: syncLast } : null;
+  }
+  function syncList(): SheetAction[] { return syncRows(t, syncView()); }
+  /** Applies a new timing at once (no restart) and remembers it with the online choice of this title. */
+  function syncApply(tm: Timing): void {
+    if (!subtitles.setExternalTiming(tm)) { return; }
+    const key = subtitles.active(ctl.tracks()).key;
+    // A translation (ext:ai:) is not the remembered online choice; its timing lasts for this viewing.
+    if (d.subtitleChoices && key.indexOf('ext:ai:') !== 0) { d.subtitleChoices.setTiming(choiceKey(), tm); }
+  }
+  function syncOpenNormal(focus: string): void {
+    const cur = ctl.tracks();
+    closeResults(); sheet.open(cur, subtitles.options(cur), onlineList(), lookList(), syncList());
+    sheet.focusKey(focus);
+  }
+  /** The AUTO SYNC list: the lines around now; OK on one = "this line is spoken now". */
+  function syncOpenPick(): void {
+    const x = subtitles.externalTrack();
+    const tm = subtitles.externalTiming();
+    if (!x || !tm) { return; }
+    const pl = pickLines(x.track, syncClock(), tm);
+    syncLines = pl.lines;
+    const labels = syncPickLabels();
+    const rows: SheetAction[] = [];
+    for (let i = 0; i < labels.length; i++) { rows.push({ key: SYNC_LINE_PREFIX + i, label: labels[i], language: '' }); }
+    sheet.openList(t('vod.syncPickTitle'), t('vod.syncPickHint'), rows, pl.focus, t('vod.syncNone'));
+    paintFocus();
+  }
+  /**
+   * Round 1: each line with where the subtitle shows it now, counted from the playback position
+   * ("+9 s", "−3 s"); the line on screen says "now". Called again on every position update.
+   */
+  function syncPickLabels(): string[] {
+    const tm = subtitles.externalTiming();
+    const out: string[] = [];
+    if (!tm) { return out; }
+    const pos = syncClock();
+    let cur = -1;
+    for (let i = 0; i < syncLines.length; i++) { if (toVideoMs(syncLines[i].subMs, tm) <= pos) { cur = i; } }
+    for (let i = 0; i < syncLines.length; i++) {
+      const s = Math.round((toVideoMs(syncLines[i].subMs, tm) - pos) / 1000);
+      const when = i === cur && s > -8 ? t('vod.syncNow') : (s > 0 ? '+' : s < 0 ? '−' : '') + Math.abs(s) + ' s';
+      out.push(when + ' · ' + syncLines[i].text);
+    }
+    return out;
+  }
+  function syncKey(r: TrackRow): void {
+    const tm = subtitles.externalTiming();
+    if (r.key.indexOf(SYNC_LINE_PREFIX) === 0) {
+      const line = syncLines[+r.key.substring(SYNC_LINE_PREFIX.length)];
+      // The press moment, less the time it takes to hear the line and press OK.
+      const res = line && tm ? addSyncPoint(tm, line.subMs, syncClock() - REACTION_MS) : null;
+      if (res) { syncApply(res.timing); syncLast = res.kind; }
+      syncLines = [];
+      syncOpenNormal(SYNC_SHIFT_KEY);
+      return;
+    }
+    if (!tm) { refreshSheet(); return; }
+    if (r.move) { syncApply(shifted(tm, r.move * syncStep)); syncLast = ''; } else if (r.key === SYNC_SHIFT_KEY) {
+      syncStep = SYNC_STEPS[(SYNC_STEPS.indexOf(syncStep) + 1) % SYNC_STEPS.length];
+    } else if (r.key === SYNC_RESET_KEY) {
+      const rt = subtitles.externalResetTiming();
+      if (rt) { syncApply(rt); }
+      syncLast = '';
+    } else if (r.key === SYNC_AUTO_KEY) {
+      syncOpenPick();
+      return;
+    }
+    refreshSheet();
   }
   let tracksRev = 0;
   // Stage 7E: automatic audio (best quality of the chosen language) and subtitle choice, once per
@@ -681,7 +781,7 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, nav:
       buttons[i].className = 'ss-vbar__button' + (i === 1 ? '' : ' ss-vbar__button--small') + (zone === 'buttons' && btn === i ? ' is-focused' : '') +
         (!seekable && (i === 0 || i === 2) ? ' is-disabled' : '');
     }
-    subs.className = 'ss-subs' + subLook + (bar.className.indexOf('is-hidden') < 0 ? ' ss-subs--raised' : '');
+    subs.className = 'ss-subs' + subLook + (bar.className.indexOf('is-hidden') < 0 ? ' ss-subs--raised' : '') + (sheet.isOpen() ? ' ss-subs--sheet' : '');
   }
 
   function renderSubs(text: string): void {
@@ -716,6 +816,7 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, nav:
   function render(s: VodState): void {
     subtitles.position(s.positionMs, s.phase === 'playing');
     renderSubs(subtitles.text(s.subtitle));
+    if (syncLines.length && sheet.isList()) { sheet.relabel(syncPickLabels()); }
     if (!s.seekable && seekableShown) {
       // TV test (Stage 7B.2): some providers' streams cannot be seeked by AVPlay. Say so once.
       seekableShown = false;
@@ -1011,7 +1112,13 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, nav:
       }
       if (sheet.isOpen()) {
         const r = sheet.key(e.key);
-        if (r === 'close') {
+        if (r === 'close' && sheet.isList()) {
+          // Back from the AUTO SYNC list: to the sheet, nothing changed.
+          syncLines = [];
+          syncOpenNormal(SYNC_AUTO_KEY);
+        } else if (r && r !== 'close' && r.key.indexOf(SYNC_PREFIX) === 0) {
+          syncKey(r);
+        } else if (r === 'close') {
           sheet.close();
           lookSample = false;
           drawSample();
@@ -1037,7 +1144,7 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, nav:
           if (r.kind === 'audio') { ctl.selectTrack('audio', r.id); } else { subtitles.select(r.key, ctl.tracks()); }
           // A subtitle from the file or Off for this title: the remembered online choice is dropped.
           if (r.kind === 'text' && d.subtitleChoices && r.key.indexOf('ext:') !== 0) { d.subtitleChoices.forget(choiceKey()); }
-          if (r.kind === 'audio') { audioApplied = true; } else { textApplied = true; aiFollow(); }
+          if (r.kind === 'audio') { audioApplied = true; } else { textApplied = true; syncLast = ''; aiFollow(); }
           if (d.trackPrefs) {
             if (r.kind === 'audio') { d.trackPrefs.set({ audio: r.language }); } else if (r.key === OFF_KEY) { d.trackPrefs.set({ text: '' }); } else {
               // AI-05 section 8 (D4): a saved subtitle language is the translation target, so picking a
@@ -1055,7 +1162,7 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, nav:
           if (phase === 'error') {
             ctl.retry();
           } else if (zone === 'buttons') {
-            if (btn === 0) { seekBy(-10000); } else if (btn === 2) { seekBy(10000); } else if (btn === 3) { online.retryKeep(); const cur = ctl.tracks(); sheet.open(cur, subtitles.options(cur), onlineList(), lookList()); } else if (btn === 4) { openEpisodes(); return true; } else { ctl.togglePause(); }
+            if (btn === 0) { seekBy(-10000); } else if (btn === 2) { seekBy(10000); } else if (btn === 3) { online.retryKeep(); const cur = ctl.tracks(); closeResults(); sheet.open(cur, subtitles.options(cur), onlineList(), lookList(), syncList()); sheet.focusKey(subtitles.active(cur).key); paintFocus(); } else if (btn === 4) { openEpisodes(); return true; } else { ctl.togglePause(); }
           } else if (scrubbing) {
             // Jump to the cursor.
             const to = scrubMs;

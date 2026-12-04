@@ -297,11 +297,14 @@ test('S3 TV: menu rows — search row text per state, results with language, fla
   assert.equal(onlineProblem(t, { kind: 'rate-limited', message: 'throttled', retryAt: now + 35 * 60000 }, now), 'Online subtitles are busy · available again at ' + hhmm);
   assert.equal(onlineProblem(createTranslator('nl'), { kind: 'rate-limited', message: 'throttled', retryAt: now + 35 * 60000 }, now), 'Online ondertitels zijn druk · weer beschikbaar om ' + hhmm);
   const many = Array.from({ length: 30 }, (_, i) => c(i));
-  const rows = onlineRows(t, Object.assign({}, base, { phase: 'results', candidates: many, busyKey: candidateKey(many[0]), failedKey: candidateKey(many[1]), failed: { kind: 'network', message: '' } }), now, name);
-  assert.equal(rows.length, 1 + MAX_ONLINE_ROWS);
-  assert.equal(rows[1].label, 'Downloading… · English · R0 · OpenSubtitles');
-  assert.equal(rows[2].label, 'Could not load · OK to try again · English · R1 · OpenSubtitles');
-  assert.equal(candidateLabel(t, c(5, { language: 'nl', forced: true, hearingImpaired: true, aiTranslated: true }), 'OpenSubtitles'), 'Dutch · Forced · SDH · AI translated · R5 · OpenSubtitles');
+  const rows = onlineRows(t, Object.assign({}, base, { phase: 'results', candidates: many, showAll: true, busyKey: candidateKey(many[0]), failedKey: candidateKey(many[1]), failed: { kind: 'network', message: '' } }), now, name);
+  assert.equal(rows.length, 1 + MAX_ONLINE_ROWS + 1, 'opened: the results and the "show less" row');
+  assert.equal(rows[1].label, 'Downloading… · EN-R0 · OS', 'no film known: the release name stands in');
+  assert.equal(rows[2].label, 'Could not load · OK to try again · EN-R1 · OS');
+  const closed = onlineRows(t, Object.assign({}, base, { phase: 'results', candidates: many }), now, name);
+  assert.deepEqual(closed.slice(1).map((r) => r.label), ['EN-R0 · OS', 'Show all 30 subtitles ▸'], 'closed by default: the first one and "show all"');
+  assert.equal(candidateLabel(t, c(5, { language: 'nl', forced: true, hearingImpaired: true, aiTranslated: true }), 'OpenSubtitles'), 'NL-R5 · Forced · SDH · AI translated · OS');
+  assert.equal(candidateLabel(t, c(6, { language: 'nl', featureTitle: 'The Ghost and The Gun', featureYear: 2026 }), 'SubDL'), 'NL-The Ghost and The Gun (2026) · SubDL');
   assert.equal(createTranslator('nl')('vod.subsSearch'), 'Online ondertitels zoeken');
 });
 
@@ -337,8 +340,10 @@ test('S3 player: Online subtitles in the real menu — search, pick, the downloa
   assert.deepEqual(trackCalls().pop(), { op: 'track', kind: 'text', id: 2 }, 'saved Dutch preference applied to the embedded track (unchanged)');
   fe.emit({ type: 'subtitle', text: 'Embedded NL' });
   key('down'); key('right'); key('right'); key('ok');
+  // Round 1 (2026-12-04): the sheet opens on the subtitle chosen now; counted from the top here.
+  for (let i = 0; i < 30; i++) { key('up'); }
   assert.deepEqual(heads(), ['Audio', 'Subtitles', 'Online subtitles']);
-  assert.deepEqual(names(), ['English', 'Off', 'Dutch', 'Search online subtitles']);
+  assert.deepEqual(names(), ['English', 'Off', 'Dutch', 'Search online subtitles', 'Subtitle look ▸']);
   assert.equal(fp.calls.length, 0, 'nothing is searched until the viewer asks');
   // ▼ to "Search online subtitles" (focus starts on the selected audio row), OK.
   key('down'); key('down'); key('down'); key('ok');
@@ -346,32 +351,38 @@ test('S3 player: Online subtitles in the real menu — search, pick, the downloa
   assert.equal(fp.calls.length, 1, 'one request');
   assert.deepEqual(fp.calls[0].q, { kind: 'movie', languages: ['nl', 'en'], tmdbId: 603 }, 'saved NL preference: Dutch and English, nothing else');
   // Dutch first, English as an alternative (2026-12-01).
-  // These results state no film, so none is reliable: all shown under the "not verified" warning.
+  // These results state no film, so none is reliable: the warning, the first one, "show all" (closed by
+  // default, owner 2026-12-04).
   assert.deepEqual(names().slice(3), ['Search online subtitles', 'The right subtitle could not be verified · choose one',
-    'Dutch · Forced · SDH · AI translated · Rel.B · OpenSubtitles', 'English · Rel.A · OpenSubtitles']);
-  // Pick the English alternative.
-  key('down'); key('down'); key('down'); key('ok');
-  assert.equal(names()[6], 'Downloading… · English · Rel.A · OpenSubtitles');
+    'NL-Rel.B · Forced · SDH · AI translated · OS', 'Show all 2 subtitles ▸', 'Subtitle look ▸']);
+  // Open them and pick the English alternative (round 1: ▼ skips the warning, it is plain text).
+  key('down'); key('down'); key('ok');
+  assert.deepEqual(names().slice(5, 8), ['NL-Rel.B · Forced · SDH · AI translated · OS', 'EN-Rel.A · OS', 'Show only the best match ▾']);
+  key('ok');
+  assert.equal(names()[6], 'Downloading… · EN-Rel.A · OS');
   fp.finish({ ok: true, text: SRT, format: 'srt' });
   await flush();
   assert.deepEqual(trackCalls().pop(), { op: 'track', kind: 'text', id: -1 }, 'embedded subtitles off');
   assert.deepEqual(lines(), [], 'embedded cue gone at once');
   assert.equal(trackPrefs.get().text, 'nld', 'picking English keeps the saved NL preference');
-  // Downloaded: now a subtitle row like any other (S2 label: language · format · release · source).
-  // build 2: with an online subtitle on, the timing rows come first in the online part.
-  assert.deepEqual(names(), ['English', 'Off', 'Dutch', 'English · SRT · Rel.A · OpenSubtitles', 'Subtitles earlier · now 0.0 s', 'Subtitles later · now 0.0 s',
-    'Search online subtitles', 'The right subtitle could not be verified · choose one', 'Dutch · Forced · SDH · AI translated · Rel.B · OpenSubtitles']);
-  const checked = root.findAll('ss-tracks__row').map((r) => /is-selected/.test(r.className)).slice(0, -4); // without the 4 subtitle look rows
-  assert.deepEqual(checked, [true, false, false, true, false, false, false, false, false], 'one subtitle row marked');
+  // Downloaded: now a subtitle row like any other, in the short form of its result row.
+  // AUTO SYNC (2026-12-04): with an online subtitle on, the (closed) "Sync" part appears.
+  assert.deepEqual(names(), ['English', 'Off', 'Dutch', 'EN-Rel.A · OS', 'Sync ▸',
+    'Search online subtitles', 'The right subtitle could not be verified · choose one', 'NL-Rel.B · Forced · SDH · AI translated · OS', 'Show only the best match ▾', 'Subtitle look ▸']);
+  const checked = root.findAll('ss-tracks__row').map((r) => /is-selected/.test(r.className));
+  assert.deepEqual(checked, [true, false, false, true, false, false, false, false, false, false], 'one subtitle row marked');
   for (let i = 0; i < 110; i++) { pos += 100; clock.advance(100); }
   assert.deepEqual(lines(), ['Online one']);
-  // The Dutch result still works as before: picked, shown, preference stays NL (focus is on row 6).
-  key('down'); key('down'); key('ok');
-  assert.match(names()[8], /^Downloading… · Dutch/);
+  // The Dutch result still works as before: picked, shown, preference stays NL.
+  const focusedName = () => { const r = root.findAll('ss-tracks__row').filter((x) => /is-focused/.test(x.className))[0]; return r ? r.findAll('ss-tracks__name')[0].textContent : ''; };
+  for (let i = 0; i < 30; i++) { key('up'); }
+  for (let i = 0; i < 20 && !/^NL-Rel\.B/.test(focusedName()); i++) { key('down'); }
+  key('ok');
+  assert.match(names()[7], /^Downloading… · NL-Rel\.B/);
   fp.finish({ ok: true, text: SRT.replace('Online one', 'Online een'), format: 'srt' });
   await flush();
   assert.deepEqual(root.findAll('ss-tracks__row').map((r) => /is-selected/.test(r.className)).filter(Boolean).length, 2, 'audio row + the Dutch subtitle row');
-  assert.match(names().filter((n, i) => /is-selected/.test(root.findAll('ss-tracks__row')[i].className))[1], /^Dutch · Forced · SDH · SRT/);
+  assert.match(names().filter((n, i) => /is-selected/.test(root.findAll('ss-tracks__row')[i].className))[1], /^NL-Rel\.B · Forced · SDH · OS/);
   assert.equal(trackPrefs.get().text, 'nld');
   key('back');
   screen.destroy();

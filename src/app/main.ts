@@ -9,6 +9,7 @@ import { installErrorBoundary } from './errors.ts';
 import type { ErrorTarget } from './errors.ts';
 import { createSplash, elementPlayer, enginePlayer } from './splash.ts';
 import type { SplashDeps, SplashPlayer } from './splash.ts';
+import type { BootHooks } from './boot-core.ts';
 import { clear } from '../utils/dom.ts';
 // In release builds scripts/build.mjs swaps this module for dev-hooks.release.ts (a no-op).
 import { installDevTools } from '../dev/dev-hooks.ts';
@@ -27,6 +28,11 @@ function showFatal(message: string): void {
   }
 }
 
+/** The loader (boot.ts). */
+function loader(): BootHooks | undefined { return (window as unknown as { __esBoot?: BootHooks }).__esBoot; }
+/** An update counts as started when the app still runs after this time. */
+const GOOD_START_MS = 5000;
+
 function start(): void {
   const root = document.getElementById('ss-root');
   if (!root) {
@@ -43,6 +49,7 @@ function start(): void {
       now: now,
       setTimer: function (fn, ms) { return setTimeout(fn, ms); },
       clearTimer: function (h) { clearTimeout(h as number); },
+      restart: function () { location.reload(); },
       engineFactory: function (log) {
         return platform.name === 'android' ? createAndroidEngine(window as unknown as AndroidPlayerHost) : createAvplayEngine(window as unknown as AvplayHost, log);
       }
@@ -62,8 +69,12 @@ function start(): void {
     });
     clear(root);
     const started = startApp(ctx, createDomHost(document, root), document, now, undefined, splash.done);
+    const boot = loader();
+    if (boot) { setTimeout(function () { boot.ok(); }, GOOD_START_MS); }
     installDevTools({ log: ctx.log, platform: platform, build: build, app: { ctx: ctx, started: started, root: root } });
   } catch (e) {
+    const failed = loader();
+    if (failed && failed.failed()) { return; } // an update: back to the installed app
     showFatal(e instanceof Error ? e.message : String(e));
   }
 }

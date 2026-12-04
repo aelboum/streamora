@@ -17,6 +17,7 @@ import type { SubtitleFormat } from './types.ts';
 import type { CueTrack, CueScheduler } from './scheduler.ts';
 import { createCueScheduler } from './scheduler.ts';
 import type { Timing } from './timing.ts';
+import { NO_TIMING } from './timing.ts';
 
 /** Key of the "Off" choice. */
 export const OFF_KEY = 'off';
@@ -64,6 +65,8 @@ export interface ExternalSubtitle {
   name: string;
   track: CueTrack;
   timing?: Timing;
+  /** AUTO SYNC "reset": the timing to go back to (the automatic frame-rate correction); none = the file's own times. */
+  resetTiming?: Timing;
 }
 
 export interface ActiveSubtitle {
@@ -103,6 +106,12 @@ export interface SubtitleService {
   nudge(steps: number): Timing | null;
   /** build 2: timing of the external subtitle on screen; null when none is on. */
   externalTiming(): Timing | null;
+  /** AUTO SYNC: new timing for the external subtitle on screen (applied at once); false when none is on. */
+  setExternalTiming(t: Timing): boolean;
+  /** AUTO SYNC: the reset timing of the external subtitle on screen; null when none is on. */
+  externalResetTiming(): Timing | null;
+  /** AUTO SYNC: the cues and running position of the external subtitle on screen; null when none is on. */
+  externalTrack(): { track: CueTrack; clockMs: number } | null;
   /** New title: external subtitles are dropped; the embedded choice follows the new file. */
   reset(): void;
   destroy(): void;
@@ -138,6 +147,9 @@ export function createSubtitleService(d: SubtitleServiceDeps): SubtitleService {
 
   function stopExternal(): void {
     const had = extKey !== '' || extText !== '';
+    // AUTO SYNC: the timing set while it was on stays with the subtitle for this title.
+    const cur = sched && extKey ? findExternal(extKey) : null;
+    if (cur && sched) { cur.timing = sched.timing(); }
     // Cleared before the scheduler's own final '' so the screen is told once, below.
     const s = sched;
     sched = null;
@@ -271,6 +283,19 @@ export function createSubtitleService(d: SubtitleServiceDeps): SubtitleService {
     },
     externalTiming: function () {
       return sched ? sched.timing() : null;
+    },
+    setExternalTiming: function (t) {
+      if (!sched || dead) { return false; }
+      sched.setTiming(t);
+      return true;
+    },
+    externalResetTiming: function () {
+      const x = extKey ? findExternal(extKey) : null;
+      return x ? (x.resetTiming || NO_TIMING) : null;
+    },
+    externalTrack: function () {
+      const x = extKey ? findExternal(extKey) : null;
+      return x && sched ? { track: x.track, clockMs: sched.clock() } : null;
     },
     reset: function () {
       stopExternal();

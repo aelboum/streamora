@@ -1,18 +1,19 @@
 // Update check (2026-12-03): asks the website's version file which version is newest for this platform
-// and tells the viewer. Nothing is downloaded or installed. The file comes from the relay host
+// and tells the viewer. Installing it: update-install.ts. The file comes from the relay host
 // (GET /v1/release), whose certificate old TVs are known to accept. No identifiers are sent.
 import type { KeyValueStore } from '../storage/kv-store.ts';
 import type { AiHttpClient } from '../api/ai-http-client.ts';
+import { compareVersions, isVersion } from './update-package.ts';
 
 export const KV_UPDATE = 'update';
 export const CHECK_EVERY_MS = 86400000;
 /** Shown to the viewer: where to get an update. */
 export const DOWNLOAD_PAGE = 'elitestreamplayer.com/downloads';
-const VERSION_RE = /^\d{1,3}\.\d{1,3}\.\d{1,4}$/;
 const MAX_NOTES = 6;
 const MAX_NOTE = 160;
 
-export interface UpdateInfo { version: string; notes: string[] }
+/** direct: a signed package is online, so the app can install it itself. */
+export interface UpdateInfo { version: string; notes: string[]; direct: boolean }
 export type UpdateResult =
   | { state: 'new'; info: UpdateInfo }
   | { state: 'latest' }
@@ -25,23 +26,12 @@ function isSaved(x: unknown): x is Saved {
   return !!s && typeof s === 'object' && typeof s.auto === 'boolean' && typeof s.last === 'number' && typeof s.skip === 'string';
 }
 
-/** > 0 when a is newer than b ("0.3.10" > "0.3.9"). */
-export function compareVersions(a: string, b: string): number {
-  const x = a.split('.');
-  const y = b.split('.');
-  for (let i = 0; i < 3; i++) {
-    const n = (parseInt(x[i], 10) || 0) - (parseInt(y[i], 10) || 0);
-    if (n) { return n; }
-  }
-  return 0;
-}
-
 export function parseRelease(json: unknown, app: string, lang: string): UpdateInfo | null | undefined {
   const j = json as { v?: unknown; apps?: Record<string, unknown> };
   if (!j || typeof j !== 'object' || j.v !== 1 || !j.apps || typeof j.apps !== 'object') { return undefined; }
-  const a = j.apps[app] as { version?: unknown; notes?: Record<string, unknown> } | null | undefined;
+  const a = j.apps[app] as { version?: unknown; notes?: Record<string, unknown>; direct?: unknown } | null | undefined;
   if (!a) { return null; }
-  if (typeof a !== 'object' || typeof a.version !== 'string' || !VERSION_RE.test(a.version)) { return undefined; }
+  if (typeof a !== 'object' || !isVersion(a.version)) { return undefined; }
   const all = a.notes && typeof a.notes === 'object' ? a.notes : {};
   const raw = all[lang] || all.en;
   const notes: string[] = [];
@@ -49,7 +39,7 @@ export function parseRelease(json: unknown, app: string, lang: string): UpdateIn
     const l = raw as unknown[];
     for (let i = 0; i < l.length && notes.length < MAX_NOTES; i++) { if (typeof l[i] === 'string') { notes.push((l[i] as string).substring(0, MAX_NOTE)); } }
   }
-  return { version: a.version, notes: notes };
+  return { version: a.version, notes: notes, direct: a.direct === true };
 }
 
 export interface UpdateChecker {

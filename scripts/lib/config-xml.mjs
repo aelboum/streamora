@@ -1,6 +1,7 @@
 // Generates tizen config.xml for a build mode from tizen/config.template.xml.
 // ARCHITECTURE.md rev 3 §6.3: user-entered IPTV hosts are unknown at build time, so both modes
-// declare a wildcard origin for http/https data, media and images. Scripts stay 'self' only.
+// declare a wildcard origin for http/https data, media and images. Scripts and styles: 'self', and
+// blob: for a signed update (src/app/boot.ts).
 // The dev log sink (dev builds only) is covered by the same policy; release builds strip it.
 
 export const PRIVILEGES = [
@@ -12,7 +13,7 @@ export const PRIVILEGES = [
 ];
 
 export const ACCESS = '  <access origin="*" subdomains="true"/>';
-export const CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: http: https:; media-src http: https:; connect-src http: https:";
+export const CSP = "default-src 'self'; script-src 'self' blob:; style-src 'self' blob:; img-src 'self' data: http: https:; media-src http: https:; connect-src http: https:";
 
 /** Temporary development identifiers. Not the permanent package namespace (open question). */
 export const TEMP_PACKAGE_ID = 'SShelfDev1';

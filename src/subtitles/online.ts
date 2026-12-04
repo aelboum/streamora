@@ -16,7 +16,7 @@ import type { MediaTrack } from '../player/engine.ts';
 import type { Cue, ProviderError, SubtitleCandidate, SubtitleFormat, SubtitleProvider, SubtitleQuery } from './types.ts';
 import type { Fingerprint } from './moviehash.ts';
 import type { RememberedChoice } from './memory.ts';
-import { candidateOf } from './memory.ts';
+import { candidateOf, pointsOf } from './memory.ts';
 import type { SubtitleService } from './service.ts';
 import type { OnlineTitle } from './opensubtitles.ts';
 import { onlineQuery } from './opensubtitles.ts';
@@ -24,6 +24,7 @@ import { searchAll } from './providers.ts';
 import { parseSubtitle } from './parse.ts';
 import { buildTrack } from './scheduler.ts';
 import { suggestRate } from './timing.ts';
+import type { SyncPoint, Timing } from './timing.ts';
 
 export const SEARCH_KEY = 'act:search';
 /** Whole-search limit on the TV side (the provider adapter has its own request timeout). */
@@ -341,11 +342,18 @@ export function createOnlineSubtitles(d: OnlineDeps): OnlineSubtitles {
   function blocked(): number {
     const now = d.now();
     let until = Math.max(blockedUntil(st.error, now), blockedUntil(st.failed, now));
+    // 2026-12-04 (SubDL as a second source): a source that has to wait does not hold the others back;
+    // searching waits only when every available source waits (then until the first one is free).
+    let first = 0;
+    let anyFree = false;
     for (let i = 0; i < d.providers.length; i++) {
       const s = d.providers[i].status();
-      until = Math.max(until, blockedUntil(s.lastError, now));
-      if (s.quotaRemaining === 0 && s.resetAt && s.resetAt > now) { until = Math.max(until, s.resetAt); }
+      if (!s.available) { continue; }
+      let u = blockedUntil(s.lastError, now);
+      if (s.quotaRemaining === 0 && s.resetAt && s.resetAt > now) { u = Math.max(u, s.resetAt); }
+      if (!u) { anyFree = true; } else { first = first ? Math.min(first, u) : u; }
     }
+    if (!anyFree && first) { until = Math.max(until, first); }
     return until;
   }
 
@@ -432,7 +440,7 @@ export function createOnlineSubtitles(d: OnlineDeps): OnlineSubtitles {
     });
   }
 
-  function pick(c: SubtitleCandidate, offsetMs?: number): void {
+  function pick(c: SubtitleCandidate, offsetMs?: number, points?: SyncPoint[]): void {
     const ck = candidateKey(c);
     if (done[ck]) { d.service.select(done[ck], d.tracks()); d.onSelected(c.language); if (d.onPicked) { d.onPicked(c); } changed(); return; }
     // One download at a time; nothing while the provider is blocked.
@@ -493,10 +501,14 @@ export function createOnlineSubtitles(d: OnlineDeps): OnlineSubtitles {
       const xk = externalKey(c);
       // A remembered choice comes back with the viewer's own timing shift.
       const off = typeof offsetMs === 'number' ? offsetMs : 0;
+      const pts = points && points.length ? points : null;
+      const timing: Timing | undefined = rate.reason || off || pts ? { offsetMs: off, rate: rate.reason ? rate.rate : 1 } : undefined;
+      if (timing && pts) { timing.points = pts; }
       d.service.addExternal({
         key: xk, provider: d.providerName(c.provider), language: c.language, format: parsed.format || r.format, forced: c.forced,
-        hearingImpaired: c.hearingImpaired, name: c.releaseName, track: buildTrack(parsed.cues),
-        timing: rate.reason || off ? { offsetMs: off, rate: rate.reason ? rate.rate : 1 } : undefined
+        // Named after the film, as its result row ("NL-The Ghost and The Gun (2026)", owner 2026-12-04).
+        hearingImpaired: c.hearingImpaired, name: c.featureTitle ? c.featureTitle + (c.featureYear ? ' (' + c.featureYear + ')' : '') : c.releaseName, track: buildTrack(parsed.cues), timing: timing,
+        resetTiming: rate.reason ? { offsetMs: 0, rate: rate.rate } : undefined
       });
       done[ck] = xk;
       const keep: SubtitleCandidate[] = [];
@@ -509,7 +521,7 @@ export function createOnlineSubtitles(d: OnlineDeps): OnlineSubtitles {
       d.onSelected(c.language);
       if (d.onShown) { d.onShown(c, parsed.cues, xk); }
       if (d.onPicked) { d.onPicked(c); }
-      if (off && d.onTiming) { d.onTiming(off); }
+      if ((off || pts) && d.onTiming) { d.onTiming(off); }
       changed();
     }
   }
@@ -521,13 +533,13 @@ export function createOnlineSubtitles(d: OnlineDeps): OnlineSubtitles {
   }
 
   /** The remembered choice when it is not on screen already. */
-  function lastChoice(): { c: SubtitleCandidate; offsetMs: number } | null {
+  function lastChoice(): { c: SubtitleCandidate; offsetMs: number; points: SyncPoint[] | null } | null {
     const r = d.remembered ? d.remembered() : null;
     if (!r) { return null; }
     const c = candidateOf(r);
     const a = d.service.active(d.tracks());
     if (done[candidateKey(c)] && a.key === done[candidateKey(c)]) { return null; }
-    return { c: c, offsetMs: r.offsetMs };
+    return { c: c, offsetMs: r.offsetMs, points: pointsOf(r) };
   }
 
   return {
@@ -561,7 +573,7 @@ export function createOnlineSubtitles(d: OnlineDeps): OnlineSubtitles {
       // The subtitle chosen before for this title: loaded without a search, with its saved shift.
       if (key === LAST_KEY) {
         const l = lastChoice();
-        if (l) { pick(l.c, l.offsetMs); }
+        if (l) { pick(l.c, l.offsetMs, l.points || undefined); }
         return true;
       }
       for (let i = 0; i < st.candidates.length; i++) {

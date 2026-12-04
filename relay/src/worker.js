@@ -14,9 +14,11 @@
 //   POST /v1/s/<sid>/cancel   TV cancel
 //   POST /v1/d/<mac>…         playlists by MAC address (device.js)
 //   GET  /v1/release          newest version per platform (release.js)
+//   GET  /v1/update/<app>      signed update package (public/updates/<app>.json)
 //   GET  /v1/cast?name=<p>    actor search (works of a person, from Wikidata; see below)
 //   POST /v1/translate        subtitle lines to the owner's model server (translate.js; off unless set up)
 //   GET  /v1/subs/search, /v1/subs/download   OpenSubtitles for the TV (S3, see subs.js)
+//   GET  /v1/subs/subdl/search, …/download    SubDL for the TV (see subdl.js)
 // Everything else is served from ./public (the phone page) by the static-assets binding.
 import { subsRoute, SubsGate } from './subs.js';
 import { translateRoute, TranslateGate } from './translate.js';
@@ -146,6 +148,16 @@ export default {
     if (url.pathname === '/v1/release') {
       if (request.method === 'OPTIONS') { return new Response(null, { status: 204, headers: API_HEADERS }); }
       return request.method === 'GET' ? json(200, RELEASE) : json(405, { error: 'method' });
+    }
+    const up = /^\/v1\/update\/([a-z]{2,10})$/.exec(url.pathname);
+    if (up) {
+      if (request.method === 'OPTIONS') { return new Response(null, { status: 204, headers: API_HEADERS }); }
+      if (request.method !== 'GET') { return json(405, { error: 'method' }); }
+      const rel = RELEASE.apps[up[1]];
+      if (!rel || !rel.direct || !env.ASSETS) { return json(404, { error: 'not-found' }); }
+      const file = await env.ASSETS.fetch(new Request(url.origin + '/updates/' + up[1] + '.json'));
+      if (file.status !== 200) { return json(404, { error: 'not-found' }); }
+      return new Response(file.body, { status: 200, headers: Object.assign({}, API_HEADERS, { 'Content-Type': 'application/json; charset=utf-8' }) });
     }
     if (url.pathname.indexOf('/v1/d/') === 0) {
       return deviceRoute(request, url, env, { json: json, headers: API_HEADERS, validEnvelope: validEnvelope, maxBody: MAX_BODY + 200 });

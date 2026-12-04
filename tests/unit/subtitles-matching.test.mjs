@@ -94,12 +94,12 @@ test('matching 1+3+7+8: NL preference — one search for nl,en; the reliable Dut
   const st = s.on.state();
   assert.equal(st.mode, 'single');
   assert.equal(st.bestKey, 'act:c:opensubtitles:3', 'Dutch wins over an equally reliable (more popular, trusted) English one; the most supported Dutch first');
-  assert.deepEqual(s.rows().map((r) => r.label), ['Search online subtitles', 'Dutch · Best match · Film (2025) · Rel.3 · OpenSubtitles', 'Show all 3 subtitles']);
+  assert.deepEqual(s.rows().map((r) => r.label), ['Search online subtitles', 'NL-Film (2025) · Best match · OS', 'Show all 3 subtitles ▸']);
   assert.equal(s.rows().some((r) => /Exact match/.test(r.label)), false, 'a reliable match is never called exact');
   // Show all: every candidate, Dutch first, without a request.
   s.on.activate(SHOW_ALL_KEY);
   assert.deepEqual(s.rows().slice(1).map((r) => r.key), ['act:c:opensubtitles:3', 'act:c:opensubtitles:2', 'act:c:opensubtitles:1', SHOW_ALL_KEY]);
-  assert.equal(s.rows()[4].label, 'Show only the best match');
+  assert.equal(s.rows()[4].label, 'Show only the best match ▾');
   assert.equal(s.log.length, 1);
 });
 
@@ -112,7 +112,7 @@ test('matching 2: FR preference — one search for fr,en; French ranked above En
   assert.match(s.log[0], /lang=fr,en&/);
   assert.equal(s.calls.search, 1);
   assert.equal(s.on.state().bestKey, 'act:c:opensubtitles:2');
-  assert.match(s.rows()[1].label, /^French · Best match/);
+  assert.match(s.rows()[1].label, /^FR-Film \(2025\) · Best match/);
 });
 
 test('matching 4: English fallback when the preferred language has no reliable match', async () => {
@@ -126,7 +126,7 @@ test('matching 4: English fallback when the preferred language has no reliable m
   await settle();
   assert.equal(s.on.state().mode, 'single');
   assert.equal(s.on.state().bestKey, 'act:c:opensubtitles:4', 'forced-only Dutch results (only the foreign parts) are not reliable');
-  assert.match(s.rows()[1].label, /^English · Best match · Film \(2025\)/);
+  assert.match(s.rows()[1].label, /^EN-Film \(2025\) · Best match/);
   s.on.activate(SHOW_ALL_KEY);
   assert.deepEqual(s.rows().slice(1, 5).map((r) => r.key.split(':').pop()).sort(), ['1', '2', '3', '4'], 'the Dutch alternatives stay selectable');
 });
@@ -145,7 +145,9 @@ test('matching 5: uncertain matches are shown with a warning and never labelled 
   assert.equal(labels[1], 'The right subtitle could not be verified · choose one');
   assert.equal(s.rows()[1].key, UNCERTAIN_KEY);
   assert.equal(labels.some((l) => /Exact match|Best match/.test(l)), false);
-  assert.deepEqual(labels.slice(2), ['Dutch · The Last Shot Returns (2025) · Rel.1 · OpenSubtitles', 'English · The Last Shot Returns (2025) · Rel.2 · OpenSubtitles']);
+  // Owner, 2026-12-04: closed by default, the first one shown; the release name only under the focused row.
+  assert.deepEqual(labels.slice(2), ['NL-The Last Shot Returns (2025) · OS', 'Show all 2 subtitles ▸']);
+  assert.equal(s.rows()[2].detail, 'Rel.1');
   s.on.activate(UNCERTAIN_KEY);
   assert.equal(s.calls.download, 0, 'the warning row does nothing');
   // Levels come from evidence, not from the score: a high score alone never makes "verified".
@@ -249,7 +251,7 @@ test('2026-12-01 regression: "The Share" (2026) — in an id search, results who
   const st = s.on.state();
   assert.equal(st.mode, 'single', 'no "could not be verified" warning');
   assert.equal(st.bestKey, 'act:c:opensubtitles:22', 'the Dutch one, shown alone');
-  assert.deepEqual(s.rows().map((r) => r.label), ['Search online subtitles', 'Dutch · Best match · The Share (2026) · Rel.22 · OpenSubtitles', 'Show all 2 subtitles']);
+  assert.deepEqual(s.rows().map((r) => r.label), ['Search online subtitles', 'NL-The Share (2026) · Best match · OS', 'Show all 2 subtitles ▸']);
   // A fingerprint result without an id can be any film: it stays uncertain.
   const h = setup([row(31, 'nl', { moviehash_match: true, feature_details: { feature_type: 'Movie', title: 'Other', year: 2026, tmdb_id: null } })],
     { title: { kind: 'movie', tmdbId: 1400001, title: 'The Share', year: 2026 } });
@@ -269,9 +271,9 @@ test('2026-12-01 regression: "The Snare" (no TMDB id from the IPTV provider) —
   assert.equal(st.mode, 'single', 'no warning');
   // Owner, 2026-12-01: the viewer's language weighs more; the AI-translated Dutch one fit well.
   assert.equal(st.bestKey, 'act:c:opensubtitles:41', 'Dutch best, even though AI-translated (labelled as such)');
-  assert.deepEqual(s.rows().map((r) => r.label), ['Search online subtitles', 'Dutch · Best match · The Snare (2025) · AI translated · Rel.41 · OpenSubtitles', 'Show all 2 subtitles']);
+  assert.deepEqual(s.rows().map((r) => r.label), ['Search online subtitles', 'NL-The Snare (2025) · Best match · AI translated · OS', 'Show all 2 subtitles ▸']);
   s.on.activate(SHOW_ALL_KEY);
-  assert.match(s.rows()[2].label, /^English · The Snare \(2025\)/, 'English stays an alternative');
+  assert.match(s.rows()[2].label, /^EN-The Snare \(2025\)/, 'English stays an alternative');
   // Two films with that title in the answer (a namesake a year apart): uncertain again.
   const two = setup([
     row(51, 'nl', { feature_details: { feature_type: 'Movie', title: 'The Snare', year: 2025, tmdb_id: 1500001 } }),

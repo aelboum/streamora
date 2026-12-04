@@ -20,7 +20,7 @@ function client(answer, seen = []) {
   });
 }
 
-test('own: off by default in the build', () => { assert.equal(OWN_TRANSLATE, false); });
+test('own: on in the build (relay route live since 2026-12-04)', () => { assert.equal(OWN_TRANSLATE, true); });
 
 test('own: only en → nl; sends cue numbers and texts, no times', async () => {
   const seen = [];

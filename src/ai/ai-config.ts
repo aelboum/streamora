@@ -48,6 +48,7 @@ export const AI_PAIRING_URL = 'https://pair.elitestreamplayer.com';
 
 /**
  * Extra English → Dutch subtitle translator on the owner's server (subtitles/own-translate.ts),
- * reached through the relay above. Off until the owner releases it.
+ * reached through the relay above. On since the relay route went live (2026-12-04); with false the
+ * subtitle menu shows no "own" row and nothing is sent.
  */
-export const OWN_TRANSLATE: boolean = false;
+export const OWN_TRANSLATE: boolean = true;

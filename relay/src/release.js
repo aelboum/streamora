@@ -9,16 +9,16 @@ export const RELEASE = {
   v: 1,
   apps: {
     samsung: {
-      version: '0.3.6',
-      date: '2026-12-03',
+      version: '0.3.7',
+      date: '2026-12-04',
       url: '',
-      direct: false,
+      direct: true,
       notes: {
-        en: ['Record live TV to a USB drive', 'Reminders marked in the TV guide'],
-        nl: ['Live tv opnemen op een USB-stick', 'Herinneringen zichtbaar in de tv-gids'],
-        de: ['Live-TV auf ein USB-Laufwerk aufnehmen', 'Erinnerungen im TV-Guide markiert'],
-        es: ['Grabar TV en directo en una unidad USB', 'Recordatorios marcados en la guía'],
-        fr: ['Enregistrer la télé en direct sur une clé USB', 'Rappels indiqués dans le guide TV']
+        en: ['Update from the TV with one press', 'Subtitles from SubDL as well', 'Translate English subtitles into Dutch', 'AUTO SYNC for subtitle timing', 'Scheduled recordings from the TV guide'],
+        nl: ['Updaten vanaf de tv met één druk', 'Ook ondertitels van SubDL', 'Engelse ondertitels vertalen naar het Nederlands', 'AUTO SYNC voor de timing van ondertitels', 'Opnames plannen vanuit de tv-gids'],
+        de: ['Update direkt am Fernseher', 'Untertitel auch von SubDL', 'Englische Untertitel ins Niederländische übersetzen', 'AUTO SYNC für das Untertitel-Timing', 'Aufnahmen im TV-Guide planen'],
+        es: ['Actualizar desde el televisor', 'Subtítulos también de SubDL', 'Traducir subtítulos ingleses al neerlandés', 'AUTO SYNC para sincronizar subtítulos', 'Grabaciones programadas desde la guía'],
+        fr: ['Mise à jour depuis le téléviseur', 'Sous-titres aussi de SubDL', 'Traduire les sous-titres anglais en néerlandais', 'AUTO SYNC pour caler les sous-titres', 'Enregistrements programmés depuis le guide TV']
       }
     },
     android: null,

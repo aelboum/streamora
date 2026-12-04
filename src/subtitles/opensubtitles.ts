@@ -129,6 +129,37 @@ export function titleWords(s: string): string[] {
 }
 
 /** Same film title: every word of the shorter title is in the longer one, which has at most 2 more. */
+/**
+ * Uploader text (release names, film titles) as the TV fonts can show it (2026-12-04: SubDL's
+ * "[𝐜𝐅𝐩𝐑] 𝐓𝐇𝐄 𝐆𝐇𝐎𝐒𝐓 𝐀𝐍𝐃 𝐓𝐇𝐄 𝐆𝐔𝐍" showed as "????"). Styled letters and digits (mathematical
+ * alphanumerics U+1D400–U+1D7FF, full-width forms) become plain ones; other characters outside the
+ * basic plane (emoji) and control characters are dropped; spaces collapsed.
+ */
+export function displayText(s: string, max: number): string {
+  const out: string[] = [];
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
+      const lo = s.charCodeAt(i + 1);
+      i++;
+      if (lo < 0xdc00 || lo > 0xdfff) { continue; }
+      const cp = (c - 0xd800) * 0x400 + (lo - 0xdc00) + 0x10000;
+      if (cp >= 0x1d400 && cp < 0x1d400 + 13 * 52) {
+        const k = (cp - 0x1d400) % 52;
+        out.push(String.fromCharCode(k < 26 ? 65 + k : 97 + k - 26));
+      } else if (cp >= 0x1d7ce && cp <= 0x1d7ff) {
+        out.push(String.fromCharCode(48 + (cp - 0x1d7ce) % 10));
+      }
+      continue;
+    }
+    if (c >= 0xd800 && c <= 0xdfff) { continue; }
+    if (c >= 0xff01 && c <= 0xff5e) { out.push(String.fromCharCode(c - 0xfee0)); continue; }
+    if (c < 0x20 || (c >= 0x7f && c < 0xa0) || (c >= 0xfe00 && c <= 0xfe0f) || c === 0x200d) { out.push(c < 0x20 ? ' ' : ''); continue; }
+    out.push(s.charAt(i));
+  }
+  return out.join('').replace(/\s+/g, ' ').replace(/^ | $/g, '').slice(0, max);
+}
+
 export function sameTitle(a: string, b: string): boolean {
   const wa = titleWords(a);
   const wb = titleWords(b);
@@ -224,9 +255,19 @@ export interface OpenSubtitlesDeps {
   now: () => number;
 }
 
-type Got<T> = { ok: true; value: T } | { ok: false; error: ProviderError };
+export type Got<T> = { ok: true; value: T } | { ok: false; error: ProviderError };
 
-export function createOpenSubtitlesProvider(d: OpenSubtitlesDeps): SubtitleProvider {
+export interface RelayCaller {
+  st: ProviderStatus;
+  fail(e: ProviderError): Got<never>;
+  get<T>(path: string, timeoutMs: number, maxChars: number, parse: (body: Record<string, unknown>) => T | null): { result: Promise<Got<T>>; cancel(): void };
+}
+
+/**
+ * GET on the relay's subtitle routes ({v:1, …} answers; a refusal carries `error`), with the status
+ * the aggregator reads. Shared by every source the relay serves (OpenSubtitles, SubDL).
+ */
+export function createRelayCaller(d: { http: HttpClient; base: string; now: () => number }): RelayCaller {
   const host = d.base.replace(/^https:\/\//, '').replace(/\/.*$/, '');
   const st: ProviderStatus = { available: d.base.indexOf('https://') === 0, quotaRemaining: null, resetAt: null, lastError: null };
 
@@ -278,6 +319,13 @@ export function createOpenSubtitlesProvider(d: OpenSubtitlesDeps): SubtitleProvi
     return { result: result, cancel: function () { h.abort(); } };
   }
 
+  return { st: st, fail: fail, get: get };
+}
+
+export function createOpenSubtitlesProvider(d: OpenSubtitlesDeps): SubtitleProvider {
+  const relay = createRelayCaller(d);
+  const st = relay.st;
+  const get = relay.get;
   return {
     id: OPENSUBTITLES_ID,
     languages: function () { return []; },
@@ -306,9 +354,9 @@ export function createOpenSubtitlesProvider(d: OpenSubtitlesDeps): SubtitleProvi
           const exact = r.hash === true && !!q.movieHash;
           out.push({
             provider: OPENSUBTITLES_ID, id: String(r.id), language: r.lang, format: 'srt', forced: r.forced === true, hearingImpaired: r.hi === true,
-            releaseName: r.release, fps: typeof r.fps === 'number' && r.fps > 0 ? r.fps : null, hashMatch: exact, downloads: r.dl > 0 ? r.dl : 0,
+            releaseName: displayText(r.release, 120), fps: typeof r.fps === 'number' && r.fps > 0 ? r.fps : null, hashMatch: exact, downloads: r.dl > 0 ? r.dl : 0,
             confidence: exact ? EXACT_CONFIDENCE : confidenceOf(r, by), aiTranslated: r.ai === true,
-            featureTitle: film && film.title ? film.title : '', featureYear: film ? film.year : null,
+            featureTitle: film && film.title ? displayText(film.title, 120) : '', featureYear: film ? film.year : null,
             identity: identityOf(film, q, r.hash === true), trusted: r.trusted === true
           });
         }

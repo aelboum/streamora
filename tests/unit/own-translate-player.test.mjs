@@ -115,7 +115,7 @@ test('own row: an extra choice; using it sends nothing to the AI, and both resul
   assert.equal(p.ownCalls.length, 1);
   assert.equal(p.ai.calls.length, 0, 'the AI layer was not used');
   assert.ok(p.selected().some((n) => /EliteStream translation from English/.test(n)), JSON.stringify(p.selected()));
-  const original = p.names().find((n) => /^English · SRT/.test(n));
+  const original = p.names().find((n) => /^(English · SRT|EN-)/.test(n));
   assert.ok(original, JSON.stringify(p.names()));
   await p.activate(original);
   assert.equal(has(p.names(), AI), 1, JSON.stringify(p.names()));

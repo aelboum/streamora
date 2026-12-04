@@ -262,7 +262,9 @@ test('S2 player: embedded ↔ external in the real sheet never draws two sources
 
   screen.subtitles().addExternal(external('test:1', { language: 'fre' }));
   key('down'); key('right'); key('right'); key('ok');
-  assert.deepEqual(names(), ['English', 'Off', 'Dutch', 'English', 'French · SRT · Release.1080p · Test']);
+  // Round 1 (2026-12-04): the sheet opens on the subtitle chosen now ("Off"); counted from the top here.
+  for (let i = 0; i < 30; i++) { key('up'); }
+  assert.deepEqual(names(), ['English', 'Off', 'Dutch', 'English', 'French · SRT · Release.1080p · Test', 'Subtitle look ▸']);
   // Embedded Dutch first.
   key('down'); key('down'); key('ok');
   assert.deepEqual(trackCalls().pop(), { op: 'track', kind: 'text', id: 2 });
@@ -275,7 +277,7 @@ test('S2 player: embedded ↔ external in the real sheet never draws two sources
   assert.deepEqual(lines(), [], 'Dutch cue gone the moment the external subtitle is picked');
   // AI-05 section 8 (D4): the saved language is the translation target, so a pick in another language keeps it.
   assert.equal(trackPrefs.get().text, 'nld', 'the saved preference is kept (and stays a language)');
-  assert.deepEqual(rows().map((r) => /is-selected/.test(r.className)), [true, false, false, false, true, false, false, false, false], '(+ the 4 subtitle look rows)');
+  assert.deepEqual(rows().map((r) => /is-selected/.test(r.className)), [true, false, false, false, true, false, false], '(+ the closed Sync and Subtitle look rows)');
   fe.emit({ type: 'subtitle', text: 'Late Dutch cue' });
   assert.deepEqual(lines(), [], 'engine cues ignored while the external subtitle is on');
   advance(10500);

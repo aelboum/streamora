@@ -92,6 +92,7 @@ import type { VodService } from '../services/vod-service.ts';
 import { registerVodScreens } from '../screens/vod-screens.ts';
 import { probeSource, xhrRangeFetch } from '../player/media-probe.ts';
 import { createOpenSubtitlesProvider, installId } from '../subtitles/opensubtitles.ts';
+import { createSubdlProvider } from '../subtitles/subdl.ts';
 import { fingerprintSource } from '../subtitles/moviehash.ts';
 import { createChoiceStore } from '../subtitles/memory.ts';
 import { AI_PAIRING_URL, OWN_TRANSLATE } from '../ai/ai-config.ts';
@@ -122,7 +123,12 @@ import { createDeviceLink } from '../services/device-link.ts';
 import type { ReceivedPlaylist } from '../services/device-link.ts';
 import { createDevicePanel } from '../components/device-panel.ts';
 import { createUpdateChecker, DOWNLOAD_PAGE } from '../services/update-check.ts';
+import type { InstallResult } from '../services/update-install.ts';
 import type { UpdateInfo, UpdateResult } from '../services/update-check.ts';
+import { createUpdateInstaller } from '../services/update-install.ts';
+import { readState } from '../services/update-package.ts';
+import { UPDATE_PUBLIC_KEY } from './update-key.ts';
+import { createConfirmDialog } from '../screens/confirm-dialog.ts';
 import { createRecordedIndex } from '../services/recorded.ts';
 import { createScheduler } from '../services/schedule.ts';
 import type { Scheduler } from '../services/schedule.ts';
@@ -156,6 +162,10 @@ export interface AppDeps {
   clearTimer: (handle: unknown) => void;
   /** Creates the playback engine (AVPlay on the TV); absent or null = no playback. */
   engineFactory?: (log: Logger) => PlaybackEngine | null;
+  /** Starts the app again (update installed); absent = updates are only announced. */
+  restart?: () => void;
+  /** Tests: another update key. */
+  updateKey?: string;
 }
 
 export interface AppContext {
@@ -203,6 +213,8 @@ export interface AppContext {
   /** Start-up findings for diagnostics (capabilities missing, config fixes). */
   warnings: string[];
   startedAt: number;
+  restart: (() => void) | null;
+  updateKey: string;
 }
 
 /**
@@ -381,7 +393,8 @@ export function createAppContext(deps: AppDeps): AppContext {
       kv: kv, keyStore: platform.keyStore, files: platform.fileStore, xhrFactory: platform.xhrFactory,
       log: log.child('ai'), now: deps.now, setTimer: deps.setTimer, clearTimer: deps.clearTimer
     }),
-    warnings: warnings, startedAt: startedAt
+    warnings: warnings, startedAt: startedAt,
+    restart: deps.restart || null, updateKey: deps.updateKey === undefined ? UPDATE_PUBLIC_KEY : deps.updateKey
   };
 }
 
@@ -636,7 +649,35 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
     router.openOverlay('confirm', { title: title, paragraphs: paragraphs, buttons: buttons, variant: 'ss-dialog--programme' } as unknown as Record<string, unknown>);
   }
   function updateText(i: UpdateInfo, current: string): string[] {
-    return [t('upd.yours', { version: current })].concat(i.notes.map(function (n) { return '• ' + n; })).concat([t('upd.where', { page: DOWNLOAD_PAGE })]);
+    return [t('upd.yours', { version: current })].concat(i.notes.map(function (n) { return '• ' + n; })).concat(canInstall(i) ? [] : [t('upd.where', { page: DOWNLOAD_PAGE })]);
+  }
+  // "Update now": the signed package is stored, then the app starts again with it.
+  const local = ctx.platform.localStore;
+  const restart = ctx.restart;
+  const installer = updates && ctx.ai.pairing && restart && local && ctx.platform.fileStore && /^[0-9a-f]{64}$/.test(ctx.updateKey) ? createUpdateInstaller({
+    http: ctx.ai.pairing.http, baseUrl: ctx.ai.pairing.baseUrl, files: ctx.platform.fileStore, local: local, key: ctx.updateKey, app: updateApp, current: ctx.build.version
+  }) : null;
+  const UPDATE_PROGRESS = 'update-progress';
+  router.register(UPDATE_PROGRESS, function (p, nav) { return createConfirmDialog(doc, p as unknown as ConfirmParams, nav); });
+  function canInstall(i: UpdateInfo): boolean { return !!installer && i.direct; }
+  function updateNow(i: UpdateInfo): DialogButton[] {
+    const inst = installer;
+    if (!inst || !i.direct) { return []; }
+    return [{ label: t('upd.now'), run: function () {
+      const title = t('upd.new', { version: i.version });
+      const close = [{ label: t('common.close') }];
+      if (recorder && recorder.active()) { updateDialog(title, [t('upd.recording')], close); return; }
+      router.openOverlay(UPDATE_PROGRESS, { title: title, paragraphs: [t('upd.loading'), t('upd.loadingHint')], buttons: close });
+      inst.install(i.version).then(undefined, function (): InstallResult { return 'offline'; }).then(function (r) {
+        // Message closed (or another one opened): the viewer went on; a stored update waits for the next start.
+        if (router.overlay() !== UPDATE_PROGRESS) { return; }
+        router.closeOverlay();
+        if (r !== 'ok') { updateDialog(title, [t(r === 'offline' ? 'upd.offline' : 'upd.failed')], close); return; }
+        if (recorder && recorder.active()) { updateDialog(title, [t('upd.next')], close); return; }
+        if (ctx.engine) { ctx.engine.stop(); }
+        if (restart) { restart(); }
+      });
+    } }];
   }
   const updateRows = updates ? {
     auto: updates.auto, setAuto: updates.setAuto,
@@ -646,7 +687,7 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
         const st = router.stack();
         if (router.overlay() || st[st.length - 1] !== 'settings') { return; } // the viewer went on
         const close = [{ label: t('common.close') }];
-        if (r.state === 'new') { updateDialog(t('upd.new', { version: r.info.version }), updateText(r.info, updates.current), close); return; }
+        if (r.state === 'new') { updateDialog(t('upd.new', { version: r.info.version }), updateText(r.info, updates.current), updateNow(r.info).concat(close)); return; }
         updateDialog(t('upd.check'), [r.state === 'latest' ? t('upd.latest', { version: updates.current }) : r.state === 'none' ? t('upd.none') : t('upd.offline')], close);
       });
     }
@@ -892,6 +933,9 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
       },
       subtitleProviders: [createOpenSubtitlesProvider({
         http: ctx.http, base: AI_PAIRING_URL, now: now, installId: function () { return installId(ctx.kv); }
+      }), createSubdlProvider({
+        // SubDL through the same relay as OpenSubtitles (owner, 2026-12-04; docs/SUBDL-AUDIT.md).
+        http: ctx.http, base: AI_PAIRING_URL, now: now, installId: function () { return installId(ctx.kv); }
       })]
     });
   }
@@ -1061,15 +1105,15 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
       if (!updates.due()) { return; }
       updates.check().then(function (r) {
         if (r.state === 'offline') { return; } // again at the next start
-        if (r.state !== 'new' || updates.skipped(r.info.version)) { updates.checked(); return; }
+        if (r.state !== 'new' || updates.skipped(r.info.version) || (local && readState(local).bad === r.info.version)) { updates.checked(); return; }
         const st = router.stack();
         const top = st[st.length - 1];
         // Never over something that is being watched or recorded, or another dialog: asked the next time.
         if (router.overlay() || top === 'player' || top === 'vod-player' || top === 'live-tv' || (recorder && recorder.active())) { return; }
         updates.checked();
         const v = r.info.version;
-        updateDialog(t('upd.new', { version: v }), updateText(r.info, updates.current), [
-          { label: t('device.later') }, { label: t('upd.skip'), run: function () { updates.skip(v); } }]);
+        updateDialog(t('upd.new', { version: v }), updateText(r.info, updates.current), updateNow(r.info).concat([
+          { label: t('device.later') }, { label: t('upd.skip'), run: function () { updates.skip(v); } }]));
       }, function () { /* next time */ });
     };
     const soon = function (): void {

@@ -7,7 +7,7 @@
 // Memory: the cues become one flat, non-overlapping list (overlapping cues are shown together), about
 // 2 small entries per cue: ~1,500 cues for a 2-hour film. Nothing is kept after destroy().
 import type { Cue } from './types.ts';
-import { NO_TIMING, nudged, toSubtitleMs } from './timing.ts';
+import { NO_TIMING, nudged, toSubtitleMs, toVideoMs } from './timing.ts';
 import type { Timing } from './timing.ts';
 
 /** Non-overlapping segments on the subtitle clock, sorted by start. */
@@ -15,6 +15,12 @@ export interface CueTrack {
   starts: number[];
   ends: number[];
   texts: string[];
+  /**
+   * AUTO SYNC: where each cue starts (sorted), for the list of lines to sync on: overlapping cues
+   * merge into segments above, which would hide the real start of the second cue. The texts are the
+   * same strings as the cues' (no copies).
+   */
+  lines?: Array<{ startMs: number; text: string }>;
 }
 
 /** Flattens cues into segments; where cues overlap, their texts are shown together (first-started on top). */
@@ -22,7 +28,10 @@ export function buildTrack(cues: Cue[]): CueTrack {
   const bounds: number[] = [];
   for (let i = 0; i < cues.length; i++) { bounds.push(cues[i].startMs, cues[i].endMs); }
   bounds.sort(function (a, b) { return a - b; });
-  const track: CueTrack = { starts: [], ends: [], texts: [] };
+  const track: CueTrack = { starts: [], ends: [], texts: [], lines: [] };
+  for (let i = 0; i < cues.length; i++) {
+    if (cues[i].endMs > cues[i].startMs && track.lines) { track.lines.push({ startMs: cues[i].startMs, text: cues[i].text }); }
+  }
   let next = 0; // first cue not yet started (cues are sorted by start)
   const active: Cue[] = [];
   for (let b = 0; b < bounds.length - 1; b++) {
@@ -88,6 +97,8 @@ export interface CueScheduler {
   nudge(steps: number): Timing;
   /** The text on screen now. */
   text(): string;
+  /** AUTO SYNC: the playback position the scheduler runs on now (between the 1 s reports); −1 before the first. */
+  clock(): number;
   /** Stops timers and clears the text. */
   destroy(): void;
 }
@@ -98,8 +109,17 @@ export const JITTER_MS = 350;
 const MAX_SLEEP_MS = 2000;
 const MIN_SLEEP_MS = 15;
 
+function copyTiming(t: Timing): Timing {
+  const c: Timing = { offsetMs: t.offsetMs, rate: t.rate > 0 ? t.rate : 1 };
+  if (t.points && t.points.length) {
+    c.points = [];
+    for (let i = 0; i < t.points.length; i++) { c.points.push({ subMs: t.points[i].subMs, videoMs: t.points[i].videoMs }); }
+  }
+  return c;
+}
+
 export function createCueScheduler(d: SchedulerDeps): CueScheduler {
-  let timing: Timing = d.timing || NO_TIMING;
+  let timing: Timing = copyTiming(d.timing || NO_TIMING);
   let anchorPos = 0;
   let anchorAt = 0;
   let playing = false;
@@ -133,7 +153,7 @@ export function createCueScheduler(d: SchedulerDeps): CueScheduler {
       const n = nextStart(d.track, t);
       if (n >= 0) { boundary = d.track.starts[n]; }
     }
-    let sleep = boundary >= 0 ? (boundary - t) * timing.rate : MAX_SLEEP_MS;
+    let sleep = boundary >= 0 ? toVideoMs(boundary, timing) - position() : MAX_SLEEP_MS;
     sleep = Math.max(MIN_SLEEP_MS, Math.min(MAX_SLEEP_MS, Math.ceil(sleep)));
     timer = d.setTimer(function () { timer = null; render(); }, sleep);
   }
@@ -142,7 +162,7 @@ export function createCueScheduler(d: SchedulerDeps): CueScheduler {
     if (dead) { return; }
     anchorPos = position();
     anchorAt = d.now();
-    timing = { offsetMs: t.offsetMs, rate: t.rate > 0 ? t.rate : 1 };
+    timing = copyTiming(t);
     render();
   }
 
@@ -159,13 +179,14 @@ export function createCueScheduler(d: SchedulerDeps): CueScheduler {
       render();
     },
     setTiming: setTiming,
-    timing: function (): Timing { return { offsetMs: timing.offsetMs, rate: timing.rate }; },
+    timing: function (): Timing { return copyTiming(timing); },
     nudge: function (steps: number): Timing {
       const t = nudged(timing, steps);
       setTiming(t);
       return t;
     },
     text: function (): string { return shown; },
+    clock: function (): number { return known ? position() : -1; },
     destroy: function (): void {
       if (dead) { return; }
       clearWake();

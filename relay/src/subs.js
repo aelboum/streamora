@@ -7,6 +7,7 @@
 //
 //   GET /v1/subs/search?type=movie|episode&tmdb=<n>&season=<n>&episode=<n>&q=<title>&year=<n>&lang=en,nl&iid=<id>
 //   GET /v1/subs/download?file=<file_id>&iid=<id>
+//   GET /v1/subs/subdl/search, /v1/subs/subdl/download   SubDL, same pattern (see subdl.js)
 //
 // Every answer is JSON with HTTP 200, so the TV can read the reason of a refusal:
 //   {v:1, rows:[…], quota}                       search
@@ -26,6 +27,8 @@
 //     identical requests in flight share one provider call.
 // Nothing is stored except counters and those short-lived links: no subtitle text, no search
 // answers, no IP addresses (only a salted daily hash). Nothing is shared between installations.
+
+import { subdlSearchQuery, subdlDownloadQuery, subdlSearch, subdlDownload } from './subdl.js';
 
 export const OS_API = 'https://api.opensubtitles.com/api/v1';
 export const DEFAULT_UA = 'EliteStream v0.3.5';
@@ -90,6 +93,28 @@ function intIn(s, min, max) {
  * OpenSubtitles asks). null = bad request. Only these fields reach the provider.
  */
 export function subsSearchQuery(sp) {
+  const f = searchFields(sp);
+  if (!f) { return null; }
+  const p = [];
+  if (f.hash) { p.push(['moviehash', f.hash]); }
+  if (f.tmdb) {
+    if (f.type === 'movie') { p.push(['tmdb_id', f.tmdb]); } else { p.push(['parent_tmdb_id', f.tmdb], ['season_number', String(f.season)], ['episode_number', String(f.episode)]); }
+  } else {
+    p.push(['query', f.q.toLowerCase()]);
+    if (f.year !== null) { p.push(['year', String(f.year)]); }
+    if (f.type === 'episode') { p.push(['season_number', String(f.season)], ['episode_number', String(f.episode)]); }
+  }
+  p.push(['languages', f.langs.join(',')], ['type', f.type]);
+  p.sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; });
+  const qs = p.map(function (kv) { return kv[0] + '=' + encodeURIComponent(kv[1]); }).join('&');
+  return { qs: qs, iid: f.iid, by: f.tmdb ? 'id' : 'query' };
+}
+
+/**
+ * The TV's search parameters, validated (shared by every source the relay serves). null = bad
+ * request. Languages lower case, sorted, at most 3.
+ */
+export function searchFields(sp) {
   const type = sp.get('type');
   if (type !== 'movie' && type !== 'episode') { return null; }
   const iid = sp.get('iid') || '';
@@ -122,19 +147,7 @@ export function subsSearchQuery(sp) {
   // File fingerprint (OpenSubtitles movie hash, 16 hex digits), computed on the TV. Optional.
   const hash = (sp.get('hash') || '').toLowerCase();
   if (hash && !/^[0-9a-f]{16}$/.test(hash)) { return null; }
-  const p = [];
-  if (hash) { p.push(['moviehash', hash]); }
-  if (tmdb) {
-    if (type === 'movie') { p.push(['tmdb_id', tmdb]); } else { p.push(['parent_tmdb_id', tmdb], ['season_number', String(season)], ['episode_number', String(episode)]); }
-  } else {
-    p.push(['query', q.toLowerCase()]);
-    if (year !== null) { p.push(['year', String(year)]); }
-    if (type === 'episode') { p.push(['season_number', String(season)], ['episode_number', String(episode)]); }
-  }
-  p.push(['languages', langs.join(',')], ['type', type]);
-  p.sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; });
-  const qs = p.map(function (kv) { return kv[0] + '=' + encodeURIComponent(kv[1]); }).join('&');
-  return { qs: qs, iid: iid, by: tmdb ? 'id' : 'query' };
+  return { type: type, iid: iid, tmdb: tmdb, q: q, year: year, season: season, episode: episode, langs: langs, hash: hash };
 }
 
 /** Download parameters: a numeric file id and the installation id. */
@@ -208,11 +221,15 @@ export function subtitleFormatOf(text) {
 export async function subsRoute(request, url, env) {
   if (request.method === 'OPTIONS') { return new Response(null, { status: 204, headers: SUBS_HEADERS }); }
   if (request.method !== 'GET') { return reply(405, { v: 1, error: 'method' }); }
-  const op = url.pathname === '/v1/subs/search' ? 'search' : url.pathname === '/v1/subs/download' ? 'download' : '';
+  const path = url.pathname;
+  const op = path === '/v1/subs/search' ? 'search' : path === '/v1/subs/download' ? 'download'
+    : path === '/v1/subs/subdl/search' ? 'subdl-search' : path === '/v1/subs/subdl/download' ? 'subdl-download' : '';
   if (!op) { return reply(404, { v: 1, error: 'not-found' }); }
-  const q = op === 'search' ? subsSearchQuery(url.searchParams) : subsDownloadQuery(url.searchParams);
+  const sp = url.searchParams;
+  const q = op === 'search' ? subsSearchQuery(sp) : op === 'download' ? subsDownloadQuery(sp) : op === 'subdl-search' ? subdlSearchQuery(sp) : subdlDownloadQuery(sp);
   if (!q) { return reply(400, { v: 1, error: 'bad-request' }); }
-  if (!env || !env.OPENSUBTITLES_API_KEY || !env.SUBS) { return reply(200, { v: 1, error: 'unavailable' }); }
+  const key = op.indexOf('subdl-') === 0 ? env && env.SUBDL_API_KEY : env && env.OPENSUBTITLES_API_KEY;
+  if (!key || !env.SUBS) { return reply(200, { v: 1, error: 'unavailable' }); }
   const ip = request.headers.get('CF-Connecting-IP') || '';
   const stub = env.SUBS.get(env.SUBS.idFromName('global'));
   return stub.fetch('https://subs.internal/' + op, { method: 'POST', headers: { 'x-ip': ip }, body: JSON.stringify(q) });
@@ -340,6 +357,17 @@ export class SubsGate {
     if (!q) { return reply(400, { v: 1, error: 'bad-request' }); }
     const ip = request.headers.get('x-ip') || '';
     if (op === 'search') { return reply(200, await this.search(q, ip)); }
+    if (op === 'subdl-search') { return reply(200, await subdlSearch(this, q)); }
+    if (op === 'subdl-download') {
+      const key = 'sd:' + q.iid + ':' + q.file;
+      let p = this.inflight.get(key);
+      if (!p) {
+        const self = this;
+        p = subdlDownload(this, q).finally(function () { self.inflight.delete(key); });
+        this.inflight.set(key, p);
+      }
+      return reply(200, await p);
+    }
     if (op === 'download') {
       const key = q.iid + ':' + q.file;
       // Identical requests in flight share one provider call (a double press, a quick retry).

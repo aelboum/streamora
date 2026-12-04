@@ -24,7 +24,7 @@ function unescapeXml(s) {
 export function checkReleaseDir(dir, opts) {
   const errors = [];
   const withConfig = !opts || opts.config !== false;
-  for (const f of withConfig ? ['app.js', 'app.css', 'index.html', 'config.xml', 'icon.png'] : ['app.js', 'app.css', 'index.html', 'icon.png']) {
+  for (const f of withConfig ? ['boot.js', 'app.js', 'app.css', 'index.html', 'config.xml', 'icon.png'] : ['boot.js', 'app.js', 'app.css', 'index.html', 'icon.png']) {
     if (!existsSync(join(dir, f))) {
       errors.push('missing ' + f);
     }
@@ -32,7 +32,7 @@ export function checkReleaseDir(dir, opts) {
   if (errors.length) {
     return { ok: false, errors };
   }
-  const js = readFileSync(join(dir, 'app.js'), 'utf8');
+  const js = readFileSync(join(dir, 'boot.js'), 'utf8') + readFileSync(join(dir, 'app.js'), 'utf8');
   for (const m of DEV_ONLY_MARKERS) {
     if (js.indexOf(m) >= 0) {
       errors.push('app.js contains dev-only marker: ' + m);

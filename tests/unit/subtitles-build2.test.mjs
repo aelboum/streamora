@@ -136,8 +136,8 @@ test('build 2: the fingerprint reaches OpenSubtitles; exact matches first per la
   assert.deepEqual(r.candidates.map((c) => [c.id, c.language, c.hashMatch, c.confidence]), [
     ['3', 'nl', true, EXACT_CONFIDENCE], ['1', 'nl', false, 30], ['2', 'en', true, EXACT_CONFIDENCE]
   ], 'Dutch first; within Dutch the exact match first; The Long Shot and the Vikings collision dropped');
-  assert.equal(candidateLabel(t, r.candidates[0], 'OpenSubtitles'), 'Dutch · Exact match · The Last Shot (2025) · NL.exact · OpenSubtitles');
-  assert.equal(candidateLabel(t, r.candidates[1], 'OpenSubtitles'), 'Dutch · The Last Shot (2025) · NL.plain · OpenSubtitles');
+  assert.equal(candidateLabel(t, r.candidates[0], 'OpenSubtitles'), 'NL-The Last Shot (2025) · Exact match · OS');
+  assert.equal(candidateLabel(t, r.candidates[1], 'OpenSubtitles'), 'NL-The Last Shot (2025) · OS');
   // Without a fingerprint no row is called exact, even if the provider flags one.
   const r2 = await p.search({ kind: 'movie', title: 'Last Shot', year: 2025, languages: ['nl', 'en'] }).result;
   assert.equal(r2.candidates.some((c) => c.hashMatch), false);

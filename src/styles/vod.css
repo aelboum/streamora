@@ -764,6 +764,9 @@ div.ss-details {
 }
 
 .ss-subs--high { bottom: 220px; }
+/* Round 1 (2026-12-04): while the Audio & subtitles sheet is open (600 px on the right), the
+   subtitles move into the free part of the screen, so they are never hidden behind it. */
+.ss-subs--sheet { left: 60px; right: 660px; }
 .ss-subs--raised { bottom: 330px; }
 
 .ss-subs__line {
@@ -868,6 +871,42 @@ div.ss-details {
 
 .ss-tracks__check { width: 40px; font-size: 36px; text-align: right; }
 .ss-tracks__row.is-focused .ss-tracks__check { color: {{color.bg}}; }
+
+/* Round 1: a second, smaller line under a row label (e.g. the sync step). */
+.ss-tracks__body { flex: 1; min-width: 0; }
+.ss-tracks__hint {
+  margin-top: 4px;
+  font-size: 22px;
+  line-height: 28px;
+  color: {{color.textTertiary}};
+}
+.ss-tracks__row.is-focused .ss-tracks__hint { color: {{color.bg}}; opacity: 0.7; }
+/* Owner, 2026-12-04: the release name only under the focused result row. */
+.ss-tracks__hint.is-detail { display: none; }
+.ss-tracks__row.is-focused .ss-tracks__hint.is-detail { display: block; }
+/* The name row of a part that opens and closes (Sync, Subtitle look). */
+.ss-tracks__row.is-fold { font-weight: bold; }
+
+/* Round 1: rows that only tell something are plain text: ▲▼ skip them. */
+.ss-tracks__row.is-note {
+  min-height: 0;
+  margin: -4px 0 12px 0;
+  padding: 0 24px;
+  font-size: 24px;
+  line-height: 32px;
+  color: {{color.textTertiary}};
+}
+
+/* Round 1: a short explanation under the sheet title (AUTO SYNC list). */
+.ss-tracks__lead {
+  -webkit-flex: none;
+  flex: none;
+  margin: -16px 0 24px 0;
+  font-size: 26px;
+  line-height: 34px;
+  color: {{color.textBody}};
+}
+.ss-tracks__lead.is-hidden { display: none; }
 
 .ss-tracks__empty {
   font-size: 26px;

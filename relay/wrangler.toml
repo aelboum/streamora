@@ -36,9 +36,18 @@ class_name = "SubsGate"
 tag = "v2"
 new_sqlite_classes = ["SubsGate"]
 
+# Playlists by MAC address (relay/src/device.js): one sealed mailbox per TV. Free plan.
+[[durable_objects.bindings]]
+name = "DEVICE"
+class_name = "DeviceBox"
+
+[[migrations]]
+tag = "v3"
+new_sqlite_classes = ["DeviceBox"]
+
 # Own subtitle translator (relay/src/translate.js): day counters only. Off until TRANSLATE_URL (https
 # origin of the tunnel) and the secrets TRANSLATE_TOKEN, ACCESS_CLIENT_ID, ACCESS_CLIENT_SECRET are set.
-# Tag v4: v3 is the DeviceBox migration, which must be merged before this is deployed.
+# Tag v4 comes after v3 (DeviceBox): Cloudflare applies migrations in order.
 [[durable_objects.bindings]]
 name = "TRANSLATE"
 class_name = "TranslateGate"

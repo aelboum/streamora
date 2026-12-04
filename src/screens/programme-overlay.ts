@@ -1,6 +1,6 @@
 // TV guide: details of a programme that is not on now (OK on an upcoming or an ended programme
 // without catch-up). Title, channel, time, description and buttons:
-//   upcoming: Remind me / Cancel reminder · Watch channel · AI info
+//   upcoming: Remind me / Cancel reminder · Record / Cancel recording · Watch channel · AI info
 //   ended:    Watch channel · Search in Movies & Series (K) · AI info   (note: no catch-up)
 // "Watch channel" plays what is on now. Back closes the dialog.
 import type { HostLayer, Router, Screen } from '../navigation/router.ts';
@@ -27,6 +27,9 @@ export interface ProgrammeParams {
    *  or null when it could not be set (list full, programme started meanwhile). */
   reminded?: boolean;
   toggleReminder?: () => boolean | null;
+  /** Upcoming only: a recording is scheduled; toggleRecord() returns the new state or the text key of the reason. */
+  recorded?: boolean;
+  toggleRecord?: () => boolean | string;
   watch: () => void;
   ai: () => void;
   /** K: ended programme without catch-up: look for it in the provider's films and series. */
@@ -44,6 +47,7 @@ function clock(ms: number): string { const x = new Date(ms); return two(x.getHou
 export function createProgrammeOverlay(d: ProgrammeDeps, p: ProgrammeParams, nav: Router): Screen {
   const t = d.t;
   let reminded = !!p.reminded;
+  let recorded = !!p.recorded;
   let buttons: ButtonList | null = null;
   let actions: Array<() => void> = [];
   let box: HTMLElement | null = null;
@@ -77,6 +81,17 @@ export function createProgrammeOverlay(d: ProgrammeDeps, p: ProgrammeParams, nav
         paintButtons(0);
       });
     }
+    if (p.state === 'upcoming' && p.toggleRecord) {
+      const record = p.toggleRecord;
+      const at = labels.length;
+      labels.push(recorded ? t('prog.unrecord') : t('prog.record'));
+      actions.push(function () {
+        const r = record();
+        if (typeof r === 'boolean') { recorded = r; }
+        if (note) { note.textContent = typeof r === 'string' ? t(r) : r ? t('prog.recordSet') : reminded ? t('prog.reminded') : ''; }
+        paintButtons(at);
+      });
+    }
     labels.push(t('prog.watch'));
     actions.push(then(p.watch));
     if (p.state === 'ended' && p.search) {
@@ -96,7 +111,7 @@ export function createProgrammeOverlay(d: ProgrammeDeps, p: ProgrammeParams, nav
   return {
     mount: function (layer: HostLayer) {
       box = h(d.doc, 'div', { className: 'ss-dialog__buttons' });
-      note = h(d.doc, 'div', { className: 'ss-aiinfo__meta ss-muted', text: p.state === 'ended' ? t('prog.noCatchup') : reminded ? t('prog.reminded') : '' });
+      note = h(d.doc, 'div', { className: 'ss-aiinfo__meta ss-muted', text: p.state === 'ended' ? t('prog.noCatchup') : recorded ? t('prog.recordSet') : reminded ? t('prog.reminded') : '' });
       const when = h(d.doc, 'div', { className: 'ss-aiinfo__when ss-muted', text: p.channel + ' · ' + clock(p.start) + ' – ' + clock(p.end) });
       const age = ageBadge(d.doc, p.rating);
       if (age) { when.appendChild(age); }

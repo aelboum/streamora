@@ -27,6 +27,9 @@ import { AI_INFO_SCREEN } from './ai-info-overlay.ts';
 import type { AiInfoParams } from './ai-info-overlay.ts';
 import { PROGRAMME_SCREEN } from './programme-overlay.ts';
 import type { ProgrammeParams } from './programme-overlay.ts';
+import type { RecordedIndex } from '../services/recorded.ts';
+import { RECORDING_PLAYER } from './recordings-screen.ts';
+import type { Scheduler } from '../services/schedule.ts';
 import type { ReminderStore } from '../services/reminders.ts';
 import type { VodPlayerParams } from './vod-details-screen.ts';
 import { clear, h } from '../utils/dom.ts';
@@ -41,6 +44,10 @@ export interface TvGuideDeps {
   clearTimer: (h: unknown) => void;
   /** Programme reminders (absent = no "Remind me"). */
   reminders?: ReminderStore | null;
+  /** Scheduled recordings (absent = no "Record"). */
+  schedule?: Scheduler | null;
+  /** Recorded programmes on the USB drive (absent = none are marked). */
+  recorded?: RecordedIndex | null;
   /**
    * 2026-11-30: a full-screen player for the channel the guide was opened on; it keeps playing
    * behind the semi-transparent guide (absent: no video, as before).
@@ -125,6 +132,13 @@ export function createTvGuideScreen(d: TvGuideDeps, p: PlayerParams, nav: Router
     while (ms >= t0 + (WINDOW_MIN - 15) * MIN && t0 < hi) { t0 += STEP_MS; }
   }
 
+  function recordedFiles(c: Channel, pr: Programme): string[] { return d.recorded ? d.recorded.files(p.playlistId, c.id, pr.start) : []; }
+  /** The drive may have been plugged in or out, or a recording ended. */
+  function readDrive(): void {
+    if (!d.recorded) { return; }
+    d.recorded.refresh().then(function (changed) { if (alive && changed) { paint(); } });
+  }
+
   function paint(): void {
     const now = d.now();
     clear(ruler);
@@ -139,6 +153,11 @@ export function createTvGuideScreen(d: TvGuideDeps, p: PlayerParams, nav: Router
     if (d.reminders) {
       const rl = d.reminders.list();
       for (let k = 0; k < rl.length; k++) { if (rl[k].playlistId === p.playlistId) { marked[rl[k].channelId + '@' + rl[k].start] = true; } }
+    }
+    const taped: Record<string, boolean> = {};
+    if (d.schedule) {
+      const jl = d.schedule.list();
+      for (let k = 0; k < jl.length; k++) { if (jl[k].state === 'set' && jl[k].playlistId === p.playlistId) { taped[jl[k].channelId + '@' + jl[k].start] = true; } }
     }
     for (let r = top; r < list.length && r < top + GUIDE_ROWS; r++) {
       const c = channel(r);
@@ -156,11 +175,12 @@ export function createTvGuideScreen(d: TvGuideDeps, p: PlayerParams, nav: Router
         if (fi === i) { focusedProg = pr; }
         const live = pr.start <= now && pr.end > now;
         const cell = h(d.doc, 'div', { className: 'ss-guide__cell' + (f ? ' is-focused' : '') + (live ? ' is-live' : '') + (pr.end <= now ? ' is-past' : '') +
-          (marked[c.id + '@' + pr.start] ? ' is-reminded' : '') + (pr.end <= now && catchupAvailable(c, pr, now) ? ' is-catchup' : '') }, [
+          (marked[c.id + '@' + pr.start] ? ' is-reminded' : '') + (taped[c.id + '@' + pr.start] ? ' is-taped' : '') + (pr.end <= now && catchupAvailable(c, pr, now) ? ' is-catchup' : '') + (recordedFiles(c, pr).length ? ' is-recorded' : '') }, [
           h(d.doc, 'div', { className: 'ss-guide__ptitle', text: pr.title }),
           h(d.doc, 'div', { className: 'ss-guide__ptime', text: clock(pr.start) + ' – ' + clock(pr.end) })
         ]);
         if (marked[c.id + '@' + pr.start]) { cell.appendChild(h(d.doc, 'div', { className: 'ss-guide__bell' })); }
+        if (taped[c.id + '@' + pr.start]) { cell.appendChild(h(d.doc, 'div', { className: 'ss-guide__rec' })); }
         cell.style.left = Math.round(x0) + 'px';
         cell.style.width = Math.max(4, Math.round(x1 - x0) - 6) + 'px';
         track.appendChild(cell);
@@ -208,6 +228,11 @@ export function createTvGuideScreen(d: TvGuideDeps, p: PlayerParams, nav: Router
   /** OK on a programme that is not on now: catch-up, or the details dialog. */
   function selectProgramme(c: Channel, pr: Programme, now: number): void {
     const ref = c.streamRef;
+    const taped = recordedFiles(c, pr);
+    if (taped.length && pr.end <= now && nav.isRegistered(RECORDING_PLAYER)) {
+      nav.push(RECORDING_PLAYER, { name: taped[0], title: c.name + ' · ' + pr.title });
+      return;
+    }
     if (catchupAvailable(c, pr, now) && ref.kind === 'xtream' && nav.isRegistered('vod-player')) {
       const vp: VodPlayerParams = {
         playlistId: p.playlistId, title: c.name + ' · ' + pr.title,
@@ -218,6 +243,7 @@ export function createTvGuideScreen(d: TvGuideDeps, p: PlayerParams, nav: Router
     }
     const upcoming = pr.start > now;
     const rem = d.reminders;
+    const sch = d.schedule;
     const pid = p.playlistId;
     const params: ProgrammeParams = {
       channel: c.name, title: pr.title, start: pr.start, end: pr.end, desc: pr.desc || '', rating: pr.rating || '', state: upcoming ? 'upcoming' : 'ended',
@@ -227,6 +253,13 @@ export function createTvGuideScreen(d: TvGuideDeps, p: PlayerParams, nav: Router
         const ok = rem.add({ playlistId: pid, channelId: c.id, channel: c.name, title: pr.title, start: pr.start, end: pr.end });
         paint();
         return ok ? true : null;
+      } : undefined,
+      recorded: upcoming && sch ? sch.has(pid, c.id, pr.start) : false,
+      toggleRecord: upcoming && sch && !c.adult && ref.kind === 'xtream' ? function () {
+        if (sch.has(pid, c.id, pr.start)) { sch.remove(pid, c.id, pr.start); paint(); return false; }
+        const r = sch.add(pid, c, pr.title, pr.start, pr.end);
+        paint();
+        return r === 'ok' ? true : 'prog.recordNo.' + r;
       } : undefined,
       watch: watch,
       ai: openAi,
@@ -279,6 +312,7 @@ export function createTvGuideScreen(d: TvGuideDeps, p: PlayerParams, nav: Router
     timer = null;
     if (!alive) { return; }
     paint();
+    readDrive();
     timer = d.setTimer(tick, 60000);
   }
 

@@ -55,7 +55,7 @@ import type { ResumeToastParams } from '../screens/resume-toast.ts';
 import { createResumeLive } from '../services/resume-live.ts';
 import { createReminderStore } from '../services/reminders.ts';
 import type { Reminder, ReminderStore } from '../services/reminders.ts';
-import type { ConfirmParams } from '../screens/confirm-dialog.ts';
+import type { ConfirmParams, DialogButton } from '../screens/confirm-dialog.ts';
 import type { DiagnosticsSection } from '../screens/diagnostics-screen.ts';
 import type { StorageReport } from '../services/playlist-service.ts';
 import { formatDateTime } from '../screens/format.ts';
@@ -115,6 +115,17 @@ import { createUserLists } from '../services/user-lists.ts';
 import type { UserLists } from '../services/user-lists.ts';
 import { createMyList } from '../services/my-list.ts';
 import type { MyList } from '../services/my-list.ts';
+import { MAX_PLAYLISTS } from '../services/playlist-service.ts';
+import { xtreamFromLink } from '../content/credential-template.ts';
+import type { PlaylistInput } from '../services/playlist-service.ts';
+import { createDeviceLink } from '../services/device-link.ts';
+import type { ReceivedPlaylist } from '../services/device-link.ts';
+import { createDevicePanel } from '../components/device-panel.ts';
+import { createUpdateChecker, DOWNLOAD_PAGE } from '../services/update-check.ts';
+import type { UpdateInfo, UpdateResult } from '../services/update-check.ts';
+import { createRecordedIndex } from '../services/recorded.ts';
+import { createScheduler } from '../services/schedule.ts';
+import type { Scheduler } from '../services/schedule.ts';
 import { createRecorder } from '../services/recorder.ts';
 import type { PlayerParams } from '../screens/live-tv-screen.ts';
 import type { RecordLink } from '../services/recorder.ts';
@@ -612,6 +623,89 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
   // Stage 5 keyboard strategy: the system keyboard where available (Samsung IME on Tizen, the
   // Android keyboard, which also offers Paste), the app keyboard otherwise.
   const preferIme = (ctx.platform.name === 'tizen' || ctx.platform.name === 'android') && ctx.config.ui.keyboard === 'auto';
+  // Playlists by MAC address: asked for when the app starts, when it comes back and on the Add forms.
+  const linkStore = ctx.platform.keyStore;
+  const device = ctx.playlists && ctx.ai.pairing && linkStore && linkStore.persistent && pairingCryptoAvailable()
+    ? createDeviceLink({ http: ctx.ai.pairing.http, baseUrl: ctx.ai.pairing.baseUrl, keyStore: linkStore }) : null;
+  // Update check against the website's version file (Settings → About; automatically once a day).
+  const updateApp = ctx.platform.name === 'tizen' ? 'samsung' : ctx.platform.name === 'android' ? 'android' : '';
+  const updates = ctx.ai.pairing && updateApp ? createUpdateChecker({
+    http: ctx.ai.pairing.http, baseUrl: ctx.ai.pairing.baseUrl, kv: ctx.kv, now: now, version: ctx.build.version, app: updateApp, lang: function () { return lang; }
+  }) : null;
+  function updateDialog(title: string, paragraphs: string[], buttons: DialogButton[]): void {
+    router.openOverlay('confirm', { title: title, paragraphs: paragraphs, buttons: buttons, variant: 'ss-dialog--programme' } as unknown as Record<string, unknown>);
+  }
+  function updateText(i: UpdateInfo, current: string): string[] {
+    return [t('upd.yours', { version: current })].concat(i.notes.map(function (n) { return '• ' + n; })).concat([t('upd.where', { page: DOWNLOAD_PAGE })]);
+  }
+  const updateRows = updates ? {
+    auto: updates.auto, setAuto: updates.setAuto,
+    open: function (done: () => void): void {
+      updates.check().then(undefined, function (): UpdateResult { return { state: 'offline' }; }).then(function (r) {
+        done();
+        const st = router.stack();
+        if (router.overlay() || st[st.length - 1] !== 'settings') { return; } // the viewer went on
+        const close = [{ label: t('common.close') }];
+        if (r.state === 'new') { updateDialog(t('upd.new', { version: r.info.version }), updateText(r.info, updates.current), close); return; }
+        updateDialog(t('upd.check'), [r.state === 'latest' ? t('upd.latest', { version: updates.current }) : r.state === 'none' ? t('upd.none') : t('upd.offline')], close);
+      });
+    }
+  } : null;
+  let askAgain = false;
+  let deviceLook: () => Promise<'offline' | 'none' | 'found'> = function () { return Promise.resolve('none'); };
+  if (device && ctx.playlists) {
+    const link = device;
+    const store = ctx.playlists;
+    const later: Record<string, boolean> = {};
+    const offer = function (r: ReceivedPlaylist): void {
+      let saving = false;
+      // An M3U link that is an Xtream login: many providers answer such a download with HTTP 884.
+      const x = r.input.kind === 'm3u' ? xtreamFromLink(r.input.url || '') : null;
+      const asXtream: PlaylistInput | null = x
+        ? { name: r.input.name, kind: 'xtream', server: x.server, username: x.username, password: x.password, epgUrl: r.input.epgUrl, liveFormat: r.input.liveFormat } : null;
+      const add = function (input: PlaylistInput): void {
+        if (saving) { return; }
+        saving = true;
+        store.add(input).then(function (res) {
+          if (!res.ok) { failed(t('form.err.' + res.code, { max: MAX_PLAYLISTS })); return; }
+          link.done(r.id);
+          const st = router.stack();
+          const go = { id: res.playlist.id, autoRefresh: true };
+          if (st[st.length - 1] === 'playlist-form') { router.replace('playlist-details', go); } else { router.push('playlist-details', go); }
+        }, function () { failed(t('form.err.storage')); });
+      };
+      const cp: ConfirmParams = {
+        title: t('device.received'),
+        variant: 'ss-dialog--programme',
+        paragraphs: [r.input.name + (r.host && r.host !== r.input.name ? ' · ' + r.host : ''), t('kind.' + r.input.kind)].concat(asXtream ? [t('form.xtLinkText')] : []),
+        buttons: ((asXtream ? [
+          { label: t('form.xtLinkUse'), run: function () { add(asXtream); } },
+          { label: t('form.xtLinkKeep'), run: function () { add(r.input); } }
+        ] : [{ label: t('device.add'), run: function () { add(r.input); } }]) as DialogButton[]).concat([
+          { label: t('device.later') },
+          { label: t('pair.discard'), run: function () { link.done(r.id); } }
+        ])
+      };
+      later[r.id] = true; // asked once per session, unless it could not be saved
+      router.openOverlay('confirm', cp as unknown as Record<string, unknown>);
+      function failed(text: string): void {
+        later[r.id] = false;
+        if (!router.overlay()) { router.openOverlay('confirm', { title: t('device.received'), paragraphs: [text], buttons: [{ label: t('common.close') }] } as unknown as Record<string, unknown>); }
+      }
+    };
+    deviceLook = function () {
+      return link.check().then(function (l) {
+        if (!l) { return 'offline'; }
+        const st = router.stack();
+        const top = st[st.length - 1];
+        // Never over something that is being watched or another dialog.
+        if (router.overlay() || top === 'player' || top === 'vod-player' || top === 'live-tv') { return 'none'; }
+        const inForm = top === 'playlist-form';
+        for (let i = 0; i < l.length; i++) { if (!later[l[i].id] || (inForm && askAgain)) { askAgain = false; offer(l[i]); return 'found'; } }
+        return 'none';
+      });
+    };
+  }
   if (ctx.playlists) {
     // AI-02: the Add M3U / Add Xtream forms show the phone pairing QR code next to the fields.
     const formPairing = ctx.ai.pairing && pairingCryptoAvailable() ? ctx.ai.pairing : null;
@@ -619,6 +713,10 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
       doc: doc, playlists: ctx.playlists, t: t, now: now,
       setTimer: tm.setTimer, clearTimer: tm.clearTimer, openText: textOpener(preferIme), live: !!ctx.epg, vod: !!ctx.vod,
       subscription: function (pid: string) { return subscriptionFor(pid, true); },
+      devicePanel: device ? function (ev: PairPanelEvents) {
+        askAgain = true; // opening the form asks once more for what was put off
+        return createDevicePanel({ doc: doc, t: t, link: device, look: function () { return deviceLook(); }, now: now, setTimer: tm.setTimer, clearTimer: tm.clearTimer, qrMaxPx: 300 }, ev);
+      } : undefined,
       pairPanel: formPairing ? function (purpose: PairPurpose, ev: PairPanelEvents) {
         return createPairPanel({
           doc: doc, t: t, http: formPairing.http, baseUrl: formPairing.baseUrl, purpose: purpose, now: now,
@@ -638,6 +736,7 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
   // Recording a live channel to a USB drive (Samsung only): its own HLS connection, so zapping goes on.
   const recPlaylists = ctx.playlists;
   const recDrive = ctx.platform.recordDrive || null;
+  const recorded = recDrive ? createRecordedIndex(ctx.kv, recDrive) : null;
   const recorder = recPlaylists && recDrive && ctx.engine ? createRecorder({
     drive: recDrive, xhrFactory: ctx.platform.xhrFactory,
     resolve: function (pid, ch) {
@@ -645,9 +744,11 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
       return ref.kind === 'xtream' ? recPlaylists.resolveStream(pid, { kind: 'xtream', type: 'live', id: ref.id, ext: 'm3u8' }) : Promise.resolve(null);
     },
     memoryLow: function () { return ctx.memory.low(); },
+    saved: function (r) { if (recorded) { recorded.add(r); } },
     now: now, setTimer: tm.setTimer, clearTimer: tm.clearTimer, log: ctx.log.child('record')
   }) : null;
   let recLink: RecordLink | null = null;
+  let schedule: Scheduler | null = null;
   if (recorder) {
     const rec = recorder;
     // Unknown counts as one: a second stream would drop the first (TV, 2026-12-03).
@@ -657,7 +758,9 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
       const max = acc && acc.maxConnections !== null ? acc.maxConnections : def && def.lastStatus ? def.lastStatus.maxConnections : 0;
       return !max || max < 2;
     };
+    let watched = '';
     const link: RecordLink = {
+      watching: function (playlistId, channelId) { watched = channelId ? playlistId + '@' + channelId : ''; },
       session: function (playlistId, channelId) { return single(playlistId) ? rec.session(playlistId, channelId) : ''; },
       busy: function (playlistId, channelId) {
         const s = rec.state();
@@ -684,7 +787,39 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
       link.ask(function () { router.push(id, params); });
       return false;
     });
-    router.register(RECORDINGS_SCREEN, function (_p, nav) { return createRecordingsScreen({ doc: doc, t: t, recorder: rec }, nav); });
+    // What is on screen now and uses the account's only connection.
+    const inTheWay = function (playlistId: string, channelId: string): boolean {
+      const st = router.stack();
+      const top = st[st.length - 1];
+      return single(playlistId) && ctx.lifecycle.visible() && (top === 'player' || top === 'vod-player' || top === 'live-tv' || top === 'tv-guide') &&
+        !(top === 'player' && watched === playlistId + '@' + channelId);
+    };
+    const sched = createScheduler({
+      kv: ctx.kv, recorder: rec, now: now, setTimer: tm.setTimer, clearTimer: tm.clearTimer, log: ctx.log.child('schedule'),
+      warn: function (job, busy) {
+        if (router.overlay()) { return false; }
+        const show = function (noDrive: boolean): void {
+          if (router.overlay() || !sched.has(job.playlistId, job.channelId, job.start)) { return; }
+          const text = [t('rem.text', { title: job.title || job.channel, channel: job.channel })];
+          if (noDrive) { text.push(t('rec.end.no-usb')); }
+          if (busy) { text.push(t('sched.busy', { name: busy })); } else if (inTheWay(job.playlistId, job.channelId)) { text.push(t('sched.switch')); }
+          const cancel = { label: t('prog.unrecord'), run: function () { sched.remove(job.playlistId, job.channelId, job.start); } };
+          const cp: ConfirmParams = {
+            title: t('sched.soon'), paragraphs: text,
+            buttons: busy ? [{ label: t('rec.keep') }, { label: t('sched.prefer'), run: function () { sched.prefer(job); } }] : [{ label: t('common.close') }, cancel]
+          };
+          router.openOverlay('confirm', cp as unknown as Record<string, unknown>);
+        };
+        rec.drive.check().then(function (c) { show(c !== 'ready'); }, function () { show(true); });
+        return true;
+      },
+      takeOver: function (job) {
+        if (!inTheWay(job.playlistId, job.channelId)) { return false; }
+        return router.push('live-tv', { playlistId: job.playlistId, resume: { channelId: job.channelId } });
+      }
+    });
+    schedule = sched;
+    router.register(RECORDINGS_SCREEN, function (_p, nav) { return createRecordingsScreen({ doc: doc, t: t, recorder: rec, schedule: sched }, nav); });
     router.register(RECORDING_PLAYER, function (p, nav) {
       return createRecordingPlayer({
         doc: doc, t: t, lifecycle: ctx.lifecycle, setTimer: tm.setTimer, clearTimer: tm.clearTimer,
@@ -707,6 +842,8 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
       // AI-08: AI info in the TV guide and Live TV (Red key / "AI info"); off until set up.
       ai: ctx.ai,
       reminders: reminders,
+      schedule: schedule,
+      recorded: recorder ? recorded : null,
       recorder: recorder,
       recLink: recLink,
       // Stage 7E: the focused channel plays in the details column once the focus rested 0.7 s
@@ -869,6 +1006,7 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
         doc: doc, t: t, playlists: pl2, progress: ctx.progress, trackPrefs: ctx.trackPrefs, kv: ctx.kv, parental: ctx.parental,
         language: function () { return lang; }, setLanguage: setLanguage,
         about: aboutLines,
+        update: updateRows,
         subscription: function (pid: string) { return subscriptionFor(pid, false); }
       }, nav);
     });
@@ -911,6 +1049,47 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
     // The start film holds the only decoder: the last channel waits for it.
     if (whenFree) { whenFree(resume.run); } else { resume.run(); }
   }
+  if (schedule) {
+    const sc: Scheduler = schedule;
+    if (whenFree) { whenFree(sc.run); } else { sc.run(); }
+  }
+  let updateTimer: unknown = null;
+  let offUpdate: (() => void) | null = null;
+  if (updates) {
+    const look = function (): void {
+      updateTimer = null;
+      if (!updates.due()) { return; }
+      updates.check().then(function (r) {
+        if (r.state === 'offline') { return; } // again at the next start
+        if (r.state !== 'new' || updates.skipped(r.info.version)) { updates.checked(); return; }
+        const st = router.stack();
+        const top = st[st.length - 1];
+        // Never over something that is being watched or recorded, or another dialog: asked the next time.
+        if (router.overlay() || top === 'player' || top === 'vod-player' || top === 'live-tv' || (recorder && recorder.active())) { return; }
+        updates.checked();
+        const v = r.info.version;
+        updateDialog(t('upd.new', { version: v }), updateText(r.info, updates.current), [
+          { label: t('device.later') }, { label: t('upd.skip'), run: function () { updates.skip(v); } }]);
+      }, function () { /* next time */ });
+    };
+    const soon = function (): void {
+      if (updateTimer !== null) { tm.clearTimer(updateTimer); }
+      updateTimer = tm.setTimer(look, 10000);
+    };
+    if (whenFree) { whenFree(soon); } else { soon(); }
+    offUpdate = ctx.platform.onVisibilityChange(function (visible: boolean) { if (visible) { soon(); } });
+  }
+  // A moment after the start (and again when the app comes back): playlists sent by MAC address.
+  let deviceTimer: unknown = null;
+  let offVisible: (() => void) | null = null;
+  if (device) {
+    const ask = function (): void {
+      if (deviceTimer !== null) { tm.clearTimer(deviceTimer); }
+      deviceTimer = tm.setTimer(function () { deviceTimer = null; deviceLook().then(undefined, function () { /* next time */ }); }, 4000);
+    };
+    if (whenFree) { whenFree(ask); } else { ask(); }
+    offVisible = ctx.platform.onVisibilityChange(function (visible: boolean) { if (visible) { ask(); } });
+  }
   // Reminders: when one is due and no dialog is open, "Starting now: <title> on <channel>" with
   // Watch (Live TV tunes the channel) and Close. Due reminders wait while another dialog is open.
   let reminderTimer: unknown = null;
@@ -951,6 +1130,11 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
     registeredKeys: registeredKeys,
     stop: function () {
       if (reminderTimer !== null) { tm.clearTimer(reminderTimer); reminderTimer = null; }
+      if (updateTimer !== null) { tm.clearTimer(updateTimer); }
+      if (offUpdate) { offUpdate(); }
+      if (deviceTimer !== null) { tm.clearTimer(deviceTimer); }
+      if (offVisible) { offVisible(); }
+      if (schedule) { schedule.dispose(); }
       if (files && files.setWriteGate) { files.setWriteGate(null); }
       detachKeys();
       ctx.lifecycle.dispose();

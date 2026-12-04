@@ -26,7 +26,8 @@ html, body {
 #ss-splash.is-out { opacity: 0; pointer-events: none; }
 #ss-splash img { position: absolute; left: 720px; top: 290px; visibility: hidden; }
 #ss-splash.is-logo img { visibility: visible; }
-#ss-splash video { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
+#ss-splash video { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; opacity: 0; }
+#ss-splash.is-playing video { opacity: 1; }
 /* Samsung: AVPlay draws behind the page; the layer is black until its first picture. */
 html.ss-splashing,
 html.ss-splashing body { background: transparent; }

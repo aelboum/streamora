@@ -56,12 +56,17 @@ export function enginePlayer(engine: PlaybackEngine, uri: () => Promise<string>)
   };
 }
 
+/** Android's WebView draws a play sign in a video without a poster until its first picture. */
+const NO_POSTER = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
 export function elementPlayer(doc: Document, src: string): SplashPlayer {
   return function (box, on) {
     const v = doc.createElement('video');
-    v.addEventListener('playing', on.playing);
+    function picture(): void { if (v.currentTime > 0) { on.playing(); } }
+    v.addEventListener('timeupdate', picture);
     v.addEventListener('ended', on.ended);
     v.addEventListener('error', on.failed);
+    v.setAttribute('poster', NO_POSTER);
     v.setAttribute('autoplay', '');
     v.src = src;
     box.appendChild(v);

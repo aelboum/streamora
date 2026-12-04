@@ -217,3 +217,9 @@
   width: 1048px;
   flex: 0 0 auto;
 }
+
+/* Playlists by MAC address */
+.ss-device__url { margin-top: 10px; font-size: 28px; font-weight: 600; text-align: center; }
+.ss-device__row { margin-top: 10px; text-align: center; }
+.ss-device__label { font-size: 20px; color: {{color.textMuted}}; }
+.ss-device__value { font-size: 36px; font-weight: 600; min-height: 44px; }

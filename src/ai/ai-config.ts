@@ -45,3 +45,9 @@ export const AI_GATEWAY_URL = '';
  * The relay only passes on end-to-end encrypted envelopes; it never sees a key.
  */
 export const AI_PAIRING_URL = 'https://pair.elitestreamplayer.com';
+
+/**
+ * Extra English → Dutch subtitle translator on the owner's server (subtitles/own-translate.ts),
+ * reached through the relay above. Off until the owner releases it.
+ */
+export const OWN_TRANSLATE: boolean = false;

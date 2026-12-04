@@ -45,6 +45,17 @@ class_name = "DeviceBox"
 tag = "v3"
 new_sqlite_classes = ["DeviceBox"]
 
+# Own subtitle translator (relay/src/translate.js): day counters only. Off until TRANSLATE_URL (https
+# origin of the tunnel) and the secrets TRANSLATE_TOKEN, ACCESS_CLIENT_ID, ACCESS_CLIENT_SECRET are set.
+# Tag v4 comes after v3 (DeviceBox): Cloudflare applies migrations in order.
+[[durable_objects.bindings]]
+name = "TRANSLATE"
+class_name = "TranslateGate"
+
+[[migrations]]
+tag = "v4"
+new_sqlite_classes = ["TranslateGate"]
+
 [vars]
 OPENSUBTITLES_USER_AGENT = "EliteStream v0.3.5"
 OPENSUBTITLES_DAILY_LIMIT = "100"

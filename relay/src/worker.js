@@ -15,13 +15,15 @@
 //   POST /v1/d/<mac>…         playlists by MAC address (device.js)
 //   GET  /v1/release          newest version per platform (release.js)
 //   GET  /v1/cast?name=<p>    actor search (works of a person, from Wikidata; see below)
+//   POST /v1/translate        subtitle lines to the owner's model server (translate.js; off unless set up)
 //   GET  /v1/subs/search, /v1/subs/download   OpenSubtitles for the TV (S3, see subs.js)
 // Everything else is served from ./public (the phone page) by the static-assets binding.
 import { subsRoute, SubsGate } from './subs.js';
+import { translateRoute, TranslateGate } from './translate.js';
 import { RELEASE } from './release.js';
 import { createDeviceBox, deviceRoute } from './device.js';
 
-export { SubsGate };
+export { SubsGate, TranslateGate };
 export const DeviceBox = createDeviceBox(json);
 
 export const TTL_MS = 5 * 60000;
@@ -134,6 +136,9 @@ export default {
     if (url.pathname === '/v1/cast') {
       const cache = typeof caches !== 'undefined' && caches.default ? caches.default : null;
       return cast(request, url, (env && env.CAST_FETCH) || fetch, cache);
+    }
+    if (url.pathname === '/v1/translate') {
+      return translateRoute(request, env);
     }
     if (url.pathname.indexOf('/v1/subs/') === 0) {
       return subsRoute(request, url, env);

@@ -740,6 +740,8 @@ export const ES: Record<string, string> = {
   'vod.aiSaved': 'Traducción IA guardada en la memoria USB · retírela de forma segura (Fuente › USB)',
   'vod.aiReused': 'Traducción IA cargada desde la memoria USB (sin solicitud de IA)',
   'vod.aiFrom': 'Traducido por IA del {l}',
+  "vod.ownTranslate": "Traducir todos los subtítulos al {l} con EliteStream (beta)",
+  "vod.ownFrom": "Traducido por EliteStream desde {l}",
   'vod.aiExtracting': 'Leyendo el subtítulo de la película… {d} / {n}',
   'vod.aiUnusable': 'Este subtítulo no se puede leer de la película',
   'vod.aiSearching': 'Buscando un subtítulo para traducir…',

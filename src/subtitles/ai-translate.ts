@@ -24,8 +24,11 @@ import type { AiTextRequest, AiTextResult, AiErrorCode } from '../ai/types.ts';
 import { privacyViolation } from '../ai/ai-manager.ts';
 import { escapeNonAscii } from '../storage/catalogue-store.ts';
 import type { Cue, SubtitleFormat } from './types.ts';
+import type { OwnTranslator } from './own-translate.ts';
 
 export const TRANSLATE_KEY = 'act:ai-translate';
+/** The extra translator (own-translate.ts): its own row, next to the AI row. */
+export const OWN_KEY = 'act:own-translate';
 export const AI_NOTE_KEY = 'act:ai-note';
 /** B (2026-12-02): opens the list of other target languages; its rows are AI_TO_PREFIX + language. */
 export const AI_OTHER_KEY = 'act:ai-other';
@@ -42,6 +45,8 @@ export const REQUEST_TIMEOUT_MS = 120000;
 export const FALLBACK_MODEL = 'gemini-3.1-flash-lite';
 /** Spacing between request starts: the app's 8 requests per minute. */
 export const PACE_MS = 7500;
+/** Spacing between batches of the own translator (no provider quota per minute). */
+export const OWN_PACE_MS = 1000;
 /** Pauses shorter than this resume by themselves while the player is open. */
 export const AUTO_RESUME_MAX_MS = 15 * 60000;
 const GLOSSARY_MAX = 40;
@@ -446,6 +451,8 @@ export interface JobDeps {
   hash: string;
   from: string;
   to: string;
+  /** The own translator instead of the AI layer (the caller gives it its own hash / alias). */
+  own?: OwnTranslator;
   /** One AI request (subtitle.translate); model '' = the route's choice. */
   run: (req: AiTextRequest, model: string) => Promise<AiTextResult>;
   store: TranslationStore;
@@ -510,6 +517,8 @@ export function createTranslationJob(d: JobDeps): TranslationJob {
   let tail: string[] = [];
   let autoResumes = 0;
   let persist = false;
+  const pace = d.own ? OWN_PACE_MS : PACE_MS;
+  const provider = d.own ? 'own' : 'gemini';
 
   function log(msg: string, data?: Record<string, unknown>): void { if (d.log) { d.log(msg, data); } }
   function changed(): void { d.onChange(); }
@@ -552,7 +561,7 @@ export function createTranslationJob(d: JobDeps): TranslationJob {
     const all: string[] = [];
     for (let i = 0; i < n; i++) { all.push(texts[i] as string); }
     const my = gen;
-    const meta: TranslationMeta = { hash: d.hash, lang: d.to, from: d.from, provider: 'gemini', model: usedModel, status: 'complete', cues: n, at: d.now() };
+    const meta: TranslationMeta = { hash: d.hash, lang: d.to, from: d.from, provider: provider, model: usedModel, status: 'complete', cues: n, at: d.now() };
     if (d.name) { meta.name = d.name; }
     let times: Array<[number, number]> | undefined;
     if (d.alias) {
@@ -593,7 +602,7 @@ export function createTranslationJob(d: JobDeps): TranslationJob {
     if (st.phase !== 'running') { return; }
     grow();
     if (count() >= n && !arriving()) { finish(); return; }
-    const wait = lastStart + PACE_MS - d.now();
+    const wait = lastStart + pace - d.now();
     if (wait > 0) { later(next, wait); return; }
     const batch = nextBatch();
     // Read while translating: a batch that reaches the last cue read so far waits until it is full.
@@ -605,11 +614,11 @@ export function createTranslationJob(d: JobDeps): TranslationJob {
     const my = gen;
     lastStart = d.now();
     const t0 = lastStart;
-    const req = batchRequest(batch, d.from, d.to, glossary, tail);
-    d.run(req, model).then(function (r) {
+    const asked = d.own ? d.own.translate(batch, d.from, d.to) : d.run(batchRequest(batch, d.from, d.to, glossary, tail), model);
+    asked.then(function (r) {
       if (my !== gen) { return; }
       if (!r.ok) {
-        if (r.code === 'unavailable' && model !== FALLBACK_MODEL) {
+        if (!d.own && r.code === 'unavailable' && model !== FALLBACK_MODEL) {
           // D11: 503 "high demand" → the other free Flash-Lite model, same batch (not a retry of an answer).
           model = FALLBACK_MODEL;
           log('ai-translate: model busy, switching', { to: model });
@@ -634,7 +643,7 @@ export function createTranslationJob(d: JobDeps): TranslationJob {
       const a = parseBatchAnswer(r.text, batch);
       if (!a.ok) {
         log('ai-translate: invalid answer', { reason: a.reason, attempt: attempt, size: batch.length });
-        if (attempt < 2) { later(function () { send(batch, attempt + 1); }, PACE_MS); return; }
+        if (attempt < 2) { later(function () { send(batch, attempt + 1); }, pace); return; }
         // Asked twice: pause; a smaller batch is tried when the viewer resumes.
         size = Math.max(BATCH_MIN, Math.floor(size / 2));
         pause('invalid', 0);
@@ -740,7 +749,7 @@ export function createTranslationJob(d: JobDeps): TranslationJob {
         for (let i = 0; i < n; i++) { if (texts[i] === null && privacyViolation(d.cues[i].text)) { texts[i] = d.cues[i].text; } }
         st.done = count();
         if (resumed) { log('ai-translate: resumed', { cues: resumed, total: n }); }
-        const begin = persist ? d.store.begin({ hash: d.hash, lang: d.to, from: d.from, provider: 'gemini', model: '', status: 'partial', cues: n, at: d.now() }).then(null, function () {
+        const begin = persist ? d.store.begin({ hash: d.hash, lang: d.to, from: d.from, provider: provider, model: '', status: 'partial', cues: n, at: d.now() }).then(null, function () {
           persist = false;
           st.usb = 'error';
         }) : Promise.resolve();

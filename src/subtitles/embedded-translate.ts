@@ -9,6 +9,7 @@ import type { AiTextRequest, AiTextResult } from '../ai/types.ts';
 import type { Cue } from './types.ts';
 import type { JobState, TranslationJob, TranslationStore } from './ai-translate.ts';
 import { createTranslationJob, hashHex, sourceHash } from './ai-translate.ts';
+import type { OwnTranslator } from './own-translate.ts';
 import { extractEmbedded } from './embedded-extract.ts';
 import { iso639_1 } from '../i18n/languages.ts';
 
@@ -23,6 +24,8 @@ export interface EmbeddedTranslationDeps {
   /** The title shown in the player; names the .srt on the drive. */
   name?: string;
   to: string;
+  /** The own translator instead of the AI layer; its results are kept apart (other hash and alias). */
+  own?: OwnTranslator;
   run: (req: AiTextRequest, model: string) => Promise<AiTextResult>;
   store: TranslationStore;
   now: () => number;
@@ -54,7 +57,7 @@ export function createEmbeddedTranslation(d: EmbeddedTranslationDeps): Translati
 
   function translate(cues: Cue[], from: string, alias: string): void {
     job = createTranslationJob({
-      cues: cues, hash: sourceHash(cues), from: from, to: d.to, run: d.run, store: d.store, now: d.now,
+      cues: cues, hash: d.own ? hashHex('own|' + sourceHash(cues)) : sourceHash(cues), from: from, to: d.to, own: d.own, run: d.run, store: d.store, now: d.now,
       setTimer: d.setTimer, clearTimer: d.clearTimer, log: d.log, onChange: d.onChange, alias: alias || undefined, name: d.name,
       onDone: function (texts) {
         const out: Cue[] = [];
@@ -82,7 +85,7 @@ export function createEmbeddedTranslation(d: EmbeddedTranslationDeps): Translati
         changed();
         return undefined;
       }
-      alias = d.title ? embeddedAlias(d.title, r.total, d.ordinal, d.count, d.language) : '';
+      alias = d.title ? embeddedAlias((d.own ? 'own|' : '') + d.title, r.total, d.ordinal, d.count, d.language) : '';
       return d.store.state().then(function (u): Promise<{ cues: Cue[]; from: string } | null> | null {
         st.usb = u;
         return u === 'ready' && alias ? d.store.byAlias(alias, d.to) : null;
@@ -111,7 +114,7 @@ export function createEmbeddedTranslation(d: EmbeddedTranslationDeps): Translati
           const from = iso639_1(language) || iso639_1(d.language) || language;
           reading = true;
           job = createTranslationJob({
-            cues: fed, hash: alias, from: from, to: d.to, run: d.run, store: d.store, now: d.now,
+            cues: fed, hash: alias, from: from, to: d.to, own: d.own, run: d.run, store: d.store, now: d.now,
             setTimer: d.setTimer, clearTimer: d.clearTimer, log: d.log, onChange: d.onChange, alias: alias, name: d.name,
             more: function () { return reading; },
             expected: function () { return st.total; },

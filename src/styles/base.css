@@ -31,7 +31,8 @@ html, body {
 /* Samsung: AVPlay draws behind the page; the layer is black until its first picture. */
 html.ss-splashing,
 html.ss-splashing body { background: transparent; }
-html.ss-splashing #ss-root { visibility: hidden; }
+/* opacity too: a child with its own "visibility: visible" (a focused card's title) would show through the film. */
+html.ss-splashing #ss-root { visibility: hidden; opacity: 0; }
 #ss-splash.is-playing { background: transparent; }
 
 .ss-boot-status {

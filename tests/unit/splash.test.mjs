@@ -106,3 +106,12 @@ test('splash on Android: no play sign (placeholder poster), shown from the first
   stop();
   assert.equal(v.style.visibility, 'hidden');
 });
+
+test('2026-12-04 regression: nothing of the app shows through the film, not even a focused card title', async () => {
+  const { readFileSync } = await import('node:fs');
+  const css = (name) => readFileSync(new URL('../../src/styles/' + name, import.meta.url), 'utf8');
+  // The app is hidden with opacity, which no descendant can undo ("visibility: visible" on a child can).
+  assert.match(css('base.css'), /html\.ss-splashing #ss-root \{[^}]*opacity: 0;/);
+  // The rule that leaked the "Continue watching" title on the left during the film.
+  assert.match(css('shell.css'), /\.ss-cont__item\.is-focused \.ss-cont__meta \{ visibility: visible; \}/, 'still there, so the opacity is needed');
+});

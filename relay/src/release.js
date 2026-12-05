@@ -9,16 +9,16 @@ export const RELEASE = {
   v: 1,
   apps: {
     samsung: {
-      version: '0.3.7',
-      date: '2026-12-04',
+      version: '0.3.8',
+      date: '2026-12-06',
       url: '',
       direct: true,
       notes: {
-        en: ['Update from the TV with one press', 'Subtitles from SubDL as well', 'Translate English subtitles into Dutch', 'AUTO SYNC for subtitle timing', 'Scheduled recordings from the TV guide'],
-        nl: ['Updaten vanaf de tv met één druk', 'Ook ondertitels van SubDL', 'Engelse ondertitels vertalen naar het Nederlands', 'AUTO SYNC voor de timing van ondertitels', 'Opnames plannen vanuit de tv-gids'],
-        de: ['Update direkt am Fernseher', 'Untertitel auch von SubDL', 'Englische Untertitel ins Niederländische übersetzen', 'AUTO SYNC für das Untertitel-Timing', 'Aufnahmen im TV-Guide planen'],
-        es: ['Actualizar desde el televisor', 'Subtítulos también de SubDL', 'Traducir subtítulos ingleses al neerlandés', 'AUTO SYNC para sincronizar subtítulos', 'Grabaciones programadas desde la guía'],
-        fr: ['Mise à jour depuis le téléviseur', 'Sous-titres aussi de SubDL', 'Traduire les sous-titres anglais en néerlandais', 'AUTO SYNC pour caler les sous-titres', 'Enregistrements programmés depuis le guide TV']
+        en: ['No title from Continue watching over the start-up film'],
+        nl: ['Geen titel uit Verder kijken meer over de startfilm'],
+        de: ['Kein Titel aus „Weiterschauen“ mehr über dem Startfilm'],
+        es: ['Sin título de «Seguir viendo» sobre el vídeo de inicio'],
+        fr: ['Plus de titre de « Reprendre la lecture » sur le film de démarrage']
       }
     },
     android: null,

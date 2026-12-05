@@ -215,3 +215,12 @@ test('app: a bad package changes nothing; without key or package there is no but
   assert.equal(failed.a.router.overlay(), null);
   failed.a.stop();
 });
+
+test('owner rule 2026-12-06: a release goes out for samsung and android together', () => {
+  const s = RELEASE.apps.samsung;
+  const a = RELEASE.apps.android;
+  assert.ok(s && a, 'both platforms are published');
+  assert.equal(a.version, s.version);
+  assert.equal(a.direct, s.direct);
+  assert.deepEqual(a.notes, s.notes);
+});

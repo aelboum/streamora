@@ -11,29 +11,29 @@ export const RELEASE = {
   v: 1,
   apps: {
     samsung: {
-      version: '0.3.9',
+      version: '0.3.10',
       date: '2026-12-06',
       url: '',
       direct: true,
       notes: {
-        en: ['Visual themes: Original, Dark, Light and Midnight Gold', 'New Home layout: EliteStream Home M3U', 'Choose both in Settings, Theme & appearance'],
-        nl: ['Thema’s: Origineel, Donker, Licht en Midnight Gold', 'Nieuwe startpagina: EliteStream Home M3U', 'Kies beide in Instellingen, Thema & weergave'],
-        de: ['Designs: Original, Dunkel, Hell und Midnight Gold', 'Neue Startseite: EliteStream Home M3U', 'Beides unter Einstellungen, Design & Darstellung'],
-        es: ['Temas: Original, Oscuro, Claro y Midnight Gold', 'Nueva pantalla de inicio: EliteStream Home M3U', 'Elige ambos en Ajustes, Tema y apariencia'],
-        fr: ['Thèmes : Original, Sombre, Clair et Midnight Gold', 'Nouvel accueil : EliteStream Home M3U', 'À choisir dans Paramètres, Thème et apparence']
+        en: ['Sharper start-up film (after a fresh install of the app)'],
+        nl: ['Scherpere startfilm (na een nieuwe installatie van de app)'],
+        de: ['Schärferer Startfilm (nach einer Neuinstallation der App)'],
+        es: ['Vídeo de inicio más nítido (tras instalar la app de nuevo)'],
+        fr: ['Film de démarrage plus net (après une nouvelle installation de l’app)']
       }
     },
     android: {
-      version: '0.3.9',
+      version: '0.3.10',
       date: '2026-12-06',
       url: '',
       direct: true,
       notes: {
-        en: ['Visual themes: Original, Dark, Light and Midnight Gold', 'New Home layout: EliteStream Home M3U', 'Choose both in Settings, Theme & appearance'],
-        nl: ['Thema’s: Origineel, Donker, Licht en Midnight Gold', 'Nieuwe startpagina: EliteStream Home M3U', 'Kies beide in Instellingen, Thema & weergave'],
-        de: ['Designs: Original, Dunkel, Hell und Midnight Gold', 'Neue Startseite: EliteStream Home M3U', 'Beides unter Einstellungen, Design & Darstellung'],
-        es: ['Temas: Original, Oscuro, Claro y Midnight Gold', 'Nueva pantalla de inicio: EliteStream Home M3U', 'Elige ambos en Ajustes, Tema y apariencia'],
-        fr: ['Thèmes : Original, Sombre, Clair et Midnight Gold', 'Nouvel accueil : EliteStream Home M3U', 'À choisir dans Paramètres, Thème et apparence']
+        en: ['Sharper start-up film (after a fresh install of the app)'],
+        nl: ['Scherpere startfilm (na een nieuwe installatie van de app)'],
+        de: ['Schärferer Startfilm (nach einer Neuinstallation der App)'],
+        es: ['Vídeo de inicio más nítido (tras instalar la app de nuevo)'],
+        fr: ['Film de démarrage plus net (après une nouvelle installation de l’app)']
       }
     },
     lg: null,

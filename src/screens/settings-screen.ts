@@ -62,6 +62,8 @@ export interface SettingsDeps {
     setTheme(id: ThemeId): void;
     layout(): HomeLayout;
     setLayout(id: HomeLayout): void;
+    /** Android with a device choice (multi-device Android): TV or phone layout; null elsewhere. */
+    device?: { title: string; label(id: 'tv' | 'phone'): string; current(): 'tv' | 'phone'; set(id: 'tv' | 'phone'): void } | null;
   } | null;
 }
 
@@ -133,6 +135,14 @@ export function createSettingsScreen(d: SettingsDeps, nav: Router, initialRow?: 
       for (let i = 0; i < HOME_LAYOUTS.length; i++) {
         const id = HOME_LAYOUTS[i];
         rows.push({ id: 'layout-' + id, label: t('set.homeLayout') + ': ' + t('layout.' + id), value: ap.layout() === id ? '✓' : '', act: function () { if (ap.layout() !== id) { ap.setLayout(id); } } });
+      }
+      const dv = ap.device;
+      if (dv) {
+        const kinds: Array<'tv' | 'phone'> = ['tv', 'phone'];
+        for (let i = 0; i < kinds.length; i++) {
+          const k = kinds[i];
+          rows.push({ id: 'device-' + k, label: dv.title + ': ' + dv.label(k), value: dv.current() === k ? '✓' : '', act: function () { if (dv.current() !== k) { dv.set(k); } } });
+        }
       }
     }
     const prefs = d.trackPrefs;

@@ -199,6 +199,17 @@ export interface Platform {
   readonly keyStore: KeyStore | null;
   readonly crypto: CryptoProvider | null;
   xhrFactory(): XhrLike;
+  /** Android with APK 0.3.11+: TV or phone layout (device-layout.ts). Absent elsewhere: always TV. */
+  readonly device?: DeviceControl | null;
+}
+
+/** The device layout of an Android device (Multi-device Android support, decisions D2, D4, D5). */
+export interface DeviceControl {
+  /** What the device reports: 'tv' for Android TV / Google TV (or leanback without touch), else 'phone'. */
+  detected(): 'tv' | 'phone';
+  /** Lays the page out for the layout: viewport, page scaling, orientation, the html class. */
+  apply(layout: 'tv' | 'phone'): void;
+  current(): 'tv' | 'phone';
 }
 
 /** The window surface the platform layer needs. Tests pass a fake. */
@@ -224,6 +235,10 @@ export interface AndroidPlatformBridge {
   version(): string;
   /** Device class: 'tv' (leanback) or 'phone'. */
   deviceType(): string;
+  /** APK 0.3.11+: 'tv' keeps landscape, 'phone' follows the sensor and the rotation lock. Older APKs lack it. */
+  setOrientation?(mode: string): void;
+  /** APK 0.3.11+: true while a text field has focus, so the activity passes keys to the Android keyboard. */
+  setTextInput?(on: boolean): void;
   availableMemoryMB(): number;
   totalMemoryMB(): number;
   exit(): void;
@@ -248,6 +263,8 @@ export interface AndroidPlayerBridge {
   resume(): void;
   stop(): void;
   setRect(x: number, y: number, w: number, h: number): void;
+  /** APK 0.3.11+: true = setRect gets CSS px of a screen-sized page (phone layout), false = the 1920x1080 page. */
+  setPhoneLayout?(on: boolean): void;
   positionMs(): number;
   seekTo(ms: number): void;
   /** JSON array of {kind:'audio'|'text', id, language, label, selected} (Stage 7B.2). */

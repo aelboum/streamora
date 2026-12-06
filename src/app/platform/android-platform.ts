@@ -8,7 +8,7 @@
 // Touch (phones, touch TVs): a tap moves the focus to the tapped item with arrow keys and presses
 // OK; a swipe sends arrow keys (one per ~120 px). Every screen keeps its remote navigation, so
 // touch adds no second navigation model.
-import type { AndroidPlatformBridge, FileStore, KeyStore, Platform, PlatformWindow, RawKeyEvent } from './platform.ts';
+import type { AndroidPlatformBridge, DeviceControl, FileStore, KeyStore, Platform, PlatformWindow, RawKeyEvent } from './platform.ts';
 import { checkAlias, checkFileName, createWebCrypto, createWebLocalStore, createXhrFactory, listenNetwork } from './common.ts';
 import type { WebCryptoLike } from './common.ts';
 import { createMemoryKeyStore } from './memory-stores.ts';
@@ -81,7 +81,9 @@ export const FOCUSABLE = ['ss-tile', 'ss-bar__item', 'ss-rail__item', 'ss-cat', 
   'ss-set__row', 'ss-cont__card', 'ss-cont__item', 'ss-guide__cell', 'ss-pin__key', 'ss-srch__chip', 'ss-srch__box',
   'ss-catman__restore', 'ss-catman__all', 'ss-nextep__button', 'ss-vod__sortbtn',
   // EliteStream Home M3U (theme system): cards, live cards, hero and empty-state buttons, rail items.
-  'ss-m3u-card', 'ss-m3u-live', 'ss-m3u__btn', 'ss-m3u-rail__item'];
+  'ss-m3u-card', 'ss-m3u-live', 'ss-m3u__btn', 'ss-m3u-rail__item',
+  // Multi-device Android: the first-launch device cards.
+  'ss-devsel-card'];
 
 function focusableOf(el: Element | null): HTMLElement | null {
   let n: Element | null = el;
@@ -127,6 +129,17 @@ export function isTextField(t: EventTarget | null): boolean {
   const n = t as { nodeName?: string } | null;
   const name = n && typeof n.nodeName === 'string' ? n.nodeName.toUpperCase() : '';
   return name === 'INPUT' || name === 'TEXTAREA';
+}
+
+/** Inside an element marked data-touch="native" (phone layout parts built for touch: the tab bar,
+ *  scrolling lists): taps and swipes there are left to the WebView, as on any web page. */
+export function isNativeTouch(t: EventTarget | null): boolean {
+  let n = t as { getAttribute?: (a: string) => string | null; parentNode?: unknown } | null;
+  for (let i = 0; n && i < 40; i++) {
+    if (typeof n.getAttribute === 'function' && n.getAttribute('data-touch') === 'native') { return true; }
+    n = n.parentNode as typeof n;
+  }
+  return false;
 }
 
 export function installTouch(doc: Document, press: (code: number) => void): () => void {
@@ -196,7 +209,7 @@ export function installTouch(doc: Document, press: (code: number) => void): () =
   function onStart(e: TouchEvent): void {
     // Text fields keep the native behaviour: a tap places the cursor and raises the Android
     // keyboard, a long press opens the Paste menu.
-    if (!e.touches || e.touches.length !== 1 || isTextField(e.target)) { active = false; return; }
+    if (!e.touches || e.touches.length !== 1 || isTextField(e.target) || isNativeTouch(e.target)) { active = false; return; }
     sx = e.touches[0].clientX; sy = e.touches[0].clientY; st = Date.now(); active = true;
   }
   function onEnd(e: TouchEvent): void {
@@ -236,12 +249,19 @@ export function pageScale(innerWidth: number, innerHeight: number): { k: number;
   return { k: k, dx: Math.max(0, (innerWidth - 1920 * k) / 2) };
 }
 
-function fitPage(win: PlatformWindow): void {
+/** index.html's viewport (TV layout) and the phone layout's: the page is as wide as the screen. */
+export const TV_VIEWPORT = 'width=1920, height=1080';
+export const PHONE_VIEWPORT = 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no';
+/** html class of the phone layout; phone styles (src/styles/phone.css) are scoped under it. */
+export const PHONE_CLASS = 'ss-device-phone';
+
+/** The page fit: TV layout scales the 1920x1080 page; phone layout leaves the page alone. */
+function fitPage(win: PlatformWindow, phone: () => boolean): () => void {
   const body = win.document.body;
   function apply(): void {
     if (!body) { return; }
     const s = pageScale(win.innerWidth, win.innerHeight);
-    const tf = s.k < 1 ? 'translateX(' + s.dx.toFixed(1) + 'px) scale(' + s.k.toFixed(4) + ')' : '';
+    const tf = !phone() && s.k < 1 ? 'translateX(' + s.dx.toFixed(1) + 'px) scale(' + s.k.toFixed(4) + ')' : '';
     body.style.webkitTransformOrigin = '0 0';
     body.style.transformOrigin = '0 0';
     body.style.webkitTransform = tf;
@@ -249,6 +269,47 @@ function fitPage(win: PlatformWindow): void {
   }
   apply();
   if (win.addEventListener) { win.addEventListener('resize', apply); }
+  return apply;
+}
+
+/** The device class as the APK reports it; anything else counts as a phone. */
+export function detectedLayout(b: AndroidPlatformBridge): 'tv' | 'phone' {
+  let v = '';
+  try { v = b.deviceType(); } catch (e) { v = ''; }
+  return v === 'tv' ? 'tv' : 'phone';
+}
+
+/**
+ * Device layout (Multi-device Android support, D2 / D5). Only with an APK that can turn the screen
+ * (setOrientation, 0.3.11+): an older APK keeps today's TV page, also after an app update.
+ */
+export function deviceControl(win: PlatformWindow, b: AndroidPlatformBridge, refit: () => void, state: { phone: boolean }): DeviceControl | null {
+  if (typeof b.setOrientation !== 'function') { return null; }
+  const doc = win.document;
+  const player = win.ElitePlayer;
+  return {
+    detected: function () { return detectedLayout(b); },
+    current: function () { return state.phone ? 'phone' : 'tv'; },
+    apply: function (layout) {
+      state.phone = layout === 'phone';
+      const meta = doc.querySelector ? doc.querySelector('meta[name="viewport"]') : null;
+      if (meta) { meta.setAttribute('content', state.phone ? PHONE_VIEWPORT : TV_VIEWPORT); }
+      const root = doc.documentElement;
+      const cls = (' ' + (root.className || '') + ' ').replace(' ' + PHONE_CLASS + ' ', ' ');
+      root.className = (cls + (state.phone ? PHONE_CLASS : '')).replace(/^\s+|\s+$/g, '').replace(/\s+/g, ' ');
+      refit();
+      try { if (b.setOrientation) { b.setOrientation(layout); } } catch (e) { /* the screen stays as it is */ }
+      try { if (player && player.setPhoneLayout) { player.setPhoneLayout(state.phone); } } catch (e) { /* video keeps the TV mapping */ }
+    }
+  };
+}
+
+/** Text fields: while one has focus the activity hands keys to the Android keyboard (APK 0.3.11+). */
+function watchTextFields(doc: Document, b: AndroidPlatformBridge): void {
+  if (typeof b.setTextInput !== 'function' || !doc.addEventListener) { return; }
+  function tell(on: boolean): void { try { if (b.setTextInput) { b.setTextInput(on); } } catch (e) { /* keys stay with the app */ } }
+  doc.addEventListener('focusin', function (e: Event) { if (isTextField(e.target)) { tell(true); } }, false);
+  doc.addEventListener('focusout', function (e: Event) { if (isTextField(e.target)) { tell(false); } }, false);
 }
 
 export function createAndroidPlatform(win: PlatformWindow): Platform {
@@ -273,7 +334,9 @@ export function createAndroidPlatform(win: PlatformWindow): Platform {
     for (let i = 0; i < copy.length; i++) { copy[i](v); }
   };
   installTouch(win.document, press);
-  fitPage(win);
+  const layoutState = { phone: false };
+  const refit = fitPage(win, function () { return layoutState.phone; });
+  watchTextFields(win.document, b);
 
   const crypto = createWebCrypto(win.crypto as unknown as WebCryptoLike);
   // CP1 (R0 decision 4): the bridge encrypts secrets with an Android Keystore key, which exists from
@@ -310,6 +373,7 @@ export function createAndroidPlatform(win: PlatformWindow): Platform {
     fileStore: bridgeFileStore(b),
     keyStore: keyStore,
     crypto: crypto,
-    xhrFactory: createXhrFactory(win)
+    xhrFactory: createXhrFactory(win),
+    device: deviceControl(win, b, refit, layoutState)
   };
 }

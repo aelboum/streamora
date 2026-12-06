@@ -47,10 +47,12 @@ for (const [what, p] of [['JDK', JAVA_HOME], ['Android SDK', ANDROID_HOME], ['Gr
 }
 
 // 1. web bundle
-run(process.execPath, [join(root, 'scripts', 'build.mjs'), 'release'], { shell: false });
+// The Android bundle (--platform android): only the Android adapter, plus the device choice and the
+// phone layout (multi-device Android), which the Samsung bundle (dist/release) leaves out.
+run(process.execPath, [join(root, 'scripts', 'build.mjs'), 'release', '--platform', 'android'], { shell: false });
 
 // 2. assets
-const dist = join(root, 'dist', 'release');
+const dist = join(root, 'dist', 'release-android');
 const www = join(root, 'android', 'app', 'src', 'main', 'assets', 'www');
 rmSync(www, { recursive: true, force: true });
 mkdirSync(www, { recursive: true });

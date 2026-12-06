@@ -26,6 +26,12 @@ public class MainActivity extends Activity {
     private WebView web;
     private PlayerBridge player;
     private final SparseIntArray keys = new SparseIntArray();
+    /** A text field has focus (PlatformBridge.setTextInput): only Back still goes to the app. */
+    private volatile boolean textInput;
+
+    void setTextInput(boolean on) {
+        textInput = on;
+    }
 
     private void mapKeys() {
         keys.put(KeyEvent.KEYCODE_DPAD_LEFT, 37);
@@ -132,6 +138,9 @@ public class MainActivity extends Activity {
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
         int code = keys.get(e.getKeyCode(), -1);
+        if (textInput && e.getKeyCode() != KeyEvent.KEYCODE_BACK) {
+            return super.dispatchKeyEvent(e); // digits, Enter and Delete reach the text field
+        }
         if (code < 0 || web == null) {
             return super.dispatchKeyEvent(e);
         }

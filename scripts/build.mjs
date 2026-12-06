@@ -25,8 +25,8 @@ import { THEME_IDS, themeCss } from '../src/styles/themes.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const CSS_ORDER = ['fonts.css', 'base.css', 'shell.css', 'playlists.css', 'live.css', 'vod.css', 'home-m3u.css'];
-/** Multi-device Android: the device choice and the phone layout (html.ss-device-phone), Android bundle only. */
-const ANDROID_CSS = ['device.css'];
+/** Multi-device Android: the device choice, the phone layout (html.ss-device-phone) and the phone screens, Android bundle only. */
+const ANDROID_CSS = ['device.css', 'phone.css'];
 
 /** Release: resolve every import of dev/dev-hooks to the no-op stub. */
 function releaseDevStub(tscDir) {

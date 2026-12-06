@@ -3,7 +3,7 @@
 // has this module; scripts/build.mjs swaps it for device-features.none.ts everywhere else, so the
 // Samsung app carries none of it. Without a device control (an APK before 0.3.11, or not Android)
 // it returns null and the app keeps the TV page.
-import type { Router } from '../navigation/router.ts';
+import type { Router, Screen } from '../navigation/router.ts';
 import type { Logger } from '../utils/log.ts';
 import type { Translate } from '../i18n/strings.ts';
 import type { PlaylistService } from '../services/playlist-service.ts';
@@ -14,6 +14,19 @@ import type { DeviceLayout } from '../screens/device-setup-screen.ts';
 import { createPhoneTabs } from '../components/phone-tabs.ts';
 import type { PhoneTabs } from '../components/phone-tabs.ts';
 import { openSection, sectionAvailable } from '../screens/sections.ts';
+import type { HomeM3uDeps } from '../screens/home-m3u-screen.ts';
+import { createPhoneHomeScreen } from '../screens/phone/phone-home-screen.ts';
+import type { FormDeps, FormParams } from '../screens/playlist-form-screen.ts';
+import { createPhonePlaylistForm } from '../screens/phone/phone-playlist-form.ts';
+import type { SettingsDeps } from '../screens/settings-data.ts';
+import { createPhoneSettingsScreen } from '../screens/phone/phone-settings-screen.ts';
+
+/** The deps each phone screen takes: the same object bootstrap builds for the TV screen (D10). */
+export interface PhoneScreenDeps {
+  home: HomeM3uDeps;
+  'playlist-form': FormDeps;
+  settings: SettingsDeps;
+}
 
 export interface DeviceFeatureDeps {
   doc: Document;
@@ -45,6 +58,8 @@ export interface DeviceFeatures {
   /** The screen now on top (phone tab bar). */
   watchTop(screen: string): void;
   settings(): DeviceSettings;
+  /** In the phone layout, the phone version of a screen (D10); null = the TV screen as usual. */
+  screen<K extends keyof PhoneScreenDeps>(id: K, deps: PhoneScreenDeps[K], params: Record<string, unknown>, nav: Router): Screen | null;
   dispose(): void;
 }
 
@@ -55,7 +70,9 @@ export function createDeviceFeatures(d: DeviceFeatureDeps): DeviceFeatures | nul
   const t = deviceTranslator(d.lang, d.t);
   let layout: DeviceLayout | 'ask' = d.stored;
   const waiting: Array<() => void> = [];
-  if (layout !== 'ask') { control.apply(layout); }
+  // Until the first choice the page follows what the device reports, so the question itself fits
+  // the screen (a phone in portrait gets the phone page); nothing is stored until the user confirms.
+  control.apply(layout !== 'ask' ? layout : control.detected());
 
   function choose(next: DeviceLayout): void {
     const first = layout === 'ask';
@@ -94,6 +111,13 @@ export function createDeviceFeatures(d: DeviceFeatureDeps): DeviceFeatures | nul
         current: function () { return control.current(); },
         set: choose
       };
+    },
+    screen: function (id, deps, params, nav) {
+      if (control.current() !== 'phone' || layout === 'ask') { return null; }
+      if (id === 'home') { return createPhoneHomeScreen(deps as PhoneScreenDeps['home'], nav); }
+      if (id === 'settings') { return createPhoneSettingsScreen(deps as SettingsDeps, nav); }
+      if (id === 'playlist-form') { return createPhonePlaylistForm(deps as FormDeps, params as unknown as FormParams, nav); }
+      return null;
     },
     dispose: function () {
       if (tabs) { tabs.destroy(); tabs = null; }

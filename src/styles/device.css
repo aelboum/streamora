@@ -100,3 +100,21 @@ html.ss-device-phone .ss-tabs__icon { font-size: 26px; line-height: 28px; }
 html.ss-device-phone .ss-tabs__label { margin-top: 2px; font-size: 11px; line-height: 14px; white-space: nowrap; }
 /* While the bar shows, the screens keep their last 64 px free (phone-tabs.ts sets ss-tabs-on). */
 html.ss-device-phone.ss-tabs-on .ss-layer { height: auto; bottom: 64px; }
+
+/* The device choice on a phone (before the first choice the page follows the device: device-features.ts):
+   the same screen in the screen-wide page, the cards stacked, sized for a finger. */
+html.ss-device-phone .ss-devsel { width: 100%; height: 100%; box-sizing: border-box; padding: 24px 16px; overflow-y: auto; justify-content: flex-start; }
+html.ss-device-phone .ss-devsel__title { font-size: 28px; margin: 16px 0 24px 0; text-align: center; }
+html.ss-device-phone .ss-devsel__cards { flex-direction: column; width: 100%; max-width: 480px; }
+html.ss-device-phone .ss-devsel-card { width: 100%; min-height: 0; margin: 0 0 16px 0; padding: 18px 18px 52px 18px; border-radius: 16px; }
+html.ss-device-phone .ss-devsel-card.is-focused { -webkit-transform: none; transform: none; box-shadow: none; }
+html.ss-device-phone .ss-devsel-card__head { margin-bottom: 12px; }
+html.ss-device-phone .ss-devsel-card__icon { font-size: 34px; margin-right: 12px; }
+html.ss-device-phone .ss-devsel-card__name { font-size: 22px; }
+html.ss-device-phone .ss-devsel-card__mark { font-size: 22px; }
+html.ss-device-phone .ss-devsel-card__lines { padding-left: 20px; font-size: 15px; line-height: 24px; }
+html.ss-device-phone .ss-devsel-card__rec { left: 18px; bottom: 16px; padding: 4px 10px; border-radius: 8px; font-size: 13px; }
+html.ss-device-phone .ss-devsel__actions { margin-top: 8px; width: 100%; max-width: 480px; }
+html.ss-device-phone .ss-devsel-confirm { width: 100%; min-width: 0; height: 52px; margin: 0; padding: 0 16px; border-radius: 14px; font-size: 17px; line-height: 50px; }
+html.ss-device-phone .ss-devsel-confirm.is-focused { -webkit-transform: none; transform: none; }
+html.ss-device-phone .ss-devsel__note { margin-top: 16px; font-size: 13px; text-align: center; }

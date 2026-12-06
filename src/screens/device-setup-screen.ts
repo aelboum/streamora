@@ -1,12 +1,14 @@
 // First-launch device choice on Android (multi-device Android support, D4): "How will you use
 // EliteStream?" with TV and Smartphone. The device's own report picks the recommended card, which is
 // also selected at the start; nothing is stored until the user confirms with the button below the
-// cards. Shown in the TV page (1920x1080, scaled), so it works with the remote and with taps.
+// cards. Shown in the layout the device reports (device-features.ts): the TV page with the remote,
+// or the phone page with taps, where the cards stack (device.css).
 import type { HostLayer, Router, Screen } from '../navigation/router.ts';
 import type { RemoteKeyEvent } from '../navigation/key-router.ts';
 import { createFocusManager } from '../navigation/focus.ts';
 import type { Translate } from '../i18n/strings.ts';
 import { h } from '../utils/dom.ts';
+import { createIcon } from '../components/brand.ts';
 
 export type DeviceLayout = 'tv' | 'phone';
 export const DEVICE_SETUP = 'device-setup';
@@ -62,7 +64,7 @@ export function createDeviceSetupScreen(d: DeviceSetupDeps, _nav: Router): Scree
     marks.push(mark);
     const kids: HTMLElement[] = [
       h(d.doc, 'div', { className: 'ss-devsel-card__head' }, [
-        h(d.doc, 'span', { className: 'ss-devsel-card__icon ss-icon', text: l === 'tv' ? 'tv' : 'smartphone' }),
+        createIcon(d.doc, l === 'tv' ? 'tv' : 'smartphone', '', 'ss-devsel-card__icon'),
         h(d.doc, 'span', { className: 'ss-devsel-card__name', text: name(l) }),
         mark
       ]),

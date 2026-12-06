@@ -11,7 +11,9 @@ import { createFocusManager } from '../navigation/focus.ts';
 import { createButtonList } from '../components/button-list.ts';
 import { createFrame, createRowList, setMessage } from '../components/ui.ts';
 import type { Frame, Row } from '../components/ui.ts';
-import type { PlaylistChanges, PlaylistService, SaveDefResult } from '../services/playlist-service.ts';
+import type { PlaylistService, SaveDefResult } from '../services/playlist-service.ts';
+import { linkIsXtream, savePlaylistForm } from './playlist-form-save.ts';
+import type { PlaylistFormValues } from './playlist-form-save.ts';
 import { MAX_PLAYLISTS } from '../services/playlist-service.ts';
 import type { LiveFormat, PlaylistDef } from '../models/content.ts';
 import type { KeyboardMode, KeyboardParams } from './keyboard-overlay.ts';
@@ -23,7 +25,6 @@ import type { PairPanel, PairPanelEvents, PairPurpose } from '../components/pair
 import { M3U_PAIR_KIND, XTREAM_PAIR_KIND } from './playlist-pair.ts';
 import type { M3uDetails, XtreamDetails } from './playlist-pair.ts';
 import { h } from '../utils/dom.ts';
-import { xtreamFromLink } from '../content/credential-template.ts';
 import type { ConfirmParams } from './confirm-dialog.ts';
 
 export type FormMode = 'add-m3u' | 'add-xtream' | 'edit';
@@ -210,27 +211,13 @@ export function createPlaylistForm(d: FormDeps, p: FormParams, nav: Router): Scr
     if (saving || !frame) {
       return;
     }
-    const asXtream = !editing && kind === 'm3u' ? xtreamFromLink(values.url) : null;
-    if (asXtream && !choice) { askConvert(); return; }
+    const fv = values as unknown as PlaylistFormValues;
+    if (!choice && linkIsXtream({ kind: kind, editing: editing, values: fv })) { askConvert(); return; }
     saving = true;
     setMessage(frame.message, t('form.saving'));
-    let pending: Promise<SaveDefResult>;
-    if (!editing && asXtream && choice === 'xtream') {
-      pending = d.playlists.add({ name: values.name, kind: 'xtream', server: asXtream.server, username: asXtream.username, password: asXtream.password, epgUrl: values.epg, liveFormat: format });
-    } else if (!editing) {
-      pending = d.playlists.add(kind === 'm3u'
-        ? { name: values.name, kind: 'm3u', url: values.url, epgUrl: values.epg, liveFormat: format }
-        : { name: values.name, kind: 'xtream', server: values.server, username: values.username, password: values.password, epgUrl: values.epg, liveFormat: format });
-    } else {
-      const ch: PlaylistChanges = { name: values.name, epgUrl: values.epg ? values.epg : null, liveFormat: format };
-      if (kind === 'm3u' && touched.url) { ch.url = values.url; }
-      if (kind === 'xtream') {
-        if (existing && values.server !== existing.server) { ch.server = values.server; }
-        if (touched.username) { ch.username = values.username; }
-        if (touched.password) { ch.password = values.password; }
-      }
-      pending = d.playlists.update(p.id || '', ch);
-    }
+    const pending: Promise<SaveDefResult> = savePlaylistForm(d.playlists, {
+      kind: kind, editing: editing, existing: existing, id: p.id || '', values: fv, touched: touched, format: format, choice: choice
+    });
     pending.then(function (r) {
       saving = false;
       if (!frame) {

@@ -41,7 +41,8 @@ test('first launch: the device choice opens instead of Home, with the detected l
   const dev = fakeDevice('phone');
   const env = start(androidWith(dev));
   assert.deepEqual(env.app.router.stack(), ['device-setup']);
-  assert.deepEqual(dev.state.applied, [], 'nothing applied before the choice');
+  assert.deepEqual(dev.state.applied, ['phone'], 'the page follows the device until the choice');
+  assert.equal((stored(env) || { ui: {} }).ui.device, undefined, 'nothing stored before the choice');
   const cards = env.doc.body.findAll('ss-devsel-card');
   assert.equal(cards.length, 2);
   assert.match(cards[1].className, /is-chosen/, 'phone preselected');
@@ -57,9 +58,9 @@ test('first launch: Back does not skip the choice; OK on the button stores and a
   assert.deepEqual(env.app.router.stack(), ['device-setup'], 'still asking');
   env.app.router.handleKey(key('right')); // cards: TV -> Smartphone
   env.app.router.handleKey(key('ok'));    // choose Smartphone, focus moves to the button
-  assert.deepEqual(dev.state.applied, [], 'choosing a card stores nothing');
+  assert.deepEqual(dev.state.applied, ['tv'], 'choosing a card stores nothing');
   env.app.router.handleKey(key('ok'));    // confirm
-  assert.deepEqual(dev.state.applied, ['phone']);
+  assert.deepEqual(dev.state.applied, ['tv', 'phone']);
   assert.deepEqual(env.app.router.stack(), ['home']);
   assert.equal(stored(env).ui.device, 'phone');
   // Next start: no question, the stored layout applies before any screen.

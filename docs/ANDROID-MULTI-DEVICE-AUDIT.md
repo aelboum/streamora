@@ -69,7 +69,24 @@ Other facts:
 | D7 | EliteStream Home M3U on phones | Keep the TV design for TV. On phones, a **mobile adaptation**: the hero becomes a compact top card (poster, title, Play / My List), rows scroll sideways by swipe, and the rail becomes a bottom tab bar. The original Home also gets a phone layout. |
 | D8 | Order of work | Phases, each tested before the next: **P1** foundation (device choice, Settings row, viewport, orientation, phone styles, bottom tab bar, native keyboard); **P2** core phone screens (both Homes, Live TV list, film/series grids, Details, Search, player controls, Settings, playlists and accounts); **P3** the remaining screens (TV guide, recordings, category manager, phone pairing, dialogs and sheets). Android TV is checked in every phase. |
 | D9 | Physical testing | The owner names the Android TV / Google TV device and the phone to test on. Emulators are used during development but do not count as verification. |
+| D10 | How phone screens plug in (decided 2026-12-06, before P2) | **Phone versions of the screens**, in the Android bundle only. They reuse the same services and data code, scroll by finger and load lists in windows (never the whole catalogue). Each one takes over the same screen name when the layout is Smartphone, so existing flows keep working. The data-building code in the TV screens moves into shared modules first, with tests proving the TV screens are unchanged. (Rejected: phone styles over the TV screens, which keeps remote-style stepping.) |
+| D11 | Home on phones (decided 2026-12-06) | **One phone Home** whatever Home layout is chosen: compact top card (poster, title, Play / My List), rows that scroll sideways, the bottom tab bar, the colours of the chosen theme. This replaces the "two phone Homes" part of D7. |
 
-## 6. Not in scope
+## 6. Progress
+
+**P1** (foundation) is done and committed (`ee87005`).
+
+**P2** (core phone screens), in progress. Done so far, checked only in a desktop browser with a phone-sized window (not on a phone):
+
+- **Phone Home** (`screens/phone/phone-home-screen.ts`). Its data code moved unchanged from the M3U Home to `screens/home-data.ts`.
+- **Phone Add / Edit playlist** (`screens/phone/phone-playlist-form.ts`). Real text fields with the Android keyboard, so paste works. The save code moved unchanged from the TV form to `screens/playlist-form-save.ts`. Credentials are never shown again when editing.
+- **Phone Settings** (`screens/phone/phone-settings-screen.ts`). The rows moved unchanged from the TV Settings to `screens/settings-data.ts`.
+- **Screens without a phone version yet** (playlist details, account list, import, confirm dialogs) are built from the shared TV parts. On a phone, those parts get phone sizes, and dialogs open as a sheet at the bottom. Dialog buttons stay in one row, because a tap reaches them with left / right steps.
+
+Tests are in `tests/unit/phone-screens.test.mjs`. They cover the shared save code, the phone Home helpers, the phone screens appearing in the Smartphone layout only, and the TV screens staying the same on Android TV and Samsung.
+
+Still to do in P2: Live TV list, film and series grids, Details, Search and the player's touch controls.
+
+## 7. Not in scope
 
 LG webOS and Titan OS ports, new provider features, native (non-WebView) Android screens, and any change to the Samsung Tizen behaviour.

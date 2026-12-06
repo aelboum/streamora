@@ -100,8 +100,9 @@ import { createOwnTranslator } from '../subtitles/own-translate.ts';
 import { createHomeScreen } from '../screens/home-screen.ts';
 import { createSearchScreen } from '../screens/search-screen.ts';
 import { createSettingsScreen } from '../screens/settings-screen.ts';
-import type { HomeLayout, UiLanguage } from '../screens/settings-screen.ts';
+import type { HomeLayout, SettingsDeps, UiLanguage } from '../screens/settings-screen.ts';
 import { createHomeM3uScreen } from '../screens/home-m3u-screen.ts';
+import type { HomeM3uDeps } from '../screens/home-m3u-screen.ts';
 import type { Channel } from '../models/content.ts';
 import { applyThemeClass, normalizeTheme, setActiveTheme } from '../styles/themes.ts';
 import type { ThemeId } from '../styles/themes.ts';
@@ -817,6 +818,7 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
     // AI-02: the Add M3U / Add Xtream forms show the phone pairing QR code next to the fields.
     const formPairing = ctx.ai.pairing && pairingCryptoAvailable() ? ctx.ai.pairing : null;
     registerPlaylistScreens(router, {
+      phoneScreen: function (id, deps, p, nav) { return devices ? devices.screen(id, deps, p, nav) : null; },
       doc: doc, playlists: ctx.playlists, t: t, now: now,
       setTimer: tm.setTimer, clearTimer: tm.clearTimer, openText: textOpener(preferIme), live: !!ctx.epg, vod: !!ctx.vod,
       subscription: function (pid: string) { return subscriptionFor(pid, true); },
@@ -1011,15 +1013,17 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
     // CP1: asked once per app run for each playlist (session-only logins).
     const signIn = { asked: {} as Record<string, boolean> };
     router.register('home', function (_p, nav) {
-      if (homeLayout === 'm3u') {
-        const epg = ctx.epg;
-        return createHomeM3uScreen({
-          doc: doc, t: t, playlists: pl, vod: ctx.vod, progress: ctx.progress, parental: ctx.parental, myList: ctx.myList, lists: ctx.lists,
-          nowNext: epg ? function (ch: Channel) { return epg.nowNext(ch); } : null,
-          memoryLow: function () { return ctx.memory.low(); },
-          now: now, setTimer: tm.setTimer, clearTimer: tm.clearTimer
-        }, nav);
-      }
+      const epg = ctx.epg;
+      const m3uDeps: HomeM3uDeps = {
+        doc: doc, t: t, playlists: pl, vod: ctx.vod, progress: ctx.progress, parental: ctx.parental, myList: ctx.myList, lists: ctx.lists,
+        nowNext: epg ? function (ch: Channel) { return epg.nowNext(ch); } : null,
+        memoryLow: function () { return ctx.memory.low(); },
+        now: now, setTimer: tm.setTimer, clearTimer: tm.clearTimer
+      };
+      // Phone layout (multi-device Android, D11): one phone Home whatever Home layout is chosen.
+      const phone = devices ? devices.screen('home', m3uDeps, _p, nav) : null;
+      if (phone) { return phone; }
+      if (homeLayout === 'm3u') { return createHomeM3uScreen(m3uDeps, nav); }
       return createHomeScreen({ doc: doc, t: t, playlists: pl, vod: ctx.vod, progress: ctx.progress, parental: ctx.parental, now: now, setTimer: tm.setTimer, clearTimer: tm.clearTimer, signIn: signIn }, nav);
     });
   }
@@ -1118,7 +1122,7 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
     }
     router.register('settings', function (sp, nav) {
       const ea = epgActivation;
-      return createSettingsScreen({
+      const sd: SettingsDeps = {
         appearance: {
           theme: function () { return theme; }, setTheme: setTheme,
           layout: function () { return homeLayout; }, setLayout: setHomeLayout,
@@ -1132,7 +1136,10 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
         about: aboutLines,
         update: updateRows,
         subscription: function (pid: string) { return subscriptionFor(pid, false); }
-      }, nav, sp && typeof sp.row === 'string' ? sp.row : undefined);
+      };
+      const phone = devices ? devices.screen('settings', sd, sp, nav) : null;
+      if (phone) { return phone; }
+      return createSettingsScreen(sd, nav, sp && typeof sp.row === 'string' ? sp.row : undefined);
     });
   }
   if (ctx.parental) {

@@ -1,7 +1,7 @@
 // Registers the Stage 5 screens: Live TV, the player, the TV guide, AI info (AI-08) and the
 // system-keyboard text entry, and
 // provides the text-entry choice (Samsung IME preferred, app keyboard as fallback).
-import type { Router } from '../navigation/router.ts';
+import type { Router, Screen } from '../navigation/router.ts';
 import type { PlaylistService } from '../services/playlist-service.ts';
 import type { EpgService } from '../services/epg-service.ts';
 import type { UserLists } from '../services/user-lists.ts';
@@ -14,7 +14,7 @@ import type { Logger } from '../utils/log.ts';
 import type { KeyboardParams } from './keyboard-overlay.ts';
 import { createLiveTvScreen } from './live-tv-screen.ts';
 import { createLivePreview } from './live-preview.ts';
-import type { LiveTvParams, PlayerParams } from './live-tv-screen.ts';
+import type { LiveTvDeps, LiveTvParams, PlayerParams } from './live-tv-screen.ts';
 import { createTvGuideScreen } from './tv-guide-screen.ts';
 import { createPlayerScreen } from './player-screen.ts';
 import { createZapHistory } from './live-controls.ts';
@@ -31,6 +31,8 @@ import type { ReminderStore } from '../services/reminders.ts';
 import type { CategoryPrefsStore } from '../content/category-prefs.ts';
 
 export interface LiveScreenDeps {
+  /** Phone layout (multi-device Android, D10): the phone version of a screen, or null for the TV one. */
+  phoneScreen?: (id: 'live-tv', deps: LiveTvDeps, params: Record<string, unknown>, nav: Router) => Screen | null;
   doc: Document;
   t: Translate;
   playlists: PlaylistService;
@@ -114,7 +116,7 @@ export function registerLiveScreens(router: Router, d: LiveScreenDeps): void {
     const lp = p as unknown as LiveTvParams;
     const engine = d.engine;
     const pv = d.preview;
-    return createLiveTvScreen({
+    const ld: LiveTvDeps = {
       doc: d.doc, t: d.t, playlists: d.playlists, epg: d.epg, lists: d.lists, now: d.now,
       setTimer: d.setTimer, clearTimer: d.clearTimer, openText: openText, openLiveText: d.openLiveText, log: d.log.child('live'), parental: d.parental,
       catPrefs: d.catPrefs, place: d.place, memoryMB: d.memoryMB, minFreeMB: d.minFreeMB,
@@ -133,7 +135,10 @@ export function registerLiveScreens(router: Router, d: LiveScreenDeps): void {
           }
         });
       } : null
-    }, lp, nav);
+    };
+    const phone = d.phoneScreen ? d.phoneScreen('live-tv', ld, p, nav) : null;
+    if (phone) { return phone; }
+    return createLiveTvScreen(ld, lp, nav);
   });
   // Stage 10: channels whose picture started, kept across player screens for previous-channel.
   const zapHistory = createZapHistory();

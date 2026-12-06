@@ -944,6 +944,7 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
   }
   if (ctx.playlists && ctx.epg) {
     registerLiveScreens(router, {
+      phoneScreen: function (id, deps, p, nav) { return devices ? devices.screen(id, deps, p, nav) : null; },
       doc: doc, t: t, playlists: ctx.playlists, epg: ctx.epg, lists: ctx.lists, lifecycle: ctx.lifecycle, engine: ctx.engine,
       textInput: ctx.textInput, preferIme: preferIme, openLiveText: liveText, touch: ctx.platform.name === 'android', now: now, setTimer: tm.setTimer, clearTimer: tm.clearTimer, log: ctx.log, parental: ctx.parental,
       // Stage 14: Manage categories (not opened below the 150 MB floor).

@@ -26,6 +26,7 @@ import { createLogger } from '../../src/utils/log.ts';
 import { createFakeDocument } from '../fakes/fake-dom.mjs';
 import { createFakeServer } from '../fakes/fake-http-server.mjs';
 import { createFakeEngine } from '../fakes/fake-engine.mjs';
+import { createPhoneLiveScreen, windowOf, PHONE_LIVE_ROW } from '../../src/screens/phone/phone-live-screen.ts';
 
 const M3U = readFileSync(new URL('../fixtures/m3u/provider-extended.m3u', import.meta.url), 'utf8');
 const GUIDE = readFileSync(new URL('../fixtures/xmltv/guide.xml', import.meta.url), 'utf8');
@@ -102,7 +103,8 @@ async function setup(opts = {}) {
     player: { bufferSec: 2, prepareTimeoutMs: 15000, zapDebounceMs: 40, retryDelaysMs: [50, 50, 50] },
     preview: opts.preview ? { debounceMs: opts.debounceMs || 60, quietMs: opts.quietMs } : null,
     parental: opts.parental || null,
-    ai: opts.ai || null
+    ai: opts.ai || null,
+    phoneScreen: opts.phone ? (id, deps, p, nav) => createPhoneLiveScreen(deps, p, nav) : undefined
   });
   router.register('diagnostics', () => ({ mount() {}, onShow() {}, onHide() {}, onKey: () => false, onBack: () => false, destroy() {} }));
   let k = 0;
@@ -686,4 +688,32 @@ test('preview: a single move opens without the scroll wait; held keys open only 
   await until(() => env.fe.loads().length === 3, 3000, 'the last one');
   await sleep(1000);
   assert.equal(env.fe.loads().length, 3, 'nothing in between');
+});
+
+// Multi-device Android P2: the phone Live TV (taps and finger scrolling; the same groups and lists).
+test('phone Live TV: windowed rows for a large list, groups as chips, search, favourite and tap to play', async () => {
+  assert.deepEqual(windowOf(0, 600, 3000, PHONE_LIVE_ROW, 6), { first: 0, end: 15 });
+  assert.deepEqual(windowOf(68 * 1000, 600, 3000, PHONE_LIVE_ROW, 6), { first: 994, end: 1015 });
+  assert.deepEqual(windowOf(68 * 2990, 600, 3000, PHONE_LIVE_ROW, 6), { first: 2984, end: 3000 });
+  assert.deepEqual(windowOf(0, 600, 0, PHONE_LIVE_ROW, 6), { first: 0, end: 0 });
+  const env = await setup({ phone: true, m3u: makeM3u(3000, 12) });
+  env.router.push('live-tv', { playlistId: env.pl.id });
+  await until(() => env.layer().findAll('ss-plive-row').length > 0, 30000, 'phone rows');
+  assert.equal(env.layer().findAll('ss-ch').length, 0, 'not the TV list');
+  const shown = env.layer().findAll('ss-plive-row').filter((r) => r.style.display !== 'none');
+  assert.ok(shown.length > 5 && shown.length < 40, 'only a window of rows is in the page: ' + shown.length);
+  assert.equal(env.layer().findAll('ss-plive__spacer')[0].style.height, (3000 * PHONE_LIVE_ROW) + 'px');
+  const chips = env.layer().findAll('ss-plive__chip');
+  assert.match(chips[2].className, /is-on/, 'All channels first');
+  assert.equal(chips.length, 3 + 12, 'Favourites, Recent, All, then the 12 groups');
+  chips[3].dispatch('click');
+  assert.equal(env.layer().findAll('ss-plive__spacer')[0].style.height, (250 * PHONE_LIVE_ROW) + 'px', 'one group: 250 channels');
+  const search = env.layer().findAll('ss-plive__search')[0];
+  search.value = 'Channel 2999'; search.dispatch('input');
+  const hits = env.layer().findAll('ss-plive-row').filter((r) => r.style.display !== 'none');
+  assert.deepEqual(hits.map((r) => r.findAll('ss-plive-row__name')[0].textContent), ['Channel 2999']);
+  hits[0].findAll('ss-plive-row__fav')[0].dispatch('click', { stopPropagation() {} });
+  assert.equal(env.lists.favourites(env.pl.id).length, 1);
+  hits[0].dispatch('click');
+  assert.deepEqual(env.router.stack(), ['live-tv', 'player']);
 });

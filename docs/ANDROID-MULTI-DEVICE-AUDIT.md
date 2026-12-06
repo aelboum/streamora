@@ -81,11 +81,12 @@ Other facts:
 - **Phone Home** (`screens/phone/phone-home-screen.ts`). Its data code moved unchanged from the M3U Home to `screens/home-data.ts`.
 - **Phone Add / Edit playlist** (`screens/phone/phone-playlist-form.ts`). Real text fields with the Android keyboard, so paste works. The save code moved unchanged from the TV form to `screens/playlist-form-save.ts`. Credentials are never shown again when editing.
 - **Phone Settings** (`screens/phone/phone-settings-screen.ts`). The rows moved unchanged from the TV Settings to `screens/settings-data.ts`.
+- **Phone Live TV** (`screens/phone/phone-live-screen.ts`). It has a search field, the groups as chips that scroll sideways, and a windowed channel list: only the rows in view are in the page, even with thousands of channels. A tap plays the channel in the same list, and the star toggles a favourite. The groups and lists moved unchanged from the TV screen to `screens/live-data.ts`. The Live TV tab stays visible on this screen.
 - **Screens without a phone version yet** (playlist details, account list, import, confirm dialogs) are built from the shared TV parts. On a phone, those parts get phone sizes, and dialogs open as a sheet at the bottom. Dialog buttons stay in one row, because a tap reaches them with left / right steps.
 
-Tests are in `tests/unit/phone-screens.test.mjs`. They cover the shared save code, the phone Home helpers, the phone screens appearing in the Smartphone layout only, and the TV screens staying the same on Android TV and Samsung.
+Tests are in `tests/unit/phone-screens.test.mjs` (and the phone Live TV test in `tests/unit/live-ui.test.mjs`). They cover the shared save code, the phone Home helpers, the phone screens appearing in the Smartphone layout only, and the TV screens staying the same on Android TV and Samsung.
 
-Still to do in P2: Live TV list, film and series grids, Details, Search and the player's touch controls.
+Still to do in P2: film and series grids, Details, Search and the player's touch controls.
 
 ## 7. Not in scope
 

@@ -20,12 +20,15 @@ import type { FormDeps, FormParams } from '../screens/playlist-form-screen.ts';
 import { createPhonePlaylistForm } from '../screens/phone/phone-playlist-form.ts';
 import type { SettingsDeps } from '../screens/settings-data.ts';
 import { createPhoneSettingsScreen } from '../screens/phone/phone-settings-screen.ts';
+import type { LiveTvDeps, LiveTvParams } from '../screens/live-tv-screen.ts';
+import { createPhoneLiveScreen } from '../screens/phone/phone-live-screen.ts';
 
 /** The deps each phone screen takes: the same object bootstrap builds for the TV screen (D10). */
 export interface PhoneScreenDeps {
   home: HomeM3uDeps;
   'playlist-form': FormDeps;
   settings: SettingsDeps;
+  'live-tv': LiveTvDeps;
 }
 
 export interface DeviceFeatureDeps {
@@ -115,6 +118,7 @@ export function createDeviceFeatures(d: DeviceFeatureDeps): DeviceFeatures | nul
     screen: function (id, deps, params, nav) {
       if (control.current() !== 'phone' || layout === 'ask') { return null; }
       if (id === 'home') { return createPhoneHomeScreen(deps as PhoneScreenDeps['home'], nav); }
+      if (id === 'live-tv') { return createPhoneLiveScreen(deps as LiveTvDeps, params as unknown as LiveTvParams, nav); }
       if (id === 'settings') { return createPhoneSettingsScreen(deps as SettingsDeps, nav); }
       if (id === 'playlist-form') { return createPhonePlaylistForm(deps as FormDeps, params as unknown as FormParams, nav); }
       return null;

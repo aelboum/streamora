@@ -214,3 +214,46 @@ html.ss-device-phone .ss-dialog .ss-button:last-child { margin-right: 0; }
 .ss-pset__swatch { width: 26px; height: 18px; margin-right: 10px; border-radius: 5px; border: 1px solid rgba(255, 255, 255, 0.2); }
 .ss-pset__value { max-width: 45%; margin-left: 12px; font-size: 14px; text-align: right; color: {{color.textMuted}}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ss-pset__value.is-check { color: {{color.focus}}; font-size: 18px; font-weight: 700; }
+
+/* ---- Phone Live TV (screens/phone/phone-live-screen.ts) ---- */
+.ss-plive { position: absolute; left: 0; top: 0; right: 0; bottom: 0; display: flex; flex-direction: column; background: {{color.bg}}; color: {{color.text}}; font-family: {{font.family}}; }
+.ss-plive__top { padding: 0 16px 8px 16px; }
+.ss-plive__search {
+  display: block;
+  width: 100%;
+  height: 44px;
+  box-sizing: border-box;
+  padding: 0 14px;
+  border-radius: 22px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: {{color.text}};
+  font-family: {{font.family}};
+  font-size: 16px;
+  outline: none;
+  -webkit-appearance: none;
+}
+.ss-plive__search:focus { border-color: {{color.focus}}; }
+.ss-plive__search::-webkit-input-placeholder { color: {{color.textDisabled}}; }
+.ss-plive__status { margin-top: 4px; font-size: 12px; color: {{color.textMuted}}; }
+.ss-plive__status:empty { display: none; }
+.ss-plive__chips { flex-shrink: 0; display: flex; flex-direction: row; overflow-x: auto; -webkit-overflow-scrolling: touch; padding: 0 12px 10px 12px; white-space: nowrap; }
+.ss-plive__chips::-webkit-scrollbar { display: none; }
+.ss-plive__chip { flex-shrink: 0; height: 34px; margin: 0 4px; padding: 0 12px; border-radius: 17px; display: flex; align-items: center; font-size: 14px; font-weight: 600; background: rgba(255, 255, 255, 0.07); color: {{color.textMuted}}; -webkit-tap-highlight-color: rgba(0, 0, 0, 0); }
+.ss-plive__chip.is-on { background: {{color.accent}}; color: #FFFFFF; }
+.ss-plive__count { margin-left: 6px; font-size: 12px; font-weight: 400; opacity: 0.75; }
+.ss-plive__list { position: relative; -webkit-flex: 1; flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.ss-plive__spacer { width: 1px; }
+.ss-plive__msg { position: absolute; left: 16px; right: 16px; top: 24px; font-size: 15px; line-height: 22px; color: {{color.textMuted}}; text-align: center; }
+.ss-plive-row { position: absolute; left: 0; right: 0; height: 68px; box-sizing: border-box; padding: 0 8px 0 12px; display: flex; flex-direction: row; align-items: center; -webkit-tap-highlight-color: rgba(0, 0, 0, 0); }
+.ss-plive-row:active { background: rgba(255, 255, 255, 0.07); }
+.ss-plive-row__num { width: 34px; flex-shrink: 0; font-size: 13px; color: {{color.textTertiary}}; text-align: right; margin-right: 10px; }
+.ss-plive-row__logobox { width: 64px; height: 44px; flex-shrink: 0; border-radius: 8px; overflow: hidden; background: rgba(255, 255, 255, 0.06); display: flex; align-items: center; justify-content: center; }
+.ss-plive-row__logo { max-width: 56px; max-height: 38px; }
+.ss-plive-row__text { -webkit-flex: 1; flex: 1; min-width: 0; margin-left: 12px; }
+.ss-plive-row__name { font-size: 15px; font-weight: 600; line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ss-plive-row__now { font-size: 13px; line-height: 18px; color: {{color.textMuted}}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ss-plive-row__track { height: 3px; margin-top: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
+.ss-plive-row__bar { height: 3px; background: {{color.focus}}; }
+.ss-plive-row__fav { width: 44px; height: 44px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; font-size: 22px; color: {{color.textTertiary}}; -webkit-tap-highlight-color: rgba(0, 0, 0, 0); }
+.ss-plive-row__fav.is-on { color: {{color.warning}}; }

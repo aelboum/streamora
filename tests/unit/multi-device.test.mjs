@@ -112,7 +112,7 @@ test('phone tab bar: shown over the main screens only, marks the tab and leaves 
   assert.equal(tabOfScreen('vod-browse', 'series'), 'series');
   assert.equal(tabOfScreen('vod-browse', 'live'), 'movies');
   assert.equal(tabOfScreen('player', 'home'), '');
-  assert.equal(tabOfScreen('live-tv', 'live'), '', 'Live TV is full screen (its own channel list)');
+  assert.equal(tabOfScreen('live-tv', 'live'), 'live', 'phone Live TV is a list screen with the tab bar');
   assert.deepEqual(PHONE_TABS.map((x) => x.id), ['home', 'live', 'movies', 'series', 'search', 'settings']);
 
   const fp = androidWith(fakeDevice('phone'));

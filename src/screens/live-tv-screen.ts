@@ -30,7 +30,9 @@ import { formatCount } from './format.ts';
 import { createRail } from '../components/rail.ts';
 import { clear, h } from '../utils/dom.ts';
 import type { LivePreview } from './live-preview.ts';
-import { arrange, emptyPrefs } from '../content/category-prefs.ts';
+import { emptyPrefs } from '../content/category-prefs.ts';
+import { liveCategories, liveListFor } from './live-data.ts';
+import type { CatItem } from './live-data.ts';
 import { sameHidden } from '../content/epg-index.ts';
 import { channelCountryFn } from '../content/guide-countries.ts';
 import type { CategoryPrefs, CategoryPrefsStore } from '../content/category-prefs.ts';
@@ -85,8 +87,6 @@ export interface PlayerParams {
   pos: number;
 }
 
-type CatKind = 'search' | 'fav' | 'recent' | 'all' | 'manage' | 'cat';
-interface CatItem { kind: CatKind; id: string; name: string; count: number; adult?: boolean }
 
 // Stage 7B.1 layout (design 02): channel rows 100 high in an 870 panel (8 visible, CH pages 8);
 // category rows 68 (12 visible).
@@ -192,47 +192,11 @@ export function createLiveTvScreen(d: LiveTvDeps, p: LiveTvParams, nav: Router):
   }
 
   function catItems(): CatItem[] {
-    if (!idx) {
-      return [];
-    }
-    const out: CatItem[] = [
-      { kind: 'search', id: '', name: t('live.search'), count: searchResults.length },
-      { kind: 'fav', id: '', name: t('live.favourites'), count: idx.resolve(d.lists.favourites(pid)).length },
-      { kind: 'recent', id: '', name: t('live.recent'), count: idx.resolve(d.lists.recent(pid)).length },
-      { kind: 'all', id: '', name: t('live.all'), count: idx.channels.length }
-    ];
-    if (d.catPrefs) { out.push({ kind: 'manage', id: '', name: t('cat.manage'), count: 0 }); }
-    // Stage 14: the user's order without the hidden categories (index list; channels untouched).
-    const order = arrange(idx.categories, prefs);
-    for (let i = 0; i < order.length; i++) {
-      const c = idx.categories[order[i]];
-      if (c.count > 0) {
-        out.push({ kind: 'cat', id: c.id, name: c.name || t('live.uncategorised'), count: c.count, adult: c.adult });
-      }
-    }
-    return out;
+    return idx ? liveCategories({ idx: idx, t: t, lists: d.lists, pid: pid, prefs: prefs, searchCount: searchResults.length, manage: !!d.catPrefs }) : [];
   }
 
   function listFor(c: CatItem): number[] {
-    if (!idx) {
-      return [];
-    }
-    if (c.kind === 'manage') {
-      return [];
-    }
-    if (c.kind === 'cat') {
-      // A locked adult category shows nothing until the PIN is entered (OK on the category).
-      return isLocked(d.parental, !!c.adult) ? [] : idx.byCategory(c.id);
-    }
-    const raw = c.kind === 'search' ? searchResults : c.kind === 'fav' ? idx.resolve(d.lists.favourites(pid))
-      : c.kind === 'recent' ? idx.resolve(d.lists.recent(pid)) : idx.all();
-    if (!isLocked(d.parental, true)) {
-      return raw;
-    }
-    // Locked: adult channels are left out of the mixed lists (All, Favourites, Recent, Search).
-    const out: number[] = [];
-    for (let i = 0; i < raw.length; i++) { if (!idx.channels[raw[i]].adult) { out.push(raw[i]); } }
-    return out;
+    return idx ? liveListFor(idx, c, d.lists, pid, d.parental, searchResults) : [];
   }
 
   /** Remembers the shown group and channel; search results and adult content are never stored. */

@@ -23,6 +23,8 @@ export function tabOfScreen(screen: string, lastTab: SectionId): SectionId | '' 
   if (screen === 'home') { return 'home'; }
   if (screen === 'search') { return 'search'; }
   if (screen === 'settings') { return 'settings'; }
+  // P2: the phone Live TV is a list screen of its own (the TV one was full screen).
+  if (screen === 'live-tv') { return 'live'; }
   if (screen === 'vod-browse') { return lastTab === 'series' ? 'series' : 'movies'; }
   return '';
 }

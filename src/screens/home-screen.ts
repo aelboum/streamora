@@ -18,9 +18,10 @@ import type { ConfirmParams } from './confirm-dialog.ts';
 import { openSection, sectionAvailable } from './sections.ts';
 import type { SectionId } from './sections.ts';
 import { createIcon, createLockup, setIcon } from '../components/brand.ts';
+import { themeColor } from '../styles/themes.ts';
 import { formatCount } from './format.ts';
 import type { ProgressEntry, ProgressStore } from '../services/progress.ts';
-import type { VodPlayerParams } from './vod-details-screen.ts';
+import { resumeEntry } from './resume-entry.ts';
 import type { Parental } from '../services/parental.ts';
 import { isLocked } from './parental-gate.ts';
 import { clear, h } from '../utils/dom.ts';
@@ -72,7 +73,7 @@ export function collage(urls: string[]): string {
   const order = [urls[1] || urls[0], urls[0], urls[2] || urls[0]];
   const parts: string[] = [];
   for (let i = 0; i < 3; i++) { parts.push('url("' + order[i] + '") ' + pos[i] + ' / auto 100% no-repeat'); }
-  return parts.join(', ') + ', #121A2E';
+  return parts.join(', ') + ', ' + themeColor('#121A2E');
 }
 interface BarItem { root: HTMLElement; icon: HTMLElement; enabled: boolean }
 
@@ -230,7 +231,7 @@ export function createHomeScreen(d: HomeDeps, nav: Router): Screen {
       const e = cont[i];
       const f = zone === 'cont' && contFocus === i;
       const art = h(d.doc, 'div', { className: 'ss-cont__art' });
-      if (e.poster && safeUrl(e.poster)) { art.style.background = 'url("' + e.poster + '") center 25% / cover no-repeat, #121A2E'; }
+      if (e.poster && safeUrl(e.poster)) { art.style.background = 'url("' + e.poster + '") center 25% / cover no-repeat, ' + themeColor('#121A2E'); }
       const pct = e.dur > 0 ? Math.max(2, Math.min(100, e.pos * 100 / e.dur)) : 0;
       const fill = h(d.doc, 'div', { className: 'ss-cont__fill' });
       fill.style.width = pct.toFixed(1) + '%';
@@ -242,40 +243,7 @@ export function createHomeScreen(d: HomeDeps, nav: Router): Screen {
   }
 
   function resume(e: ProgressEntry, details: boolean): void {
-    const pid = d.playlists.activeId();
-    if (!pid) { return; }
-    if (details) {
-      nav.push('vod-details', { playlistId: pid, section: e.section, item: e.item });
-      return;
-    }
-    const pp: VodPlayerParams = {
-      playlistId: pid, ref: e.ref, title: e.title + (e.sub ? ' · ' + e.sub : ''), startMs: e.pos,
-      progress: { key: e.key, section: e.section, title: e.title, sub: e.sub, poster: e.poster, item: e.item }
-    };
-    // S3: a movie resumed from here can still search online subtitles by title and year.
-    if (e.section === 'movie' && e.item) { pp.subs = { kind: 'movie', tmdbId: null, title: e.item.name, year: e.item.year || null }; }
-    // Lupin A (2026-12-01): an episode gets its series first (cached per session): season and episode
-    // for the online subtitle search, and the episode list for "next episode". Not found: plays as before.
-    if (e.section === 'series' && e.item && d.vod && e.ref.kind === 'xtream') {
-      const item = e.item;
-      const epId = e.ref.id;
-      const go = function (): void { if (alive) { nav.push('vod-player', pp as unknown as Record<string, unknown>); } };
-      d.vod.seriesDetails(pid, item).then(function (s) {
-        if (s) {
-          for (let a = 0; a < s.seasons.length; a++) {
-            const eps = s.seasons[a].episodes;
-            for (let b = 0; b < eps.length; b++) {
-              if (eps[b].id !== epId) { continue; }
-              pp.subs = { kind: 'episode', tmdbId: (s.details && s.details.tmdbId) || null, title: item.name, year: (s.details && s.details.year) || item.year || null, season: eps[b].season, episode: eps[b].episode };
-              pp.series = { item: item, seasons: s.seasons, episodeId: epId };
-            }
-          }
-        }
-        go();
-      }, go);
-      return;
-    }
-    nav.push('vod-player', pp as unknown as Record<string, unknown>);
+    resumeEntry({ nav: nav, playlists: d.playlists, vod: d.vod, alive: function () { return alive; } }, e, details);
   }
 
   function firstTile(): TileId {

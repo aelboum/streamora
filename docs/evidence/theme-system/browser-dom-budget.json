@@ -1,0 +1,9 @@
+{
+  "what": "EliteStream Home M3U, DOM size while navigating (browser harness, synthetic data, 1920x1080). Not a TV memory measurement.",
+  "date": "2026-12-06",
+  "rows": ["cont", "movies", "series", "mylist", "live"],
+  "start": { "nodes": 239, "backgroundImages": 11, "cardsInRows": 9 },
+  "afterFiveDownFifteenRight": { "nodes": 204, "backgroundImages": 8, "cardsInRows": 5 },
+  "afterFiveUp": { "nodes": 239, "backgroundImages": 11, "cardsInRows": 9 },
+  "rule": "cards exist only for the focused row and its two neighbours (at most 3 x 8); the visible window per row is 7 posters or 4 live cards plus one"
+}

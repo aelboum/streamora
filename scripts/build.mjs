@@ -2,7 +2,7 @@
 //   1. tsc (ES5, ES2015 modules) -> build/tsc/<mode>
 //   2. esbuild bundles -> dist/<mode>/boot.js and app.js (IIFE, target es5; release: minified, dev hooks swapped for a no-op)
 //   3. acorn ES5 gate on the bundle
-//   4. CSS: token substitution + feature gate -> dist/<mode>/app.css
+//   4. CSS: token substitution + visual themes (src/styles/themes.ts) + feature gate -> dist/<mode>/app.css
 //   5. index.html, icon.png, config.xml (generated per mode)
 //   6. release only: development-logging exclusion check
 // CP1: --platform <all|tizen|android|browser> (default all = today's bundle, every adapter, in
@@ -20,9 +20,10 @@ import { renderConfig } from './lib/config-xml.mjs';
 import { checkReleaseDir } from './lib/release-check.mjs';
 import { checkSinkUrl } from '../src/dev/sink-url.ts';
 import { tokens } from '../src/styles/tokens.ts';
+import { THEME_IDS, themeCss } from '../src/styles/themes.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const CSS_ORDER = ['fonts.css', 'base.css', 'shell.css', 'playlists.css', 'live.css', 'vod.css'];
+const CSS_ORDER = ['fonts.css', 'base.css', 'shell.css', 'playlists.css', 'live.css', 'vod.css', 'home-m3u.css'];
 
 /** Release: resolve every import of dev/dev-hooks to the no-op stub. */
 function releaseDevStub(tscDir) {
@@ -107,7 +108,9 @@ export async function build(mode, env, platform) {
   }
 
   // 4. CSS
-  const css = CSS_ORDER.map((f) => applyTokens(readFileSync(join(root, 'src', 'styles', f), 'utf8'), tokens)).join('\n');
+  const base = CSS_ORDER.map((f) => applyTokens(readFileSync(join(root, 'src', 'styles', f), 'utf8'), tokens)).join('\n');
+  // Visual themes: each non-original theme adds its colour rules, scoped under the theme class.
+  const css = [base].concat(THEME_IDS.filter((id) => id !== 'original').map((id) => themeCss(base, id))).join('\n');
   const cssCheck = checkCss(css);
   if (!cssCheck.ok) fail('CSS uses unsupported features', cssCheck.errors);
   writeFileSync(join(out, 'app.css'), css);

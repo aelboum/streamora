@@ -79,7 +79,9 @@ export const FOCUSABLE = ['ss-tile', 'ss-bar__item', 'ss-rail__item', 'ss-cat', 
   // Settings and AI settings rows, Continue watching, TV guide, PIN pad, search, category manager,
   // next-episode prompt and the Sort button (missing before 0.3.5: taps on them did nothing).
   'ss-set__row', 'ss-cont__card', 'ss-cont__item', 'ss-guide__cell', 'ss-pin__key', 'ss-srch__chip', 'ss-srch__box',
-  'ss-catman__restore', 'ss-catman__all', 'ss-nextep__button', 'ss-vod__sortbtn'];
+  'ss-catman__restore', 'ss-catman__all', 'ss-nextep__button', 'ss-vod__sortbtn',
+  // EliteStream Home M3U (theme system): cards, live cards, hero and empty-state buttons, rail items.
+  'ss-m3u-card', 'ss-m3u-live', 'ss-m3u__btn', 'ss-m3u-rail__item'];
 
 function focusableOf(el: Element | null): HTMLElement | null {
   let n: Element | null = el;

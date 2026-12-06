@@ -1,6 +1,8 @@
 // Settings (Stage 7B.2 part 3). One column of rows under group headings; every row does something real:
 //   Accounts      Accounts and playlists → the playlist screen (add, edit, refresh, remove)
 //   Language      English / Nederlands / Français / Español / Deutsch (applies at once; the screens are rebuilt in the new language)
+//   Theme & appearance  Visual theme (Original / Dark / Light / Midnight Gold; colours only) and Home layout
+//                 (Original / EliteStream Home M3U); both apply at once, without a restart (theme system)
 //   Playback      Audio language, Subtitles: OK steps through the choices (used by the movie player)
 //   History       Clear Continue watching and watched marks · Clear recent searches (both confirm first)
 //   About         version, platform, screen, storage; Diagnostics opens the diagnostics screen
@@ -21,6 +23,11 @@ import { createRail } from '../components/rail.ts';
 import type { Parental } from '../services/parental.ts';
 import type { PinDialogParams, PinMode } from './pin-dialog.ts';
 import { clear, h } from '../utils/dom.ts';
+import { THEME_IDS, mapValue } from '../styles/themes.ts';
+import type { ThemeId } from '../styles/themes.ts';
+
+export type HomeLayout = 'original' | 'm3u';
+export const HOME_LAYOUTS: HomeLayout[] = ['original', 'm3u'];
 
 export type UiLanguage = 'en' | 'nl' | 'fr' | 'es' | 'de';
 /** Each language is named in itself. */
@@ -49,14 +56,29 @@ export interface SettingsDeps {
   subscription?: (playlistId: string) => Array<{ label: string; value: string }>;
   /** Stage 7B.2 part 4 (null: no PIN support on this device). */
   parental?: Parental | null;
+  /** Theme system: visual theme and Home layout (app-wide; stored with the language). */
+  appearance?: {
+    theme(): ThemeId;
+    setTheme(id: ThemeId): void;
+    layout(): HomeLayout;
+    setLayout(id: HomeLayout): void;
+  } | null;
 }
 
 /** Languages offered for audio and subtitles (ISO 639-2); '' = stream default / subtitles off. */
 export const TRACK_LANGS = ['', 'eng', 'nld', 'fra', 'deu', 'spa', 'ita', 'por', 'tur', 'ara', 'pol'];
 
-interface Row { id: string; label: string; value: string; act: (() => void) | null }
+interface Row { id: string; label: string; value: string; act: (() => void) | null; swatch?: string }
 
-export function createSettingsScreen(d: SettingsDeps, nav: Router): Screen {
+/** A static preview of a theme: its ground and its focus colour (no catalogue, no screen needed). */
+export function themeSwatch(id: ThemeId): string {
+  const bg = mapValue(id, '#080C18');
+  const fg = mapValue(id, '#4FA8FF');
+  return 'linear-gradient(90deg, ' + bg + ' 0%, ' + bg + ' 58%, ' + fg + ' 58%, ' + fg + ' 100%)';
+}
+
+/** initialRow: the row focused when the screen opens (after a theme or layout change rebuilt it). */
+export function createSettingsScreen(d: SettingsDeps, nav: Router, initialRow?: string): Screen {
   const t = d.t;
   const rail = createRail(d.doc, t, 'settings', nav, d.playlists);
   const list = h(d.doc, 'div', { className: 'ss-set__list' });
@@ -99,6 +121,19 @@ export function createSettingsScreen(d: SettingsDeps, nav: Router): Screen {
     for (let i = 0; i < langs.length; i++) {
       const l = langs[i];
       rows.push({ id: 'lang-' + l, label: LANGUAGE_LABELS[l], value: d.language() === l ? '✓' : '', act: function () { d.setLanguage(l); } });
+    }
+    const ap = d.appearance;
+    if (ap) {
+      group(t('set.appearance'));
+      rows.push({ id: 'appearance-note', label: t('set.appearanceNote'), value: '', act: null });
+      for (let i = 0; i < THEME_IDS.length; i++) {
+        const id = THEME_IDS[i];
+        rows.push({ id: 'theme-' + id, label: t('set.theme') + ': ' + t('theme.' + id), value: ap.theme() === id ? '✓' : '', swatch: themeSwatch(id), act: function () { if (ap.theme() !== id) { ap.setTheme(id); } } });
+      }
+      for (let i = 0; i < HOME_LAYOUTS.length; i++) {
+        const id = HOME_LAYOUTS[i];
+        rows.push({ id: 'layout-' + id, label: t('set.homeLayout') + ': ' + t('layout.' + id), value: ap.layout() === id ? '✓' : '', act: function () { if (ap.layout() !== id) { ap.setLayout(id); } } });
+      }
     }
     const prefs = d.trackPrefs;
     if (prefs) {
@@ -222,8 +257,16 @@ export function createSettingsScreen(d: SettingsDeps, nav: Router): Screen {
       }
       const r = rows[ln.row as number];
       const f = !inRail && ln.row === focus;
+      const label = h(d.doc, 'div', { className: 'ss-set__label' });
+      if (r.swatch) {
+        // Inline on purpose: a preview shows its own theme's colours, whatever theme is active.
+        const sw = h(d.doc, 'span', { className: 'ss-set__swatch' });
+        sw.style.background = r.swatch;
+        label.appendChild(sw);
+      }
+      label.appendChild(h(d.doc, 'span', { text: r.label }));
       list.appendChild(h(d.doc, 'div', { className: 'ss-set__row' + (f ? ' is-focused' : '') + (r.act ? '' : ' is-info'), attrs: { 'data-row': r.id } }, [
-        h(d.doc, 'div', { className: 'ss-set__label', text: r.label }),
+        label,
         h(d.doc, 'div', { className: 'ss-set__value', text: r.value })
       ]));
     }
@@ -238,6 +281,7 @@ export function createSettingsScreen(d: SettingsDeps, nav: Router): Screen {
       ]));
       build();
       focus = 0;
+      for (let i = 0; initialRow && i < rows.length; i++) { if (rows[i].id === initialRow) { focus = i; } }
       paint();
     },
     onShow: function () { build(); paint(); },

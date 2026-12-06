@@ -100,7 +100,11 @@ import { createOwnTranslator } from '../subtitles/own-translate.ts';
 import { createHomeScreen } from '../screens/home-screen.ts';
 import { createSearchScreen } from '../screens/search-screen.ts';
 import { createSettingsScreen } from '../screens/settings-screen.ts';
-import type { UiLanguage } from '../screens/settings-screen.ts';
+import type { HomeLayout, UiLanguage } from '../screens/settings-screen.ts';
+import { createHomeM3uScreen } from '../screens/home-m3u-screen.ts';
+import type { Channel } from '../models/content.ts';
+import { applyThemeClass, normalizeTheme, setActiveTheme } from '../styles/themes.ts';
+import type { ThemeId } from '../styles/themes.ts';
 import { saveConfigOverride } from './config.ts';
 import type { Translate } from '../i18n/strings.ts';
 import { createProgressStore } from '../services/progress.ts';
@@ -563,6 +567,13 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
   // Stage 7B.2: the language can change at run time (Settings); every screen calls through `t`.
   let lang: UiLanguage = ctx.config.ui.language;
   let table = createTranslator(lang);
+  // Theme system: the visual theme (a class on <html>; inline colours follow through themeColor) and
+  // the Home layout, both app-wide, stored in the config override next to the language. Missing or
+  // invalid values fall back to the original look (the config check already did so).
+  let theme: ThemeId = normalizeTheme(ctx.config.ui.theme);
+  let homeLayout: HomeLayout = ctx.config.ui.homeLayout === 'm3u' ? 'm3u' : 'original';
+  setActiveTheme(theme);
+  applyThemeClass(doc.documentElement, theme);
   const t: Translate = function (key, params) { return table(key, params); };
   /**
    * S2: subscription rows for one playlist. The stored account record; for playlists imported
@@ -617,21 +628,49 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
       { label: t('set.storage'), value: caps.fileStore ? t('set.storageFiles') : t('set.storageNone') }
     ];
   }
+  /** Stores one ui setting in the config override (the other stored settings are kept). False = not saved. */
+  function saveUi(key: string, value: string): boolean {
+    try {
+      const cur = ctx.kv.get<Record<string, unknown> | null>('config', function (x): x is Record<string, unknown> | null { return !!x && typeof x === 'object'; }, null) || {};
+      const ui = cur.ui && typeof cur.ui === 'object' ? cur.ui as Record<string, unknown> : {};
+      const next: Record<string, unknown> = {};
+      for (const k in cur) { if (Object.prototype.hasOwnProperty.call(cur, k)) { next[k] = cur[k]; } }
+      const nui: Record<string, unknown> = {};
+      for (const k in ui) { if (Object.prototype.hasOwnProperty.call(ui, k)) { nui[k] = ui[k]; } }
+      nui[key] = value;
+      next.ui = nui;
+      return saveConfigOverride(ctx.kv, next).length === 0;
+    } catch (e) {
+      return false; // storage errors never stop the change for this session
+    }
+  }
   function setLanguage(l: UiLanguage): void {
     if (l === lang) { return; }
-    const cur = ctx.kv.get<Record<string, unknown> | null>('config', function (x): x is Record<string, unknown> | null { return !!x && typeof x === 'object'; }, null) || {};
-    const ui = cur.ui && typeof cur.ui === 'object' ? cur.ui as Record<string, unknown> : {};
-    const next: Record<string, unknown> = {};
-    for (const k in cur) { if (Object.prototype.hasOwnProperty.call(cur, k)) { next[k] = cur[k]; } }
-    const nui: Record<string, unknown> = {};
-    for (const k in ui) { if (Object.prototype.hasOwnProperty.call(ui, k)) { nui[k] = ui[k]; } }
-    nui.language = l;
-    next.ui = nui;
-    if (saveConfigOverride(ctx.kv, next).length) { log.warn('language not saved'); }
+    if (!saveUi('language', l)) { log.warn('language not saved'); }
     lang = l;
     table = createTranslator(l);
     router.resetTo('home');
     router.push('settings');
+  }
+  /** Visual theme: one class on <html>; the screens are rebuilt so inline colours follow (no restart). */
+  function setTheme(id: ThemeId): void {
+    if (id === theme) { return; }
+    if (!saveUi('theme', id)) { log.warn('theme not saved'); }
+    theme = id;
+    setActiveTheme(id);
+    applyThemeClass(doc.documentElement, id);
+    log.info('visual theme', { theme: id });
+    router.resetTo('home');
+    router.push('settings', { row: 'theme-' + id });
+  }
+  /** Home layout: Home is rebuilt in the other layout; account, playlists and player are untouched. */
+  function setHomeLayout(id: HomeLayout): void {
+    if (id === homeLayout) { return; }
+    if (!saveUi('homeLayout', id)) { log.warn('home layout not saved'); }
+    homeLayout = id;
+    log.info('home layout', { layout: id });
+    router.resetTo('home');
+    router.push('settings', { row: 'layout-' + id });
   }
   // Stage 5 keyboard strategy: the system keyboard where available (Samsung IME on Tizen, the
   // Android keyboard, which also offers Paste), the app keyboard otherwise.
@@ -945,6 +984,15 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
     // CP1: asked once per app run for each playlist (session-only logins).
     const signIn = { asked: {} as Record<string, boolean> };
     router.register('home', function (_p, nav) {
+      if (homeLayout === 'm3u') {
+        const epg = ctx.epg;
+        return createHomeM3uScreen({
+          doc: doc, t: t, playlists: pl, vod: ctx.vod, progress: ctx.progress, parental: ctx.parental, myList: ctx.myList, lists: ctx.lists,
+          nowNext: epg ? function (ch: Channel) { return epg.nowNext(ch); } : null,
+          memoryLow: function () { return ctx.memory.low(); },
+          now: now, setTimer: tm.setTimer, clearTimer: tm.clearTimer
+        }, nav);
+      }
       return createHomeScreen({ doc: doc, t: t, playlists: pl, vod: ctx.vod, progress: ctx.progress, parental: ctx.parental, now: now, setTimer: tm.setTimer, clearTimer: tm.clearTimer, signIn: signIn }, nav);
     });
   }
@@ -1041,9 +1089,13 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
         return createEpgActivateScreen({ doc: doc, t: t, activation: ea, now: now, setTimer: tm.setTimer, clearTimer: tm.clearTimer, download: download }, nav);
       });
     }
-    router.register('settings', function (_p, nav) {
+    router.register('settings', function (sp, nav) {
       const ea = epgActivation;
       return createSettingsScreen({
+        appearance: {
+          theme: function () { return theme; }, setTheme: setTheme,
+          layout: function () { return homeLayout; }, setLayout: setHomeLayout
+        },
         resumeLast: resume ? { get: function () { return resume.enabled(); }, set: function (on: boolean) { resume.setEnabled(on); } } : undefined,
         freeGuides: ctx.epg ? { get: function () { return freeGuidesOn(ctx.kv); }, set: function (on: boolean) { ctx.kv.set(KV_FREE_GUIDES, on); } } : undefined,
         epgCloud: ea ? { get: function () { return ea.enabled(); }, set: function (on: boolean) { ea.setEnabled(on); }, open: function () { nav.push(EPG_ACTIVATE_SCREEN); } } : undefined,
@@ -1052,7 +1104,7 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
         about: aboutLines,
         update: updateRows,
         subscription: function (pid: string) { return subscriptionFor(pid, false); }
-      }, nav);
+      }, nav, sp && typeof sp.row === 'string' ? sp.row : undefined);
     });
   }
   if (ctx.parental) {

@@ -26,7 +26,7 @@ test('valid overrides apply; invalid ones fall back with warnings', () => {
   assert.equal(c.config.player.liveBufferSec, 3);
   assert.equal(c.config.player.prepareTimeoutMs, 15000);
   assert.equal(c.config.ui.language, 'nl');
-  assert.equal(c.config.ui.theme, 'dark');
+  assert.equal(c.config.ui.theme, 'original');
   assert.equal(c.config.security.pinIterations, 600000, 'security floor holds: 100,000 is below the Stage 4B minimum');
   assert.equal(c.config.network.retryAttempts, 3);
   assert.equal(c.warnings.length, 6);

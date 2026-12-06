@@ -1,0 +1,157 @@
+/* EliteStream Home M3U (theme system, Phase D): Claude Design project "EliteStream Home M3U"
+   (EliteStream Home M3U.dc.html, ESHeroBanner, ESMediaCard, ESSidebar), 1920x1080.
+   Rebuilt for the TV: margins instead of flex gap, left/top instead of inset, no blur filter (the
+   backdrop is the focused poster scaled up and dimmed), no running animations except the loading
+   skeleton. Colours are the design's; the visual themes transform them like every other rule. */
+
+.ss-m3u { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; overflow: hidden; background: {{color.bg}}; color: {{color.text}}; font-family: {{font.family}}; }
+.ss-m3u__glow { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: radial-gradient(110% 80% at 85% 0%, #22214F 0%, rgba(34, 33, 79, 0) 55%), radial-gradient(80% 70% at 5% 100%, #0E2D45 0%, rgba(14, 45, 69, 0) 60%); }
+.ss-m3u__backdrop { position: absolute; left: -120px; top: -120px; width: 2160px; height: 900px; background-position: center; background-size: cover; background-repeat: no-repeat; opacity: 0.32; }
+.ss-m3u__shade { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: linear-gradient(90deg, #080C18 0%, rgba(8, 12, 24, 0.86) 36%, rgba(8, 12, 24, 0.3) 72%, rgba(8, 12, 24, 0.5) 100%), linear-gradient(0deg, #080C18 0%, #080C18 40%, rgba(8, 12, 24, 0) 72%); }
+.ss-m3u__main { position: absolute; left: 120px; top: 0; width: 1800px; height: 1080px; }
+.ss-m3u__date { font-family: {{font.display}}; font-size: 32px; font-weight: 600; color: #C3CAD7; white-space: nowrap; }
+
+/* ---- hero (ESHeroBanner) ---- */
+.ss-m3u__hero { position: absolute; left: 0; top: 0; width: 1800px; height: 612px; box-sizing: border-box; padding: 44px 96px 0 72px; }
+.ss-m3u__top { height: 92px; display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; }
+.ss-m3u__title { font-family: {{font.display}}; font-weight: 700; line-height: 1.05; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; -webkit-flex: 0 1 auto; flex: 0 1 auto; font-size: 88px; }
+.ss-m3u__title--m { font-size: 76px; }
+.ss-m3u__title--s { font-size: 64px; }
+.ss-m3u__livebadge { margin-left: 22px; display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; padding: 6px 14px; border-radius: 8px; background: #E5484D; color: #FFFFFF; font-size: 22px; font-weight: 700; letter-spacing: 0.12em; -webkit-flex-shrink: 0; flex-shrink: 0; }
+.ss-m3u__dot { width: 10px; height: 10px; border-radius: 5px; background: #FFFFFF; margin-right: 9px; }
+.ss-m3u__quality { margin-left: 22px; padding: 5px 12px; border-radius: 8px; border: 2px solid rgba(195, 202, 215, 0.4); color: #C3CAD7; font-size: 22px; font-weight: 700; letter-spacing: 0.06em; -webkit-flex-shrink: 0; flex-shrink: 0; }
+.ss-m3u__quality.is-4k { border-color: rgba(255, 255, 255, 0.55); color: #FFFFFF; }
+.ss-m3u__quality.is-8k { border-color: rgba(243, 201, 105, 0.7); color: #F3C969; }
+.ss-m3u__spacer { -webkit-flex: 1; flex: 1; min-width: 24px; }
+.ss-m3u__body { margin-top: 20px; display: -webkit-flex; display: flex; -webkit-align-items: flex-start; align-items: flex-start; }
+.ss-m3u__info { -webkit-flex: 1; flex: 1; min-width: 0; max-width: 1080px; }
+.ss-m3u__info > * + * { margin-top: 16px; }
+.ss-m3u__eyebrow { font-size: 21px; font-weight: 700; letter-spacing: 0.14em; color: #7FC1FF; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ss-m3u__source { display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; font-size: 21px; color: #C3CAD7; white-space: nowrap; overflow: hidden; }
+.ss-m3u__source > * + * { margin-left: 14px; }
+.ss-m3u__sourcelabel { font-weight: 700; letter-spacing: 0.12em; color: #7FC1FF; -webkit-flex-shrink: 0; flex-shrink: 0; }
+.ss-m3u__minilogo { width: 64px; height: 36px; box-sizing: border-box; padding: 4px 5px; border-radius: 6px; background: #FFFFFF; -webkit-flex-shrink: 0; flex-shrink: 0; }
+/* A channel logo inside a white plate: the plate's padding is the design's margin around the logo. */
+.ss-m3u__logo { width: 100%; height: 100%; background-position: center; -webkit-background-size: contain; background-size: contain; background-repeat: no-repeat; }
+.ss-m3u__channel { font-weight: 600; color: #EEF2F8; -webkit-flex-shrink: 0; flex-shrink: 0; }
+.ss-m3u__group { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ss-m3u__metarow { display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; -webkit-flex-wrap: wrap; flex-wrap: wrap; }
+.ss-m3u__meta { font-size: 26px; font-weight: 600; color: #EEF2F8; margin-right: 22px; white-space: pre; }
+.ss-m3u__chip { padding: 4px 14px; border-radius: 18px; border: 1px solid rgba(255, 255, 255, 0.22); font-size: 20px; color: #C3CAD7; margin-right: 22px; }
+.ss-m3u__progress { width: 420px; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.16); }
+.ss-m3u__progressfill { height: 6px; border-radius: 3px; background: #E5484D; }
+.ss-m3u__syn { margin: 0; max-width: 1000px; max-height: 113px; font-size: 26px; line-height: 1.45; color: #D5DBE5; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.ss-m3u__syn.is-none { color: #8A93A6; }
+.ss-m3u__credits { font-size: 22px; }
+.ss-m3u__credit { display: -webkit-flex; display: flex; min-width: 0; }
+.ss-m3u__credit + .ss-m3u__credit { margin-top: 6px; }
+.ss-m3u__creditlabel { color: #8A93A6; -webkit-flex-shrink: 0; flex-shrink: 0; margin-right: 12px; }
+.ss-m3u__creditvalue { color: #D5DBE5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ss-m3u__buttons { display: -webkit-flex; display: flex; padding-top: 6px; }
+.ss-m3u__btn { height: 68px; box-sizing: border-box; padding: 0 34px 0 26px; border-radius: 34px; display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; font-size: 26px; font-weight: 600; background: rgba(255, 255, 255, 0.08); color: #EEF2F8; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14); -webkit-transition: -webkit-transform 0.14s; transition: transform 0.14s; white-space: nowrap; }
+.ss-m3u__btn + .ss-m3u__btn { margin-left: 20px; }
+.ss-m3u__btn--primary { font-weight: 700; background: rgba(255, 255, 255, 0.18); }
+.ss-m3u__btn.is-focused { background: #FFFFFF; color: #080C18; -webkit-transform: scale(1.06); transform: scale(1.06); box-shadow: 0 0 0 4px rgba(46, 155, 255, 0.55), 0 14px 30px rgba(0, 0, 0, 0.45); }
+.ss-m3u__btnicon { font-size: 34px; margin-right: 12px; }
+.ss-m3u__btn--primary .ss-m3u__btnicon { font-size: 40px; }
+.ss-m3u__poster { margin-left: 64px; width: 272px; height: 404px; border-radius: 16px; overflow: hidden; -webkit-flex-shrink: 0; flex-shrink: 0; background-color: #121A2E; background-position: center; background-size: cover; background-repeat: no-repeat; box-shadow: 0 30px 60px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.1); }
+.ss-m3u__liveart { position: relative; margin-left: 64px; width: 520px; height: 292px; border-radius: 18px; overflow: hidden; -webkit-flex-shrink: 0; flex-shrink: 0; background: linear-gradient(150deg, #1E2A48 0%, #0B1020 100%); box-shadow: 0 30px 60px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.12); }
+.ss-m3u__plate { position: absolute; left: 160px; top: 90px; width: 200px; height: 112px; box-sizing: border-box; padding: 12px 15px; border-radius: 14px; background: #FFFFFF; }
+.ss-m3u__livetag { position: absolute; top: 16px; right: 16px; padding: 4px 10px; border-radius: 6px; background: #E5484D; color: #FFFFFF; font-size: 17px; font-weight: 700; letter-spacing: 0.12em; }
+.ss-m3u__liveart .ss-m3u__times { position: absolute; left: 20px; right: 20px; bottom: 18px; display: -webkit-flex; display: flex; -webkit-justify-content: space-between; justify-content: space-between; font-size: 19px; color: #EEF2F8; }
+
+/* ---- rows (ESMediaCard) ---- */
+.ss-m3u__rows { position: absolute; left: 0; top: 612px; width: 1800px; height: 468px; overflow: hidden; }
+.ss-m3u__rowsin { padding-top: 12px; -webkit-transition: -webkit-transform 0.28s cubic-bezier(0.2, 0.7, 0.2, 1); transition: transform 0.28s cubic-bezier(0.2, 0.7, 0.2, 1); }
+.ss-m3u-row { margin-bottom: 36px; }
+.ss-m3u-row__head { height: 40px; display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; padding-left: 72px; }
+.ss-m3u-row__title { font-family: {{font.display}}; font-size: 36px; font-weight: 700; letter-spacing: 0.01em; white-space: nowrap; }
+.ss-m3u-row__badge { margin-left: 16px; display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; padding: 3px 10px; border-radius: 6px; background: #E5484D; color: #FFFFFF; font-size: 16px; font-weight: 700; letter-spacing: 0.12em; }
+.ss-m3u-row__badge .ss-m3u__dot { width: 8px; height: 8px; border-radius: 4px; margin-right: 7px; }
+.ss-m3u-row__count { margin-left: 16px; font-size: 20px; color: #6F7890; white-space: nowrap; }
+.ss-m3u-row__strip { margin-top: 18px; padding-left: 72px; display: -webkit-flex; display: flex; }
+.ss-m3u-row__strip--poster { height: 372px; }
+.ss-m3u-row__strip--compact { height: 120px; }
+
+.ss-m3u-card { position: relative; width: 200px; height: 372px; margin-right: 24px; -webkit-flex-shrink: 0; flex-shrink: 0; }
+.ss-m3u-card__art { position: relative; width: 200px; height: 300px; border-radius: 14px; overflow: hidden; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08); -webkit-transition: -webkit-transform 0.16s ease-out; transition: transform 0.16s ease-out; }
+.ss-m3u-card.is-focused { z-index: 2; }
+.ss-m3u-card.is-focused .ss-m3u-card__art { -webkit-transform: scale(1.08); transform: scale(1.08); box-shadow: 0 0 0 4px #FFFFFF, 0 22px 48px rgba(0, 0, 0, 0.6); }
+.ss-m3u-card__fallback { position: absolute; left: 0; bottom: 0; width: 200px; box-sizing: border-box; padding: 18px; }
+.ss-m3u-card__ficon { display: block; font-size: 34px; line-height: 1; color: rgba(255, 255, 255, 0.55); margin-bottom: 10px; }
+.ss-m3u-card__ftitle { font-family: {{font.display}}; font-size: 32px; font-weight: 700; line-height: 1.02; text-transform: uppercase; color: #FFFFFF; display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; word-wrap: break-word; }
+.ss-m3u-card__img { position: absolute; left: 0; top: 0; width: 200px; height: 300px; background-position: center; background-size: cover; background-repeat: no-repeat; }
+.ss-m3u-card__q { position: absolute; left: 10px; top: 10px; padding: 3px 8px; border-radius: 6px; background: rgba(6, 9, 18, 0.8); border: 1px solid rgba(195, 202, 215, 0.4); color: #C3CAD7; font-size: 16px; font-weight: 700; letter-spacing: 0.06em; line-height: 1.2; }
+.ss-m3u-card__q.is-4k { border-color: rgba(255, 255, 255, 0.55); color: #FFFFFF; }
+.ss-m3u-card__q.is-8k { border-color: rgba(243, 201, 105, 0.7); color: #F3C969; }
+.ss-m3u-card__new { position: absolute; right: 10px; top: 10px; padding: 4px 9px; border-radius: 6px; background: linear-gradient(90deg, #2E9BFF, #D94BF2); color: #FFFFFF; font-size: 15px; font-weight: 700; letter-spacing: 0.1em; line-height: 1.2; }
+.ss-m3u-card__bar { position: absolute; left: 0; right: 0; bottom: 0; height: 6px; background: rgba(255, 255, 255, 0.2); }
+.ss-m3u-card__barfill { height: 6px; background: {{color.focus}}; }
+.ss-m3u-card__text { margin-top: 14px; padding: 0 4px; }
+.ss-m3u-card__title { font-size: 22px; font-weight: 600; color: #C3CAD7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ss-m3u-card.is-focused .ss-m3u-card__title { color: #FFFFFF; }
+.ss-m3u-card__sub { margin-top: 4px; font-size: 18px; color: #8A93A6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.ss-m3u-live { width: 340px; height: 120px; margin-right: 24px; box-sizing: border-box; padding: 16px 18px; border-radius: 14px; display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; -webkit-flex-shrink: 0; flex-shrink: 0; background: #111829; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08); -webkit-transition: -webkit-transform 0.16s ease-out; transition: transform 0.16s ease-out; }
+.ss-m3u-live.is-focused { position: relative; z-index: 2; -webkit-transform: scale(1.08); transform: scale(1.08); box-shadow: 0 0 0 4px #FFFFFF, 0 22px 48px rgba(0, 0, 0, 0.6); }
+.ss-m3u-live__plate { width: 96px; height: 56px; box-sizing: border-box; padding: 7px 8px; border-radius: 8px; background: #FFFFFF; -webkit-flex-shrink: 0; flex-shrink: 0; }
+.ss-m3u-live__info { margin-left: 16px; -webkit-flex: 1; flex: 1; min-width: 0; }
+.ss-m3u-live__ch { display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; font-size: 17px; color: #A9B2C3; white-space: nowrap; overflow: hidden; }
+.ss-m3u-live__dot { width: 8px; height: 8px; border-radius: 4px; background: #E5484D; margin-right: 8px; -webkit-flex-shrink: 0; flex-shrink: 0; }
+.ss-m3u-live__name { overflow: hidden; text-overflow: ellipsis; }
+.ss-m3u-live__prog { margin-top: 6px; font-size: 22px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ss-m3u-live__bar { margin-top: 6px; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.14); }
+.ss-m3u-live__fill { height: 4px; border-radius: 2px; background: #E5484D; }
+
+/* ---- rail (ESSidebar) ---- */
+.ss-m3u-rail { position: absolute; left: 0; top: 0; width: 120px; height: 1080px; box-sizing: border-box; padding: 40px 20px; display: -webkit-flex; display: flex; -webkit-flex-direction: column; flex-direction: column; background: rgba(8, 12, 24, 0.55); border-right: 1px solid rgba(255, 255, 255, 0.07); overflow: hidden; z-index: 30; -webkit-transition: width 0.2s ease-out; transition: width 0.2s ease-out; }
+.ss-m3u-rail.is-open { width: 360px; background: rgba(8, 12, 24, 0.97); box-shadow: 30px 0 80px rgba(0, 0, 0, 0.6); }
+.ss-m3u-rail__brand { height: 80px; display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; padding-left: 8px; margin-bottom: 32px; -webkit-flex-shrink: 0; flex-shrink: 0; }
+.ss-m3u-rail__mark { width: 64px; height: 66px; -webkit-flex-shrink: 0; flex-shrink: 0; }
+.ss-m3u-rail__words { margin-left: 16px; white-space: nowrap; opacity: 0; }
+.ss-m3u-rail.is-open .ss-m3u-rail__words,
+.ss-m3u-rail.is-open .ss-m3u-rail__label { opacity: 1; }
+.ss-m3u-rail__elite { font-size: 30px; font-weight: 700; letter-spacing: 0.06em; line-height: 1; }
+.ss-m3u-rail__player { margin-top: 2px; font-size: 15px; font-weight: 600; letter-spacing: 0.14em; color: #A9B2C3; }
+.ss-m3u-rail__item { height: 64px; border-radius: 16px; display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; padding-left: 22px; margin-bottom: 10px; -webkit-flex-shrink: 0; flex-shrink: 0; color: #A9B2C3; -webkit-transition: -webkit-transform 0.14s; transition: transform 0.14s; }
+.ss-m3u-rail__item.is-current { background: rgba(46, 155, 255, 0.16); color: #7FC1FF; }
+.ss-m3u-rail__item.is-focused { background: #FFFFFF; color: #080C18; -webkit-transform: scale(1.04); transform: scale(1.04); }
+.ss-m3u-rail__item.is-disabled { opacity: 0.4; }
+.ss-m3u-rail__icon { width: 36px; font-size: 36px; line-height: 1; -webkit-flex-shrink: 0; flex-shrink: 0; }
+.ss-m3u-rail__label { margin-left: 22px; font-size: 24px; font-weight: 600; white-space: nowrap; opacity: 0; }
+.ss-m3u-rail__hint { display: block; margin-top: 2px; font-size: 17px; font-weight: 400; opacity: 0.7; }
+.ss-m3u-rail__divider { height: 1px; background: rgba(255, 255, 255, 0.08); margin: 0 8px 10px 8px; -webkit-flex-shrink: 0; flex-shrink: 0; }
+.ss-m3u-rail__fill { -webkit-flex: 1; flex: 1; }
+.ss-m3u-rail__item--bottom { margin-bottom: 0; }
+
+/* ---- loading skeleton and empty state ---- */
+.ss-m3u__loading { position: absolute; left: 0; top: 0; width: 1800px; height: 1080px; box-sizing: border-box; padding: 44px 96px 0 72px; }
+.ss-m3u__sk { border-radius: 6px; background: #1A2236; -webkit-animation: ss-m3u-pulse 1.4s ease-in-out infinite; animation: ss-m3u-pulse 1.4s ease-in-out infinite; }
+.ss-m3u__sk--soft { background: #161D2F; }
+.ss-m3u__sk--card { background: #141B2C; }
+.ss-m3u__loadmark { position: absolute; top: 150px; right: 96px; width: 300px; text-align: center; }
+.ss-m3u__loadmark img { width: 120px; height: 124px; }
+.ss-m3u__loadtext { margin-top: 18px; font-size: 24px; font-weight: 600; }
+@-webkit-keyframes ss-m3u-pulse { 0%, 100% { opacity: 0.4; } 50% { opacity: 0.85; } }
+@keyframes ss-m3u-pulse { 0%, 100% { opacity: 0.4; } 50% { opacity: 0.85; } }
+.ss-m3u__empty { position: absolute; left: 0; top: 0; width: 1800px; height: 1080px; }
+.ss-m3u__empty .ss-m3u__date { position: absolute; top: 44px; right: 96px; }
+.ss-m3u__emptybox { position: absolute; left: 380px; top: 150px; width: 1040px; text-align: center; }
+.ss-m3u__emptylogo { width: 264px; height: 300px; }
+.ss-m3u__emptytitle { margin-top: 38px; font-family: {{font.display}}; font-size: 60px; font-weight: 700; line-height: 1.05; }
+.ss-m3u__emptytext { margin: 26px auto 0 auto; max-width: 860px; font-size: 26px; line-height: 1.45; color: #C3CAD7; }
+.ss-m3u__emptybtns { margin-top: 40px; display: -webkit-flex; display: flex; -webkit-justify-content: center; justify-content: center; }
+.ss-m3u__emptybtns .ss-m3u__btn { padding: 0 30px 0 24px; font-size: 24px; background: rgba(255, 255, 255, 0.1); color: #FFFFFF; }
+.ss-m3u__emptybtns .ss-m3u__btn.is-focused { background: #FFFFFF; color: #080C18; }
+.ss-m3u__emptybtns .ss-m3u__btnicon { font-size: 32px; }
+.ss-m3u__formats { margin-top: 34px; font-size: 18px; color: #6F7890; }
+.ss-m3u__norows { position: absolute; left: 72px; top: 640px; width: 1500px; font-size: 26px; line-height: 1.45; color: #A9B2C3; }
+
+/* ---- toast ---- */
+.ss-m3u__toast { position: absolute; bottom: 52px; left: 900px; z-index: 40; -webkit-transform: translateX(-50%); transform: translateX(-50%); min-width: 560px; max-width: 1100px; box-sizing: border-box; padding: 20px 28px; border-radius: 18px; background: rgba(14, 20, 36, 0.94); border: 1px solid rgba(255, 255, 255, 0.14); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6); }
+.ss-m3u__toasttitle { font-size: 26px; font-weight: 600; }
+.ss-m3u__toastsub { margin-top: 6px; font-size: 18px; color: #8A93A6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ss-m3u .is-hidden { display: none; }
+
+/* ---- Settings > Theme & appearance: theme swatches (static, no catalogue needed) ---- */
+.ss-set__swatch { display: inline-block; width: 64px; height: 30px; border-radius: 8px; margin-right: 18px; vertical-align: middle; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.2); }

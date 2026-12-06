@@ -5,9 +5,11 @@
 // FILL 1, weight 400), as in the design files: a <span> whose text is the ligature name.
 // Only the glyphs listed in ICONS exist in the subset; adding one means regenerating the font:
 // fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@24,400,1,0&icon_names=
-// followed by every ligature below, sorted and comma separated (2026-12-02: 54 glyphs, 9 KB).
+// followed by every ligature below, sorted and comma separated (2026-12-06: 58 glyphs, 9 KB; account_circle, link, key and play_circle added for the
+// EliteStream Home M3U layout).
 import { h } from '../utils/dom.ts';
 import { BRAND_MARK_PNG, BRAND_WORDMARK_PNG } from './brand-assets.ts';
+import { themeColor } from '../styles/themes.ts';
 
 export const MARK_URI = BRAND_MARK_PNG;
 
@@ -49,6 +51,12 @@ const ICONS: Record<string, string> = {
   history: 'history',
   schedule: 'schedule',
   calendar: 'calendar_month',
+  // EliteStream Home M3U (theme system): rail profile item and the empty-state buttons.
+  account: 'account_circle',
+  link: 'link',
+  key: 'key',
+  playCircle: 'play_circle',
+  favorite: 'favorite',
   // Genres on the movie / series page (content/genres.ts).
   gAction: 'sports_martial_arts',
   gAdventure: 'explore',
@@ -74,17 +82,17 @@ export function iconNames(): string[] {
   return Object.keys(ICONS);
 }
 
-/** Changes an icon element's glyph and (optionally) colour. */
+/** Changes an icon element's glyph and (optionally) colour, in the active visual theme. */
 export function setIcon(el: HTMLElement, name: string, color?: string): void {
   const glyph = ICONS[name] || '';
   if (el.textContent !== glyph) { el.textContent = glyph; }
-  if (color !== undefined) { el.style.color = color; }
+  if (color !== undefined) { el.style.color = themeColor(color); }
 }
 
 /** Icon element; className sets its size (font-size). An empty color inherits from the parent. */
 export function createIcon(doc: Document, name: string, color: string, className: string): HTMLElement {
   const el = h(doc, 'span', { className: 'ss-ms ' + className, text: ICONS[name] || '' });
-  if (color) { el.style.color = color; }
+  if (color) { el.style.color = themeColor(color); }
   return el;
 }
 

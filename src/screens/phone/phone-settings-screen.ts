@@ -24,6 +24,12 @@ export function createPhoneSettingsScreen(d: SettingsDeps, nav: Router): Screen 
     });
     rows = m.rows;
     groups = m.groups;
+    // Accounts: the phone accounts list (every account, Add M3U / Xtream), not the TV details page.
+    for (let i = 0; i < rows.length; i++) {
+      if (rows[i].id === 'accounts' && rows[i].act && d.playlists.storageState().status !== 'protected') {
+        rows[i].act = function () { nav.push('playlists'); };
+      }
+    }
   }
 
   function rowEl(r: SettingsRow): HTMLElement {

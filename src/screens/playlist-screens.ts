@@ -4,6 +4,7 @@ import type { Router, Screen } from '../navigation/router.ts';
 import type { PlaylistService } from '../services/playlist-service.ts';
 import type { Translate } from '../i18n/strings.ts';
 import { createPlaylistsScreen } from './playlists-screen.ts';
+import type { PlaylistsDeps } from './playlists-screen.ts';
 import { createPlaylistForm } from './playlist-form-screen.ts';
 import type { FormDeps, FormParams } from './playlist-form-screen.ts';
 import { createPlaylistDetails } from './playlist-details-screen.ts';
@@ -32,14 +33,17 @@ export interface PlaylistScreenDeps {
   pairPanel?: (purpose: PairPurpose, ev: PairPanelEvents) => PairPanel;
   devicePanel?: (ev: PairPanelEvents) => PairPanel;
   /** Phone layout (multi-device Android, D10): the phone version of a screen, or null for the TV one. */
-  phoneScreen?: (id: 'playlist-form', deps: FormDeps, params: Record<string, unknown>, nav: Router) => Screen | null;
+  phoneScreen?: (id: 'playlist-form' | 'playlists', deps: FormDeps | PlaylistsDeps, params: Record<string, unknown>, nav: Router) => Screen | null;
 }
 
 export const PLAYLIST_SCREENS = ['playlists', 'playlist-form', 'playlist-details', 'import-dialog', 'confirm', 'keyboard'];
 
 export function registerPlaylistScreens(router: Router, d: PlaylistScreenDeps): void {
-  router.register('playlists', function (_p, nav) {
-    return createPlaylistsScreen({ doc: d.doc, playlists: d.playlists, t: d.t, live: d.live, vod: d.vod }, nav);
+  router.register('playlists', function (p, nav) {
+    const ld: PlaylistsDeps = { doc: d.doc, playlists: d.playlists, t: d.t, live: d.live, vod: d.vod };
+    const phone = d.phoneScreen ? d.phoneScreen('playlists', ld, p, nav) : null;
+    if (phone) { return phone; }
+    return createPlaylistsScreen(ld, nav);
   });
   router.register('playlist-form', function (p, nav) {
     const fd: FormDeps = { doc: d.doc, playlists: d.playlists, t: d.t, openText: d.openText, pairPanel: d.pairPanel, devicePanel: d.devicePanel };

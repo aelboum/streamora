@@ -126,12 +126,56 @@ test('phone playlist form: typed values are saved and the import page opens; fie
   env.app.stop();
 });
 
+test('phone accounts: Settings → Accounts lists every account; Add M3U / Xtream open the phone form; a second account can be made active', async () => {
+  const { env } = android('phone');
+  const pl = env.ctx.playlists;
+  const r1 = await pl.add({ name: 'First', kind: 'm3u', url: 'https://example.invalid/a.m3u', epgUrl: '', liveFormat: 'ts' });
+  assert.equal(r1.ok, true);
+  pl.setActive(r1.playlist.id);
+  env.app.router.push('settings');
+  const row = env.doc.body.findAll('ss-pset__row').filter((r) => r.attributes['data-row'] === 'accounts')[0];
+  row.dispatch('click');
+  assert.deepEqual(env.app.router.stack().slice(-1), ['playlists'], 'the account list, not the details page');
+  assert.equal(env.doc.body.findAll('ss-pacc').length, 1, 'phone accounts list');
+  assert.equal(env.doc.body.findAll('ss-shell').length, 0, 'no TV playlists screen');
+  assert.equal(env.doc.body.findAll('ss-pacc__badge')[0].textContent, 'Active');
+  assert.equal(env.doc.body.findAll('ss-pacc__use').length, 0, 'the active account has no "Use" button');
+  // With one account, both ways to add another are offered.
+  const adds = env.doc.body.findAll('ss-pacc__add')[0].findAll('ss-pbtn').map((b) => b.textContent);
+  assert.deepEqual(adds, ['Add M3U URL', 'Xtream Codes login']);
+  env.doc.body.findAll('ss-pacc__add')[0].findAll('ss-pbtn')[1].dispatch('click');
+  assert.deepEqual(env.app.router.stack().slice(-1), ['playlist-form']);
+  assert.equal(env.doc.body.findAll('ss-pfield__input').length, 5, 'the phone Xtream form');
+  env.app.router.pop();
+  // A second account appears when the list shows again; "Use this playlist" makes it active.
+  const r2 = await pl.add({ name: 'Second', kind: 'm3u', url: 'https://example.invalid/b.m3u', epgUrl: '', liveFormat: 'ts' });
+  assert.equal(r2.ok, true);
+  env.app.router.push('settings');
+  env.app.router.pop();
+  const cards = () => env.doc.body.findAll('ss-pacc');
+  assert.equal(cards().length, 2);
+  const second = cards().filter((c) => c.attributes['data-account'] === r2.playlist.id)[0];
+  second.findAll('ss-pacc__use')[0].dispatch('click');
+  assert.equal(pl.activeId(), r2.playlist.id);
+  assert.equal(cards().filter((c) => c.className.includes('is-active'))[0].attributes['data-account'], r2.playlist.id);
+  // Edit opens the phone form for that account; Details the details page.
+  cards()[0].findAll('ss-pacc__edit')[0].dispatch('click');
+  assert.deepEqual(env.app.router.stack().slice(-1), ['playlist-form']);
+  env.app.router.pop();
+  cards()[0].findAll('ss-pacc__details')[0].dispatch('click');
+  assert.deepEqual(env.app.router.stack().slice(-1), ['playlist-details']);
+  env.app.stop();
+});
+
 test('TV layout and Samsung: the TV screens, unchanged', () => {
   const { env } = android('tv');
   assert.equal(env.doc.body.findAll('ss-ph').length, 0);
   env.app.router.push('settings');
   assert.ok(env.doc.body.findAll('ss-set__row').length > 0);
   assert.equal(env.doc.body.findAll('ss-pset').length, 0);
+  env.app.router.push('playlists');
+  assert.equal(env.doc.body.findAll('ss-pacc-screen').length, 0, 'TV playlists screen in the TV layout');
+  assert.ok(env.doc.body.findAll('ss-shell').length > 0, 'the TV playlists frame');
   env.app.stop();
   const sam = start(createFakePlatform({ name: 'samsung' }));
   sam.app.router.push('playlist-form', { mode: 'add-m3u' });

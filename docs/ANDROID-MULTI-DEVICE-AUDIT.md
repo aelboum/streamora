@@ -93,7 +93,9 @@ Tests are in `tests/unit/phone-screens.test.mjs` (and the phone Live TV and Movi
 - **Search** (`screens/phone/phone-search-screen.ts`). The search logic moved unchanged from the TV screen into `screens/search-engine.ts` (live search over the stored lists, recent searches, requests understood locally or by "Ask AI", the Wikidata and cast lookups); the TV search screen now draws over it, and its existing tests pass unchanged. The phone search has a real text field for the Android keyboard: results update after a short typing pause, the keyboard's search key searches at once. Channels are rows (a tap plays, with the found channels to zap through), shown 20 at a time with "Show more"; movies, series and request results are poster strips (a tap opens Details). With nothing typed, the recent searches are chips. "Ask AI" is a button beside the field when AI is set up.
 - Test fix: the TV guide test in `live-ui.test.mjs` read the player's full-screen position once, right after the load; in some full-file runs it failed and, skipping its cleanup, left the test file hanging. It now waits for the full-screen position (and prints every position if it never comes).
 
-Still to do in P2: a phone path to add a second playlist.
+- **Accounts** (`screens/phone/phone-accounts-screen.ts`): takes over the 'playlists' screen; phone Settings → Accounts opens it (the TV Settings row still opens the active account's details). Every account is a card (name, type, server, last load, "Active"), with Use this playlist, Edit (the phone form) and Details (the existing details page: refresh, remove, EPG time). Below the list, Add M3U URL and Xtream Codes login open the phone form, so a second account can be added with one already there.
+
+P2 is complete in code. Still to come: P3 (TV guide, recordings, category manager, phone pairing, dialogs and sheets; the account details page is still the TV one), then tests on the Redmi phone and the Philips Android TV.
 
 Known gaps found while building P2:
 

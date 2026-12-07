@@ -31,6 +31,8 @@ import type { TouchControls, TouchPlayerApi } from '../screens/player-touch.ts';
 import { createPhonePlayerControls } from '../screens/phone/phone-player-controls.ts';
 import type { SearchDeps } from '../screens/search-screen.ts';
 import { createPhoneSearchScreen } from '../screens/phone/phone-search-screen.ts';
+import type { PlaylistsDeps } from '../screens/playlists-screen.ts';
+import { createPhoneAccountsScreen } from '../screens/phone/phone-accounts-screen.ts';
 
 /** The deps each phone screen takes: the same object bootstrap builds for the TV screen (D10). */
 export interface PhoneScreenDeps {
@@ -41,6 +43,7 @@ export interface PhoneScreenDeps {
   'vod-browse': VodBrowseDeps;
   'vod-details': VodDetailsDeps;
   search: SearchDeps;
+  playlists: PlaylistsDeps;
 }
 
 export interface DeviceFeatureDeps {
@@ -141,6 +144,11 @@ export function createDeviceFeatures(d: DeviceFeatureDeps): DeviceFeatures | nul
         const dd = deps as VodDetailsDeps;
         // Phone strings ("Show more") come from the device table; every other key from the app's.
         return createPhoneDetailsScreen({ doc: dd.doc, t: deviceTranslator(d.lang, dd.t), vod: dd.vod, progress: dd.progress, parental: dd.parental, myList: dd.myList }, params as unknown as VodDetailsParams, nav);
+      }
+      if (id === 'playlists') {
+        const ld = deps as PlaylistsDeps;
+        // Phone strings ("Details") come from the device table; every other key from the app's.
+        return createPhoneAccountsScreen({ doc: ld.doc, playlists: ld.playlists, t: deviceTranslator(d.lang, ld.t), live: ld.live, vod: ld.vod }, nav);
       }
       if (id === 'search') {
         const sd = deps as SearchDeps;

@@ -19,7 +19,8 @@ export const DEVICE_STRINGS: Record<string, Record<string, string>> = {
     "set.device": "Device layout",
     "devlayout.tv": "TV (remote control)",
     "devlayout.phone": "Smartphone (touch)",
-    "phone.showMore": "Show {n} more"
+    "phone.showMore": "Show {n} more",
+    "phone.details": "Details"
   },
   nl: {
     "devsel.title": "Hoe ga je EliteStream gebruiken?",
@@ -37,7 +38,8 @@ export const DEVICE_STRINGS: Record<string, Record<string, string>> = {
     "set.device": "Apparaatindeling",
     "devlayout.tv": "Tv (afstandsbediening)",
     "devlayout.phone": "Smartphone (aanraken)",
-    "phone.showMore": "Nog {n} tonen"
+    "phone.showMore": "Nog {n} tonen",
+    "phone.details": "Details"
   },
   fr: {
     "devsel.title": "Comment allez-vous utiliser EliteStream ?",
@@ -55,7 +57,8 @@ export const DEVICE_STRINGS: Record<string, Record<string, string>> = {
     "set.device": "Disposition de l'appareil",
     "devlayout.tv": "TV (télécommande)",
     "devlayout.phone": "Smartphone (tactile)",
-    "phone.showMore": "Afficher {n} de plus"
+    "phone.showMore": "Afficher {n} de plus",
+    "phone.details": "Détails"
   },
   es: {
     "devsel.title": "¿Cómo vas a usar EliteStream?",
@@ -73,7 +76,8 @@ export const DEVICE_STRINGS: Record<string, Record<string, string>> = {
     "set.device": "Diseño del dispositivo",
     "devlayout.tv": "TV (mando a distancia)",
     "devlayout.phone": "Smartphone (táctil)",
-    "phone.showMore": "Mostrar {n} más"
+    "phone.showMore": "Mostrar {n} más",
+    "phone.details": "Detalles"
   },
   de: {
     "devsel.title": "Wie möchtest du EliteStream nutzen?",
@@ -91,7 +95,8 @@ export const DEVICE_STRINGS: Record<string, Record<string, string>> = {
     "set.device": "Geräte-Layout",
     "devlayout.tv": "TV (Fernbedienung)",
     "devlayout.phone": "Smartphone (Touch)",
-    "phone.showMore": "{n} weitere anzeigen"
+    "phone.showMore": "{n} weitere anzeigen",
+    "phone.details": "Details"
   }
 };
 

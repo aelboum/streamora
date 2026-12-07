@@ -4,7 +4,7 @@
 // File.moveTo (atomic replace) and listFiles verified on the TV in Stage 3. If moveTo fails, the
 // store falls back to a direct (non-atomic) write and reports atomicReplace = false; the catalogue
 // header checksum then detects a torn file.
-import type { FileStore } from './platform.ts';
+import type { FileStore, FilmFiles } from './platform.ts';
 import { checkFileName } from './common.ts';
 
 const LOCATION = 'wgt-private';
@@ -19,6 +19,8 @@ function nextTurn(fn: () => void): void {
   setTimeout(fn, 0);
 }
 const TMP_SUFFIX = '.tmp';
+/** Base64 characters per writeBase64 call (a multiple of 4; ≈ 72 KB). */
+const FILM_PIECE = 98304;
 
 function isNotFound(e: unknown): boolean {
   return !!e && typeof e === 'object' && (e as { name?: string }).name === 'NotFoundError';
@@ -238,4 +240,77 @@ export function createTizenFileStore(fs: TizenFileSystemManager): FileStore {
     }
   };
   return store;
+}
+
+/**
+ * Start-up films (services/film-update.ts) as binary files 'film-<name>' in wgt-private, written with
+ * FileStream.writeBase64 (as the USB recorder does), one piece per event-loop turn, into a temporary
+ * file that then replaces the old one. AVPlay plays them from File.toURI().
+ */
+export function createTizenFilmFiles(fs: TizenFileSystemManager): FilmFiles {
+  function dir(): Promise<TizenFile> {
+    return new Promise<TizenFile>(function (resolve, reject) {
+      try { fs.resolve(LOCATION, resolve, function (e) { reject(toError(e, 'resolve ' + LOCATION)); }, 'rw'); } catch (e) { reject(toError(e, 'resolve ' + LOCATION)); }
+    });
+  }
+  function find(d: TizenFile, name: string): TizenFile | null {
+    try { return d.resolve(name); } catch (e) { return null; }
+  }
+  function drop(d: TizenFile, name: string): Promise<void> {
+    const f = find(d, name);
+    if (!f) { return Promise.resolve(); }
+    return new Promise<void>(function (resolve) {
+      try { d.deleteFile(f.fullPath, function () { resolve(); }, function () { resolve(); }); } catch (e) { resolve(); }
+    });
+  }
+  function write(d: TizenFile, name: string, b64: string): Promise<TizenFile> {
+    return new Promise<TizenFile>(function (resolve, reject) {
+      let f: TizenFile;
+      try { f = d.createFile(name); } catch (e) { reject(toError(e, 'createFile')); return; }
+      try {
+        f.openStream('w', function (s) {
+          let at = 0;
+          function piece(): void {
+            try {
+              if (!s.writeBase64) { throw new Error('writeBase64 missing'); }
+              if (at < b64.length) {
+                s.writeBase64(b64.substring(at, at + FILM_PIECE));
+                at += FILM_PIECE;
+                nextTurn(piece);
+                return;
+              }
+              s.close();
+              resolve(f);
+            } catch (e) {
+              try { s.close(); } catch (e2) { /* ignore */ }
+              reject(toError(e, 'write'));
+            }
+          }
+          piece();
+        }, function (e) { reject(toError(e, 'openStream w')); });
+      } catch (e) {
+        reject(toError(e, 'openStream w'));
+      }
+    });
+  }
+  return {
+    save: function (name, b64) {
+      const n = 'film-' + name;
+      try { checkFileName(n); } catch (e) { return Promise.reject(e); }
+      return dir().then(function (d) {
+        return drop(d, n + TMP_SUFFIX).then(function () { return write(d, n + TMP_SUFFIX, b64); }).then(function (tmp) {
+          return new Promise<void>(function (resolve, reject) {
+            try { d.moveTo(tmp.fullPath, d.fullPath + '/' + n, true, function () { resolve(); }, function (e) { reject(toError(e, 'moveTo')); }); } catch (e) { reject(toError(e, 'moveTo')); }
+          });
+        });
+      });
+    },
+    address: function (name) {
+      return dir().then(function (d): string | null {
+        const f = find(d, 'film-' + name);
+        const u = f && f.toURI ? f.toURI() : '';
+        return u || null;
+      });
+    }
+  };
 }

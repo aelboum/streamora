@@ -15,6 +15,7 @@
 //   POST /v1/d/<mac>…         playlists by MAC address (device.js)
 //   GET  /v1/release          newest version per platform (release.js)
 //   GET  /v1/update/<app>      signed update package (public/updates/<app>.json)
+//   GET  /v1/film/<id>         start-up film for an updated app (public/films/<id>.json)
 //   GET  /v1/cast?name=<p>    actor search (works of a person, from Wikidata; see below)
 //   POST /v1/translate        subtitle lines to the owner's model server (translate.js; off unless set up)
 //   GET  /v1/subs/search, /v1/subs/download   OpenSubtitles for the TV (S3, see subs.js)
@@ -156,6 +157,17 @@ export default {
       const rel = RELEASE.apps[up[1]];
       if (!rel || !rel.direct || !env.ASSETS) { return json(404, { error: 'not-found' }); }
       const file = await env.ASSETS.fetch(new Request(url.origin + '/updates/' + up[1] + '.json'));
+      if (file.status !== 200) { return json(404, { error: 'not-found' }); }
+      return new Response(file.body, { status: 200, headers: Object.assign({}, API_HEADERS, { 'Content-Type': 'application/json; charset=utf-8' }) });
+    }
+    // Start-up film for an app updated with "Update now" (services/film-update.ts): written by
+    // scripts/update.mjs sign as public/films/<id>.json; the app checks it against the hash in its app.js.
+    const film = /^\/v1\/film\/([0-9a-f]{32})$/.exec(url.pathname);
+    if (film) {
+      if (request.method === 'OPTIONS') { return new Response(null, { status: 204, headers: API_HEADERS }); }
+      if (request.method !== 'GET') { return json(405, { error: 'method' }); }
+      if (!env.ASSETS) { return json(404, { error: 'not-found' }); }
+      const file = await env.ASSETS.fetch(new Request(url.origin + '/films/' + film[1] + '.json'));
       if (file.status !== 200) { return json(404, { error: 'not-found' }); }
       return new Response(file.body, { status: 200, headers: Object.assign({}, API_HEADERS, { 'Content-Type': 'application/json; charset=utf-8' }) });
     }

@@ -2,7 +2,7 @@
 import type { Platform, PlatformCapabilities, PlatformInfo, PlatformWindow } from './platform.ts';
 import { createWebCrypto, createWebLocalStore, createXhrFactory, listenKeyEvents, listenNetwork, listenVisibility } from './common.ts';
 import type { WebCryptoLike } from './common.ts';
-import { createTizenFileStore } from './tizen-file-store.ts';
+import { createTizenFileStore, createTizenFilmFiles } from './tizen-file-store.ts';
 import { createTizenKeyStore } from './tizen-key-store.ts';
 import { createTizenUsbDrive } from './tizen-usb-drive.ts';
 import { createTizenRecordDrive } from './tizen-record-drive.ts';
@@ -125,6 +125,7 @@ export function createTizenPlatform(win: PlatformWindow): Platform {
         }, function (e) { reject(new Error(String(e && e.name))); }, 'r');
       });
     },
+    films: api.filesystem ? createTizenFilmFiles(api.filesystem) : null,
     keyStore: keyStore,
     crypto: crypto,
     xhrFactory: xhr

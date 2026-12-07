@@ -9,6 +9,7 @@ import { installErrorBoundary } from './errors.ts';
 import type { ErrorTarget } from './errors.ts';
 import { createSplash, elementPlayer, enginePlayer } from './splash.ts';
 import type { SplashDeps, SplashPlayer } from './splash.ts';
+import { filmSources } from '../services/film-update.ts';
 import type { BootHooks } from './boot-core.ts';
 import { clear } from '../utils/dom.ts';
 // In release builds scripts/build.mjs swaps this module for dev-hooks.release.ts (a no-op).
@@ -61,10 +62,17 @@ function start(): void {
       // A phone held upright gets the portrait cut of the film (same design laid out for a phone);
       // a TV or a turned phone the 16:9 film. An APK installed before 0.3.11 has no portrait film
       // (only app.js / app.css arrive with "Update now"): then the 16:9 film plays.
+      // A film that came with "Update now" goes first (services/film-update.ts).
       const upright = window.innerHeight > window.innerWidth;
-      film = elementPlayer(document, upright ? ['splash-portrait.mp4', 'splash.mp4'] : 'splash.mp4');
+      film = elementPlayer(document, filmSources({
+        local: platform.localStore, files: platform.films, films: build.films, version: build.version,
+        installed: function (n) { return n; }
+      }, upright ? ['splash-portrait.mp4', 'splash.mp4'] : ['splash.mp4']));
     } else if (ctx.engine && packageUri) {
-      film = enginePlayer(ctx.engine, function () { return packageUri('splash.mp4'); });
+      film = enginePlayer(ctx.engine, filmSources({
+        local: platform.localStore, files: platform.films, films: build.films, version: build.version,
+        installed: function (n) { return { find: function () { return packageUri(n); } }; }
+      }, ['splash.mp4']));
     }
     const splash = createSplash({
       doc: document, win: window as unknown as SplashDeps['win'], player: film,

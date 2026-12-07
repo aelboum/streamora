@@ -20,6 +20,8 @@ export function createFakeTizenFs(options = {}) {
       fullPath,
       isFile: true,
       isDirectory: false,
+      // options.binary: FileStream.writeBase64 (bytes kept as a latin1 string) and File.toURI.
+      toURI: options.binary ? () => 'file://' + fullPath : undefined,
       openStream(mode, ok, err) {
         later(() => {
           if (mode === 'w') {
@@ -27,6 +29,7 @@ export function createFakeTizenFs(options = {}) {
             ok({
               eof: false,
               write(t) { buf += t; },
+              writeBase64: options.binary ? (t) => { buf += Buffer.from(t, 'base64').toString('latin1'); } : undefined,
               read() { throw tizenError('IOError'); },
               close() { files.set(fullPath, buf); }
             });

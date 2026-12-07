@@ -196,11 +196,21 @@ export interface Platform {
   readonly recordDrive?: RecordDrive | null;
   /** Address of a file of the app package that the player can open (Tizen only). */
   packageUri?(name: string): Promise<string>;
+  /** Start-up films that came after the installation (services/film-update.ts); absent = none. */
+  readonly films?: FilmFiles | null;
   readonly keyStore: KeyStore | null;
   readonly crypto: CryptoProvider | null;
   xhrFactory(): XhrLike;
   /** Android with APK 0.3.11+: TV or phone layout (device-layout.ts). Absent elsewhere: always TV. */
   readonly device?: DeviceControl | null;
+}
+
+/** Start-up films kept on the device (services/film-update.ts). */
+export interface FilmFiles {
+  /** Stores the film (base64), replacing an older one of that name. */
+  save(name: string, b64: string): Promise<void>;
+  /** An address the splash can play, or null when there is none. */
+  address(name: string): Promise<string | null>;
 }
 
 /** The device layout of an Android device (Multi-device Android support, decisions D2, D4, D5). */

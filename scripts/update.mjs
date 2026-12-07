@@ -2,16 +2,18 @@
 //   node scripts/update.mjs key             creates the update key (once) and writes its public half to
 //                                           src/app/update-key.ts
 //   node scripts/update.mjs sign <app>...   signs dist/release (samsung) and/or dist/release-android (android) and writes
-//                                           relay/public/updates/<app>.json
+//                                           relay/public/updates/<app>.json, and the start-up films of those
+//                                           builds as relay/public/films/<id>.json (services/film-update.ts)
 // The private key stays in ~/.elitestream/update-key.json (outside the repository), encrypted with the
 // owner's password (scrypt + AES-256-GCM). It is never printed.
-import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, randomBytes, scryptSync } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import nacl from 'tweetnacl';
 import { openPackage, PREFIX, SHELL } from '../src/services/update-package.ts';
+import { filmNames } from './build.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 export const APPS = ['samsung', 'android'];
@@ -78,6 +80,20 @@ async function newKey() {
   console.log('Copy that file to a USB drive you keep apart, and write the password down. Without both, no updates can be signed.');
 }
 
+/**
+ * The start-up films of a build for the relay: { id, text } per film, text = {"b64": ...}. The build put
+ * each film's SHA-512 into app.js; a film whose hash is not there would never be taken, so that stops.
+ */
+export function relayFilms(app, dir) {
+  const js = readFileSync(join(dir, 'app.js'), 'utf8');
+  return filmNames(app === 'android' ? 'android' : 'tizen').map(function (name) {
+    const bytes = readFileSync(join(dir, name));
+    const hash = createHash('sha512').update(bytes).digest('hex');
+    if (!js.includes('"' + hash + '"')) throw new Error(join(dir, name) + ' is not the film this app.js expects: npm run build:all first');
+    return { name, id: hash.slice(0, 32), text: JSON.stringify({ b64: bytes.toString('base64') }) };
+  });
+}
+
 async function sign(apps) {
   if (!apps.length || apps.some((a) => APPS.indexOf(a) < 0)) throw new Error('say which: ' + APPS.join(' and/or '));
   if (!existsSync(keyFile)) throw new Error('no key yet: node scripts/update.mjs key');
@@ -91,6 +107,7 @@ async function sign(apps) {
     const js = read(app, 'app.js');
     if (!js.includes('"' + version + '"') || !js.includes(file.public)) throw new Error(dirOf(app) + ' is not a build of ' + version + ' with this key: npm run build:all first');
   }
+  const films = apps.map(function (app) { return relayFilms(app, dirOf(app)); });
   let keys;
   try { keys = unlockKey(file, await ask('Password (not shown): ')); } catch (e) {
     throw new Error(e.message === 'stopped' || /terminal/.test(e.message) ? e.message : 'wrong password');
@@ -102,6 +119,15 @@ async function sign(apps) {
     if (!openPackage(pkg, file.public, app)) throw new Error('the signed package does not verify');
     writeFileSync(join(dir, app + '.json'), JSON.stringify(pkg));
     console.log('signed: ' + app + ' ' + version);
+  }
+  // Not secret and not signed themselves: app.js (signed) carries their hashes.
+  const filmDir = join(root, 'relay', 'public', 'films');
+  mkdirSync(filmDir, { recursive: true });
+  for (const list of films) {
+    for (const f of list) {
+      writeFileSync(join(filmDir, f.id + '.json'), f.text);
+      console.log('film: ' + f.name + ' ' + f.id);
+    }
   }
 }
 

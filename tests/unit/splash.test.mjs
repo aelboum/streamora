@@ -19,7 +19,7 @@ function setup(play = true, present = true) {
   const doc = { ...target(), hidden: false, documentElement: { className: 'x' }, getElementById: () => (present ? box : null) };
   const win = target();
   const fe = createFakeEngine();
-  const s = createSplash({ doc, win, player: play ? enginePlayer(fe.engine, () => (play === 'nofile' ? Promise.reject(new Error('x')) : Promise.resolve('file:///p/splash.mp4'))) : null, setTimer: clock.setTimer, clearTimer: clock.clearTimer });
+  const s = createSplash({ doc, win, player: play ? enginePlayer(fe.engine, { find: () => (play === 'nofile' ? Promise.reject(new Error('x')) : Promise.resolve('file:///p/splash.mp4')) }) : null, setTimer: clock.setTimer, clearTimer: clock.clearTimer });
   let done = 0;
   s.done(() => done++);
   const key = (type, keyCode) => { const e = { keyCode, stopped: false, stopPropagation() { e.stopped = true; }, preventDefault() {} }; win.fire(type, e); return e.stopped; };
@@ -125,6 +125,63 @@ test('splash on Android: a missing film falls back to the next one; only the las
   assert.deepEqual(seen, ['playing', 'ended']);
   v.fire('error');
   assert.deepEqual(seen, ['playing', 'ended', 'failed'], 'the last film failing is reported');
+});
+
+// Film through "Update now" (services/film-update.ts): the stored film goes first; when it does not
+// play it is marked bad and the installed film plays; only when none plays, the logo.
+test('splash on Samsung: a stored film that fails is marked bad and the installed film plays', async () => {
+  const fe = createFakeEngine();
+  const seen = [];
+  let bad = 0;
+  const on = { playing: () => seen.push('playing'), ended: () => seen.push('ended'), failed: () => seen.push('failed') };
+  const stop = enginePlayer(fe.engine, [
+    { find: () => Promise.resolve('file:///private/film-splash.mp4'), bad: () => bad++ },
+    { find: () => Promise.resolve('file:///package/splash.mp4') }
+  ])({}, on);
+  await tick();
+  assert.deepEqual(fe.loads().map((c) => c.url), ['file:///private/film-splash.mp4']);
+  fe.emit({ type: 'error', code: 'decode' });
+  fe.failPrepare('decode'); // the same failure reported twice: tried once more, not twice
+  await tick();
+  assert.equal(bad, 1);
+  assert.deepEqual(fe.loads().map((c) => c.url), ['file:///private/film-splash.mp4', 'file:///package/splash.mp4']);
+  assert.deepEqual(seen, []);
+  fe.picture();
+  assert.deepEqual(seen, ['playing']);
+  stop();
+});
+
+test('splash on Samsung: a film that is not there is skipped (not bad); none left = failed', async () => {
+  const fe = createFakeEngine();
+  const seen = [];
+  let bad = 0;
+  enginePlayer(fe.engine, [
+    { find: () => Promise.resolve(null), bad: () => bad++ },
+    { find: () => Promise.reject(new Error('no file')) }
+  ])({}, { playing() {}, ended() {}, failed: () => seen.push('failed') });
+  await tick();
+  assert.equal(fe.loads().length, 0);
+  assert.equal(bad, 0);
+  assert.deepEqual(seen, ['failed']);
+});
+
+test('splash on Android: a stored film (looked up at start) goes first; an error marks it bad and the next plays', async () => {
+  const srcs = [];
+  const v = { ...target(), currentTime: 0, style: {}, setAttribute() {}, removeAttribute() {}, pause() {}, load() {} };
+  Object.defineProperty(v, 'src', { set(x) { srcs.push(x); }, get() { return srcs[srcs.length - 1]; } });
+  let bad = 0;
+  const seen = [];
+  const stop = elementPlayer({ createElement: () => v }, [
+    { find: () => Promise.resolve('blob:film-1'), bad: () => bad++ },
+    'splash-portrait.mp4'
+  ])({ appendChild() {} }, { playing() {}, ended() {}, failed: () => seen.push('failed') });
+  await tick();
+  assert.deepEqual(srcs, ['blob:film-1']);
+  v.fire('error');
+  assert.equal(bad, 1);
+  assert.deepEqual(srcs, ['blob:film-1', 'splash-portrait.mp4']);
+  assert.deepEqual(seen, []);
+  stop();
 });
 
 test('2026-12-04 regression: nothing of the app shows through the film, not even a focused card title', async () => {

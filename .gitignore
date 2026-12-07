@@ -25,3 +25,4 @@ probe2/results/next-cmd.txt
 
 # signed update packages (scripts/update.mjs sign; built per release, deployed with the relay)
 relay/public/updates/
+relay/public/films/

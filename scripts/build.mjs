@@ -11,6 +11,7 @@
 // dist/<mode>-<platform>; config.xml only for all and tizen.
 // Dev sink endpoint (dev builds only): SS_DEV_SINK_URL=http://<private-ip>:<port>/ingest
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,6 +25,11 @@ import { tokens } from '../src/styles/tokens.ts';
 import { THEME_IDS, themeCss } from '../src/styles/themes.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
+
+/** The start-up films a build of `target` ships (the portrait cut is Android only). */
+export function filmNames(target) {
+  return target === 'android' ? ['splash.mp4', 'splash-portrait.mp4'] : ['splash.mp4'];
+}
 const CSS_ORDER = ['fonts.css', 'base.css', 'shell.css', 'playlists.css', 'live.css', 'vod.css', 'home-m3u.css'];
 /** Multi-device Android: the device choice, the phone layout (html.ss-device-phone) and the phone screens, Android bundle only. */
 const ANDROID_CSS = ['device.css', 'phone.css'];
@@ -92,7 +98,10 @@ export async function build(mode, env, platform) {
     fail('tsc reported errors');
   }
 
-  // 2. Bundle
+  // 2. Bundle. Each film's SHA-512 goes into app.js: an update downloads the film it expects
+  // (services/film-update.ts; scripts/update.mjs sign puts the films on the relay).
+  const films = {};
+  for (const f of filmNames(target)) films[f] = createHash('sha512').update(readFileSync(join(root, 'src', 'media', f))).digest('hex');
   const bundle = async (entry, file) => (await esbuild.build({
     entryPoints: [join(tscDir, 'app', entry)],
     bundle: true,
@@ -108,7 +117,8 @@ export async function build(mode, env, platform) {
       __SS_BUILD_MODE__: JSON.stringify(mode),
       __SS_VERSION__: JSON.stringify(version),
       __SS_DEV_SINK_URL__: JSON.stringify(mode === 'dev' ? sink.url : ''),
-      __SS_PLATFORM__: JSON.stringify(target)
+      __SS_PLATFORM__: JSON.stringify(target),
+      __SS_FILMS__: JSON.stringify(films)
     },
     plugins: (mode === 'release' ? [releaseDevStub(tscDir)] : []).concat(target === 'android' ? [] : [deviceFeaturesStub(tscDir)]),
     logLevel: 'warning'

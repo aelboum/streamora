@@ -38,20 +38,54 @@ const PAINT_MS = 60;
 const RELEASE_MS = 150;
 const HELD_MS = 1000;
 
-export function enginePlayer(engine: PlaybackEngine, uri: () => Promise<string>): SplashPlayer {
+/**
+ * A film to try: an address, or one looked up at start (null = not there, try the next). `bad` is called
+ * when it was there but did not play (a stored film, services/film-update.ts).
+ */
+export type FilmSource = string | { find(): Promise<string | null>; bad?(): void };
+
+function sourceList(src: FilmSource | FilmSource[]): FilmSource[] {
+  return Array.isArray(src) ? src.slice() : [src];
+}
+
+/** Plays the first film of the list that is there and plays; only when none does, failed. */
+export function enginePlayer(engine: PlaybackEngine, src: FilmSource | FilmSource[]): SplashPlayer {
+  const list = sourceList(src);
   return function (_box, on) {
     let gone = false;
+    let at = -1;
+    let failedAt = -1;
+    function next(): void {
+      if (gone) { return; }
+      at++;
+      if (at >= list.length) { on.failed(); return; }
+      const s = list[at];
+      const mine = at;
+      const found: Promise<string | null> = typeof s === 'string' ? Promise.resolve(s) : s.find();
+      found.then(function (u): Promise<void> | undefined {
+        if (gone || mine !== at) { return undefined; }
+        if (!u) { failedAt = mine; next(); return undefined; }
+        engine.setRect(0, 0, 1920, 1080);
+        return engine.load({ url: u, type: 'mp4', live: false }, { bufferSec: 0 }).then(undefined, function () { if (mine === at) { failed(); } });
+      }, function () {
+        if (!gone && mine === at) { failedAt = mine; next(); }
+      });
+    }
+    // The engine may report one failure twice (an error event and the load promise).
+    function failed(): void {
+      if (gone || failedAt === at) { return; }
+      failedAt = at;
+      const s = list[at];
+      if (s && typeof s !== 'string' && s.bad) { s.bad(); }
+      next();
+    }
     const off = engine.on(function (e) {
       if (gone) { return; }
       if (e.type === 'playing') { on.playing(); }
       if (e.type === 'ended') { on.ended(); }
-      if (e.type === 'error') { on.failed(); }
+      if (e.type === 'error') { failed(); }
     });
-    uri().then(function (u): Promise<void> | undefined {
-      if (gone) { return undefined; }
-      engine.setRect(0, 0, 1920, 1080);
-      return engine.load({ url: u, type: 'mp4', live: false }, { bufferSec: 0 });
-    }).then(undefined, function () { if (!gone) { on.failed(); } });
+    next();
     return function () { gone = true; off(); engine.stop(); };
   };
 }
@@ -64,28 +98,50 @@ const NO_POSTER = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAA
  * error counts as failed. (An app updated with "Update now" keeps the films of its last full
  * install: an APK without splash-portrait.mp4 then plays splash.mp4.)
  */
-export function elementPlayer(doc: Document, src: string | string[]): SplashPlayer {
-  const list = typeof src === 'string' ? [src] : src.slice();
+export function elementPlayer(doc: Document, src: FilmSource | FilmSource[]): SplashPlayer {
+  const list = sourceList(src);
   return function (box, on) {
     const v = doc.createElement('video');
-    let at = 0;
+    let at = -1;
+    let gone = false;
+    let blob = '';
     function picture(): void { if (v.currentTime > 0) { on.playing(); } }
-    function failed(): void {
+    function play(u: string): void {
+      if (u.indexOf('blob:') === 0) { blob = u; }
+      v.src = u;
+    }
+    function next(): void {
+      if (gone) { return; }
       at++;
-      if (at < list.length) { v.src = list[at]; return; }
-      on.failed();
+      if (at >= list.length) { on.failed(); return; }
+      const s = list[at];
+      if (typeof s === 'string') { play(s); return; }
+      const mine = at;
+      s.find().then(function (u) {
+        if (gone || mine !== at) { return; }
+        if (u) { play(u); } else { next(); }
+      }, function () { if (!gone && mine === at) { next(); } });
+    }
+    function failed(): void {
+      const s = list[at];
+      if (s && typeof s !== 'string' && s.bad) { s.bad(); }
+      next();
     }
     v.addEventListener('timeupdate', picture);
     v.addEventListener('ended', on.ended);
     v.addEventListener('error', failed);
     v.setAttribute('poster', NO_POSTER);
     v.setAttribute('autoplay', '');
-    v.src = list[0];
+    next();
     box.appendChild(v);
     return function () {
+      gone = true;
       v.style.visibility = 'hidden';
       v.removeEventListener('error', failed);
       try { v.pause(); v.removeAttribute('src'); v.load(); } catch (e) { /* already gone */ }
+      if (blob && typeof URL !== 'undefined' && URL.revokeObjectURL) {
+        try { URL.revokeObjectURL(blob); } catch (e) { /* already gone */ }
+      }
     };
   };
 }

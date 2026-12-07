@@ -12,6 +12,7 @@ import type { AndroidPlatformBridge, DeviceControl, FileStore, KeyStore, Platfor
 import { checkAlias, checkFileName, createWebCrypto, createWebLocalStore, createXhrFactory, listenNetwork } from './common.ts';
 import type { WebCryptoLike } from './common.ts';
 import { createMemoryKeyStore } from './memory-stores.ts';
+import { textFilmFiles } from '../../services/film-update.ts';
 
 /** API level from the bridge's version string "Android 9 (API 28)"; 0 when unknown. */
 export function androidApiLevel(version: string): number {
@@ -372,6 +373,7 @@ export function createAndroidPlatform(win: PlatformWindow): Platform {
     },
     localStore: win.localStorage ? createWebLocalStore(win.localStorage) : null,
     fileStore: bridgeFileStore(b),
+    films: textFilmFiles(bridgeFileStore(b), win as unknown as { Blob?: typeof Blob; URL?: { createObjectURL?(b: Blob): string } }),
     keyStore: keyStore,
     crypto: crypto,
     xhrFactory: createXhrFactory(win),

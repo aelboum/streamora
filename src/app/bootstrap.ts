@@ -133,6 +133,7 @@ import type { InstallResult } from '../services/update-install.ts';
 import type { UpdateInfo, UpdateResult } from '../services/update-check.ts';
 import { createUpdateInstaller } from '../services/update-install.ts';
 import { readState } from '../services/update-package.ts';
+import { fetchFilms, runsUpdate } from '../services/film-update.ts';
 import { UPDATE_PUBLIC_KEY } from './update-key.ts';
 import { createConfirmDialog } from '../screens/confirm-dialog.ts';
 // Multi-device Android: the real module in the Android bundle, device-features.none.ts elsewhere.
@@ -162,6 +163,9 @@ import { createLiveKeyboardOverlay, LIVE_KEYBOARD, openLiveText } from '../scree
 import type { LiveKeyboardParams, OpenLiveText } from '../screens/live-keyboard-overlay.ts';
 import { uiLanguage } from '../i18n/languages.ts';
 import type { TextInputState } from '../screens/text-entry-overlay.ts';
+
+/** A stored update downloads its start-up films this long after the start (services/film-update.ts). */
+const FILM_WAIT_MS = 60000;
 
 export interface AppDeps {
   platform: Platform;
@@ -857,6 +861,22 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
     saved: function (r) { if (recorded) { recorded.add(r); } },
     now: now, setTimer: tm.setTimer, clearTimer: tm.clearTimer, log: ctx.log.child('record')
   }) : null;
+  // Start-up film through "Update now" (services/film-update.ts): an app that runs as a stored update
+  // downloads the films it expects a while after the start, never while recording. Played from the
+  // next start; until then (and on any failure) the installed film plays.
+  const filmFiles = ctx.platform.films;
+  const filmLocal = ctx.platform.localStore;
+  const filmPairing = ctx.ai.pairing;
+  if (filmFiles && filmLocal && filmPairing && runsUpdate(filmLocal, ctx.build.version)) {
+    tm.setTimer(function () {
+      fetchFilms({
+        http: filmPairing.http, baseUrl: filmPairing.baseUrl, local: filmLocal, files: filmFiles, films: ctx.build.films,
+        quiet: function () { return !(recorder && recorder.active()); }
+      }).then(function (stored) {
+        if (stored.length) { ctx.log.info('films stored', { films: stored.join(' ') }); }
+      }, function () { /* the installed film stays */ });
+    }, FILM_WAIT_MS);
+  }
   let recLink: RecordLink | null = null;
   let schedule: Scheduler | null = null;
   if (recorder) {

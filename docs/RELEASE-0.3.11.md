@@ -22,11 +22,16 @@ Based on `feat/android-multi-device` `8676ed5` (16 commits after `main` `61518bc
 
 **Version:** app **0.3.11**; Android **0.3.11-beta.1**, versionCode **311**.
 
-**Important:** "Update now" on the TV carries only `app.js` and `app.css`. The new films need a full install (`EliteStream-0.3.11.wgt` or the APK). The phone layout also needs the new APK, because it changed Android code (`PlayerBridge`). The release notes say "after a fresh install of the app" for the film.
+**Updating with "Update now"** (the owner's choice for this release): the button carries only `app.js` and `app.css`, on both platforms.
+- **Samsung:** gets the 0.3.11 code (including the Live TV preview fix). The TV keeps the start-up film of its last full install; the new film needs `EliteStream-0.3.11.wgt`.
+- **Android with an APK before 0.3.11:** stays in the TV layout. The Smartphone layout is offered only by an APK that can turn the screen (`setOrientation`, 0.3.11+; `deviceControl` in `android-platform.ts`). A phone held upright has no portrait film then, so the 16:9 film plays (fallback in `elementPlayer`, added for this release).
+- **Android, the Smartphone layout:** needs the 0.3.11 APK (Android code for rotation, keyboard and video size).
+
+The release notes say "after a fresh install of the app" for the film.
 
 ## 2. Checks before installation
 
-- **Tests:** 930/930 unit tests, 7/7 build tests, typecheck, compatibility check (266 files, no findings).
+- **Tests:** 931/931 unit tests, 7/7 build tests, typecheck, compatibility check (266 files, no findings).
 - **Builds:**
   - release check passes (no development logging code or origins);
   - Samsung release and Android (debug) builds complete: `dist/android/EliteStream-0.3.11-beta.1-debug.apk`.
@@ -34,10 +39,10 @@ Based on `feat/android-multi-device` `8676ed5` (16 commits after `main` `61518bc
   - `config.xml` version is 0.3.11;
   - `relay/src/release.js` lists samsung and android 0.3.11 with the same notes and `direct: true`.
 - **Bundle:**
-  - Samsung `app.js` 1,234,317 bytes, SHA-256 `6de17fa207bb9ce3…`;
+  - Samsung `app.js` 1,234,425 bytes, SHA-256 `dfe1a87df01dd9b5…`;
   - Samsung `app.css` 185,570 bytes, SHA-256 `0f7920a6e3b2bdd0…` (unchanged since 0.3.10);
   - `splash.mp4` 992,644 bytes, SHA-256 `406d3ef05cbe59a9…`;
-  - Android `app.js` 1,283,886 bytes, SHA-256 `9d1f0f622f8da4e6…`;
+  - Android `app.js` 1,283,994 bytes, SHA-256 `8ae04a2bc2a59122…`;
   - Android `app.css` 275,614 bytes, SHA-256 `610d5742def58da1…`;
   - `splash-portrait.mp4` 1,114,871 bytes, SHA-256 `b11bd045c49e2be2…`.
 

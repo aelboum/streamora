@@ -59,20 +59,32 @@ export function enginePlayer(engine: PlaybackEngine, uri: () => Promise<string>)
 /** Android's WebView draws a play sign in a video without a poster until its first picture. */
 const NO_POSTER = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 
-export function elementPlayer(doc: Document, src: string): SplashPlayer {
+/**
+ * `src` may list several films: when one cannot be loaded the next is tried, and only the last one's
+ * error counts as failed. (An app updated with "Update now" keeps the films of its last full
+ * install: an APK without splash-portrait.mp4 then plays splash.mp4.)
+ */
+export function elementPlayer(doc: Document, src: string | string[]): SplashPlayer {
+  const list = typeof src === 'string' ? [src] : src.slice();
   return function (box, on) {
     const v = doc.createElement('video');
+    let at = 0;
     function picture(): void { if (v.currentTime > 0) { on.playing(); } }
+    function failed(): void {
+      at++;
+      if (at < list.length) { v.src = list[at]; return; }
+      on.failed();
+    }
     v.addEventListener('timeupdate', picture);
     v.addEventListener('ended', on.ended);
-    v.addEventListener('error', on.failed);
+    v.addEventListener('error', failed);
     v.setAttribute('poster', NO_POSTER);
     v.setAttribute('autoplay', '');
-    v.src = src;
+    v.src = list[0];
     box.appendChild(v);
     return function () {
       v.style.visibility = 'hidden';
-      v.removeEventListener('error', on.failed);
+      v.removeEventListener('error', failed);
       try { v.pause(); v.removeAttribute('src'); v.load(); } catch (e) { /* already gone */ }
     };
   };

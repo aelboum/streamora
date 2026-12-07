@@ -134,6 +134,7 @@ import type { UpdateInfo, UpdateResult } from '../services/update-check.ts';
 import { createUpdateInstaller } from '../services/update-install.ts';
 import { readState } from '../services/update-package.ts';
 import { fetchFilms, runsUpdate } from '../services/film-update.ts';
+import { addLinkAsXtream } from '../screens/playlist-form-save.ts';
 import { UPDATE_PUBLIC_KEY } from './update-key.ts';
 import { createConfirmDialog } from '../screens/confirm-dialog.ts';
 // Multi-device Android: the real module in the Android bundle, device-features.none.ts elsewhere.
@@ -776,10 +777,11 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
       const x = r.input.kind === 'm3u' ? xtreamFromLink(r.input.url || '') : null;
       const asXtream: PlaylistInput | null = x
         ? { name: r.input.name, kind: 'xtream', server: x.server, username: x.username, password: x.password, epgUrl: r.input.epgUrl, liveFormat: r.input.liveFormat } : null;
-      const add = function (input: PlaylistInput): void {
+      // `m3u`: with "Add as Xtream account", the link itself when the server does not speak Xtream.
+      const add = function (input: PlaylistInput, m3u?: PlaylistInput): void {
         if (saving) { return; }
         saving = true;
-        store.add(input).then(function (res) {
+        (m3u ? addLinkAsXtream(store, input, m3u) : store.add(input)).then(function (res) {
           if (!res.ok) { failed(t('form.err.' + res.code, { max: MAX_PLAYLISTS })); return; }
           link.done(r.id);
           const st = router.stack();
@@ -792,7 +794,7 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
         variant: 'ss-dialog--programme',
         paragraphs: [r.input.name + (r.host && r.host !== r.input.name ? ' · ' + r.host : ''), t('kind.' + r.input.kind)].concat(asXtream ? [t('form.xtLinkText')] : []),
         buttons: ((asXtream ? [
-          { label: t('form.xtLinkUse'), run: function () { add(asXtream); } },
+          { label: t('form.xtLinkUse'), run: function () { add(asXtream, r.input); } },
           { label: t('form.xtLinkKeep'), run: function () { add(r.input); } }
         ] : [{ label: t('device.add'), run: function () { add(r.input); } }]) as DialogButton[]).concat([
           { label: t('device.later') },

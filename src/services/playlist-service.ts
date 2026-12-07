@@ -260,6 +260,12 @@ export interface PlaylistService {
   releaseLiveCache(reason: string): void;
   /** True for an http:// playlist whose cleartext notice has not been shown yet. */
   needsCleartextNotice(id: string): boolean;
+  /**
+   * Whether the server accepts this login through the Xtream API (player_api.php), before an M3U link
+   * is added as an Xtream account: 'no' = it answered but not as Xtream (some providers, e.g. on a
+   * projector test 2026-12-07, serve only get.php); 'unknown' = no answer (offline, time-out).
+   */
+  checkXtream?(server: string, username: string, password: string): Promise<'yes' | 'no' | 'unknown'>;
   markCleartextNoticeSeen(id: string): void;
   /** Play-time stream URL. Contains credentials: hand it to the player only; never store or log it. */
   resolvePlayback(id: string, channel: Channel): Promise<PlaybackSource | null>;
@@ -1294,6 +1300,22 @@ export function createPlaylistService(o: PlaylistServiceOptions): PlaylistServic
 
     releaseLiveCache: function (reason) { releaseCache(reason); },
 
+    checkXtream: function (server, username, password) {
+      const s = normalizeXtreamServer(server);
+      if (!s.ok) { return Promise.resolve<'yes' | 'no' | 'unknown'>('no'); }
+      const client = createXtreamClient({
+        http: o.http, server: s.origin, credentials: { username: username, password: password },
+        limits: {
+          requestTimeoutMs: o.limits.requestTimeoutMs, maxResponseChars: o.limits.maxResponseChars,
+          maxListChars: o.limits.maxPlaylistChars, idleTimeoutMs: o.limits.idleTimeoutMs, totalTimeoutMs: o.limits.totalTimeoutMs
+        },
+        retry: { attempts: 1, delaysMs: [] }, timers: o.timers
+      });
+      return client.authenticate().result.then(function (r): 'yes' | 'no' | 'unknown' {
+        if (r.ok) { return 'yes'; }
+        return r.code === 'auth' || r.code === 'http' || r.code === 'invalid-response' || r.code === 'redirect-blocked' ? 'no' : 'unknown';
+      }, function (): 'unknown' { return 'unknown'; });
+    },
     needsCleartextNotice: function (id) {
       const d = getDef(id);
       return !!d && d.server.indexOf('http:') === 0 && !d.cleartextNoticeSeen;

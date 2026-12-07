@@ -41,6 +41,7 @@ function env(opts = {}) {
   let guideFails = opts.guideFails || 0;
   const srv = createFakeServer((url) => {
     if (url.includes('get.php')) return { status: 200, body: M3U };
+    if (opts.api && url.includes('player_api.php')) return opts.api;
     if (url === 'http://epg.provider.example/guide.xml') {
       if (guideFails > 0) { guideFails--; return { status: 200, body: 'not a guide at all' }; }
       return { status: 200, body: GUIDE };
@@ -376,4 +377,16 @@ test('O-app guide: with Moroccan channels shown the official sites are read (onl
   assert.equal(title('MA - MEDI 1 TV ARAB HD'), 'Akhbar');
   assert.equal(title('MA - LAAYOUNE HD +6H'), null, 'time-shifted copy: no schedule');
   assert.ok(log.entries().some((x) => x.msg === 'epg official' && x.data.requests === 14));
+});
+
+// 2026-12-07: an M3U link is added as Xtream only when the server answers the Xtream login.
+test('playlists: checkXtream tells a server without the Xtream API from one that is offline', async () => {
+  const check = (api) => env({ api }).playlists.checkXtream('http://provider.example', 'demo_user', 'demo_pass');
+  assert.equal(await check({ status: 200, body: JSON.stringify({ user_info: { auth: 1, status: 'Active' }, server_info: {} }) }), 'yes');
+  assert.equal(await check({ status: 200, body: JSON.stringify({ user_info: { auth: 0 } }) }), 'no');
+  assert.equal(await check({ status: 404, body: '' }), 'no');
+  assert.equal(await check({ status: 403, body: '' }), 'no');
+  assert.equal(await check({ status: 200, body: '<html>panel</html>' }), 'no');
+  assert.equal(await check({ fail: 'network' }), 'unknown', 'offline: no conclusion');
+  assert.equal(await env().playlists.checkXtream('not a server', 'u', 'p'), 'no');
 });

@@ -99,6 +99,7 @@ import { AI_PAIRING_URL, OWN_TRANSLATE } from '../ai/ai-config.ts';
 import { createOwnTranslator } from '../subtitles/own-translate.ts';
 import { createHomeScreen } from '../screens/home-screen.ts';
 import { createSearchScreen } from '../screens/search-screen.ts';
+import type { SearchDeps } from '../screens/search-screen.ts';
 import { createSettingsScreen } from '../screens/settings-screen.ts';
 import type { HomeLayout, SettingsDeps, UiLanguage } from '../screens/settings-screen.ts';
 import { createHomeM3uScreen } from '../screens/home-m3u-screen.ts';
@@ -1034,7 +1035,7 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
   if (ctx.playlists) {
     const pl2 = ctx.playlists;
     router.register('search', function (sp, nav) {
-      return createSearchScreen({
+      const sd: SearchDeps = {
         doc: doc, t: t, playlists: pl2, vod: ctx.vod, kv: ctx.kv, openText: textOpener(preferIme),
         // Stage 10: below the live-cache floor the stored lists load one after another.
         memoryMB: ctx.memory.freeMB,
@@ -1045,7 +1046,11 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
         http: ctx.http,
         // AI-09-D: "Ask AI" (only the typed request is sent; off until AI is set up and consented).
         ai: ctx.ai, lang: uiLanguage(t), now: now
-      }, nav, sp && typeof sp.query === 'string' ? sp.query : '');
+      };
+      // Smartphone layout (multi-device Android, D10): the phone search with a real text field.
+      const phone = devices ? devices.screen('search', sd, sp, nav) : null;
+      if (phone) { return phone; }
+      return createSearchScreen(sd, nav, sp && typeof sp.query === 'string' ? sp.query : '');
     });
     // S1: About screen (read-only): the Settings About rows plus the font licences.
     router.register('about', function (_p, nav) {

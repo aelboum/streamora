@@ -640,8 +640,9 @@ test('TV guide (2026-11-30): the channel plays full screen behind a see-through 
   assert.equal(env.router.stack().slice(-1)[0], 'tv-guide');
   await until(() => env.fe.loads().length === 2, 2000, 'guide video load');
   assert.equal(env.fe.loads()[1].url, channelUrl, 'the same channel plays behind the guide');
-  const r = env.fe.rects[env.fe.rects.length - 1];
-  assert.deepEqual(r, [0, 0, 1920, 1080], 'full screen');
+  // The full-screen rect may follow the load by a tick (an intermittent failure in full-file runs).
+  const full = () => env.fe.rects[env.fe.rects.length - 1].join() === '0,0,1920,1080';
+  await until(full, 2000, 'full screen').catch((e) => { throw new Error(e.message + '; rects: ' + JSON.stringify(env.fe.rects)); });
   assert.equal(htmlPlaying(env), true, 'page transparent: the video shows through');
   assert.equal(env.layer().findAll('ss-guide--video').length, 1, 'see-through guide style');
   env.fe.prepared();

@@ -90,7 +90,10 @@ Tests are in `tests/unit/phone-screens.test.mjs` (and the phone Live TV and Movi
 
 - **Player touch controls** (`screens/phone/phone-player-controls.ts`, owner's choice: a touch layer, not separate phone players). The live and movie / episode players keep all playback logic and offer a small interface (`screens/player-touch.ts`); in the Smartphone layout a control layer lies over the picture. Tap the picture to show or hide it (it hides after 4 s while playing). Movies and episodes: −10 s / play-pause / +10 s, a seek bar to drag (the jump happens on release), a double tap on the left or right third skips 10 s, and buttons for audio & subtitles and episodes. Live: previous / next channel, play-pause and the channel list. The ← arrow is the remote's Back, and a tap beside an open sheet or channel list closes it. The player and its TV-sized parts (status, subtitles, the audio & subtitles sheet, channel list, next-episode prompt) are scaled to the phone screen. Channel-list and sheet rows became tap targets. Samsung and the TV layout keep the TV bar (tests check this).
 
-Still to do in P2: Search.
+- **Search** (`screens/phone/phone-search-screen.ts`). The search logic moved unchanged from the TV screen into `screens/search-engine.ts` (live search over the stored lists, recent searches, requests understood locally or by "Ask AI", the Wikidata and cast lookups); the TV search screen now draws over it, and its existing tests pass unchanged. The phone search has a real text field for the Android keyboard: results update after a short typing pause, the keyboard's search key searches at once. Channels are rows (a tap plays, with the found channels to zap through), shown 20 at a time with "Show more"; movies, series and request results are poster strips (a tap opens Details). With nothing typed, the recent searches are chips. "Ask AI" is a button beside the field when AI is set up.
+- Test fix: the TV guide test in `live-ui.test.mjs` read the player's full-screen position once, right after the load; in some full-file runs it failed and, skipping its cleanup, left the test file hanging. It now waits for the full-screen position (and prints every position if it never comes).
+
+Still to do in P2: a phone path to add a second playlist.
 
 Known gaps found while building P2:
 

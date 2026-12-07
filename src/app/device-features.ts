@@ -29,6 +29,8 @@ import type { VodDetailsParams } from '../screens/vod-browse-screen.ts';
 import { createPhoneDetailsScreen } from '../screens/phone/phone-details-screen.ts';
 import type { TouchControls, TouchPlayerApi } from '../screens/player-touch.ts';
 import { createPhonePlayerControls } from '../screens/phone/phone-player-controls.ts';
+import type { SearchDeps } from '../screens/search-screen.ts';
+import { createPhoneSearchScreen } from '../screens/phone/phone-search-screen.ts';
 
 /** The deps each phone screen takes: the same object bootstrap builds for the TV screen (D10). */
 export interface PhoneScreenDeps {
@@ -38,6 +40,7 @@ export interface PhoneScreenDeps {
   'live-tv': LiveTvDeps;
   'vod-browse': VodBrowseDeps;
   'vod-details': VodDetailsDeps;
+  search: SearchDeps;
 }
 
 export interface DeviceFeatureDeps {
@@ -138,6 +141,16 @@ export function createDeviceFeatures(d: DeviceFeatureDeps): DeviceFeatures | nul
         const dd = deps as VodDetailsDeps;
         // Phone strings ("Show more") come from the device table; every other key from the app's.
         return createPhoneDetailsScreen({ doc: dd.doc, t: deviceTranslator(d.lang, dd.t), vod: dd.vod, progress: dd.progress, parental: dd.parental, myList: dd.myList }, params as unknown as VodDetailsParams, nav);
+      }
+      if (id === 'search') {
+        const sd = deps as SearchDeps;
+        const q = params && typeof params.query === 'string' ? params.query : '';
+        // Phone strings ("Show more") come from the device table; every other key from the app's.
+        return createPhoneSearchScreen({
+          doc: sd.doc, t: deviceTranslator(d.lang, sd.t), playlists: sd.playlists, vod: sd.vod, kv: sd.kv,
+          memoryMB: sd.memoryMB, minFreeMB: sd.minFreeMB, setTimer: sd.setTimer, clearTimer: sd.clearTimer,
+          ai: sd.ai, lang: sd.lang, now: sd.now, http: sd.http
+        }, nav, q);
       }
       if (id === 'live-tv') { return createPhoneLiveScreen(deps as LiveTvDeps, params as unknown as LiveTvParams, nav); }
       if (id === 'settings') { return createPhoneSettingsScreen(deps as SettingsDeps, nav); }

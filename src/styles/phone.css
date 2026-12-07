@@ -535,3 +535,9 @@ html.ss-device-phone .ss-speed__verdict { min-height: 0; margin-top: 8px; font-s
 html.ss-device-phone .ss-speed .ss-buttons { margin-top: 16px; }
 html.ss-device-phone .ss-speed .ss-button { width: 100%; min-width: 0; height: 52px; margin: 0; padding: 0 16px; border-radius: 14px; font-size: 17px; line-height: 50px; }
 html.ss-device-phone .ss-speed .ss-button.is-focused { -webkit-transform: none; transform: none; box-shadow: none; }
+
+/* Text entry with the phone keyboard (text-entry-overlay.ts, e.g. the Gemini key): the TV field is
+   1080 px wide, so in the phone sheet it overflowed and the sheet scrolled sideways. */
+html.ss-device-phone .ss-ime__field { margin-bottom: 12px; padding: 4px; border-radius: 28px; }
+html.ss-device-phone .ss-ime__input { display: block; width: 100%; max-width: 100%; height: 48px; padding: 0 16px; box-sizing: border-box; border-radius: 24px; font-size: 16px; }
+html.ss-device-phone .ss-dialog--ime { overflow-x: hidden; }

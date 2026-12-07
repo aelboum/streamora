@@ -122,6 +122,9 @@ export function createLiveTvScreen(d: LiveTvDeps, p: LiveTvParams, nav: Router):
   let shortFor = '';
   let shortList: Programme[] | null = null;
   let playing = false;
+  // 2026-12-07: false while another screen (guide, player) is on top. A late callback that redraws
+  // the info panel must not restart the preview then: it would take the decoder from the guide.
+  let onScreen = true;
   const perf: Record<string, number> = {};
   const preview: LivePreview | null = d.preview ? d.preview() : null;
   /** Stage 14: this account's Live TV category order and hidden categories. */
@@ -279,12 +282,12 @@ export function createLiveTvScreen(d: LiveTvDeps, p: LiveTvParams, nav: Router):
     clear(info);
     const c = focusedChannel() || (idx && list.length ? idx.channels[list[Math.min(focus.memory('chans'), list.length - 1)]] : null);
     if (!c || !idx) {
-      if (preview) { preview.show(null, false); }
+      if (preview && onScreen) { preview.show(null, false); }
       return;
     }
     if (preview) {
       // Locked adult channels show their logo only; no preview while the guide downloads (R4).
-      preview.show(c, !isLocked(d.parental, !!c.adult) && !epgJob && !playing);
+      if (onScreen) { preview.show(c, !isLocked(d.parental, !!c.adult) && !epgJob && !playing); }
     }
     const cat = c.categoryId;
     let catName = '';
@@ -793,6 +796,7 @@ export function createLiveTvScreen(d: LiveTvDeps, p: LiveTvParams, nav: Router):
       loadAll();
     },
     onShow: function () {
+      onScreen = true;
       if (!idx) {
         return;
       }
@@ -809,6 +813,7 @@ export function createLiveTvScreen(d: LiveTvDeps, p: LiveTvParams, nav: Router):
     },
     onHide: function () {
       // Player, guide or another screen on top; EPG refresh already aborted in play().
+      onScreen = false;
       if (preview) { preview.stop(); }
     },
     onKey: function (e: RemoteKeyEvent) {

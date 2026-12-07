@@ -1066,7 +1066,8 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
       return createAiSettingsScreen({
         doc: doc, t: t, ai: ctx.ai, openText: textOpener(preferIme),
         // Smartphone layout: the key is typed on the phone itself (no QR pairing row).
-        phonePairing: function () { return !devices || !devices.phoneLayout(); }
+        phonePairing: function () { return !devices || !devices.phoneLayout(); },
+        touch: function () { return !!devices && devices.phoneLayout(); }
       }, nav);
     });
     // AI-02: details with the phone (QR, end-to-end encrypted): an AI provider API key, or an Xtream

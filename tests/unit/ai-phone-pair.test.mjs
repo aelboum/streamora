@@ -739,3 +739,35 @@ test('AI settings: the phone pairing row is shown on the TV and hidden in the Sm
   assert.match(await rowsFor(() => true), /with phone \(QR\)/i);
   assert.doesNotMatch(await rowsFor(() => false), /with phone \(QR\)/i, 'phone layout: no pairing row');
 });
+
+// Phone fix (2026-12-07): on the phone AI settings shows every row at once (the page scrolls) and a
+// tap on a row does what OK does; the TV keeps its 10-row window moved with the remote.
+test('AI settings: the phone layout lists every row and a tap runs it; the TV keeps the window', async () => {
+  const open = async (touch) => {
+    const doc = createFakeDocument();
+    const router = createRouter(createDomHost(doc, doc.body), createLogger(50));
+    const engine = createAiEngine({
+      kv: kvStore(), keyStore: createMemoryKeyStore(), files: null, xhrFactory: () => ({}), log: createLogger(10),
+      now: () => Date.now(), setTimer: (fn, ms) => setTimeout(fn, ms), clearTimer: (h) => clearTimeout(h), pairingUrl: BASE
+    });
+    const opened = [];
+    router.register('home', () => ({ mount() {}, onShow() {}, onHide() {}, onKey: () => false, onBack: () => false, destroy() {} }));
+    router.register('ai-settings', (_p, nav) => createAiSettingsScreen({ doc, t, ai: engine, openText: (o) => { opened.push(o); }, touch }, nav));
+    router.resetTo('home');
+    router.push('ai-settings');
+    await new Promise((r) => setTimeout(r, 30));
+    const rows = [];
+    const walk = (n) => { if (n.className && /\bss-set__row\b/.test(n.className)) { rows.push(n); } (n.childNodes || n.children || []).forEach(walk); };
+    walk(doc.body);
+    return { doc, rows, opened, router };
+  };
+  const tv = await open(undefined);
+  const phone = await open(() => true);
+  assert.ok(phone.rows.length > tv.rows.length, 'phone: more rows than the TV window (' + phone.rows.length + ' > ' + tv.rows.length + ')');
+  const tappable = phone.rows.filter((r) => !/\bis-info\b/.test(r.className));
+  assert.ok(tappable.length > 0, 'tappable rows');
+  const before = phone.doc.body.textContent;
+  tappable[0].dispatch('click', {});
+  await new Promise((r) => setTimeout(r, 10));
+  assert.ok(phone.opened.length > 0 || phone.router.overlay() || phone.doc.body.textContent !== before, 'the tap ran the row');
+});

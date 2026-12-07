@@ -22,6 +22,8 @@ import type { SettingsDeps } from '../screens/settings-data.ts';
 import { createPhoneSettingsScreen } from '../screens/phone/phone-settings-screen.ts';
 import type { LiveTvDeps, LiveTvParams } from '../screens/live-tv-screen.ts';
 import { createPhoneLiveScreen } from '../screens/phone/phone-live-screen.ts';
+import type { VodBrowseDeps, VodBrowseParams } from '../screens/vod-browse-screen.ts';
+import { createPhoneVodScreen } from '../screens/phone/phone-vod-screen.ts';
 
 /** The deps each phone screen takes: the same object bootstrap builds for the TV screen (D10). */
 export interface PhoneScreenDeps {
@@ -29,6 +31,7 @@ export interface PhoneScreenDeps {
   'playlist-form': FormDeps;
   settings: SettingsDeps;
   'live-tv': LiveTvDeps;
+  'vod-browse': VodBrowseDeps;
 }
 
 export interface DeviceFeatureDeps {
@@ -118,6 +121,7 @@ export function createDeviceFeatures(d: DeviceFeatureDeps): DeviceFeatures | nul
     screen: function (id, deps, params, nav) {
       if (control.current() !== 'phone' || layout === 'ask') { return null; }
       if (id === 'home') { return createPhoneHomeScreen(deps as PhoneScreenDeps['home'], nav); }
+      if (id === 'vod-browse') { return createPhoneVodScreen(deps as VodBrowseDeps, params as unknown as VodBrowseParams, nav); }
       if (id === 'live-tv') { return createPhoneLiveScreen(deps as LiveTvDeps, params as unknown as LiveTvParams, nav); }
       if (id === 'settings') { return createPhoneSettingsScreen(deps as SettingsDeps, nav); }
       if (id === 'playlist-form') { return createPhonePlaylistForm(deps as FormDeps, params as unknown as FormParams, nav); }

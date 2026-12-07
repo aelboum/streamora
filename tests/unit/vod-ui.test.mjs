@@ -2,6 +2,7 @@
 // codes through the real key router and screen router, against the real PlaylistService,
 // VodService and EpgService (memory stores, fake HTTP server with synthetic Xtream responses),
 // the fake playback engine and a fake DOM. Includes a Live TV ↔ VOD regression on the shared engine.
+import { createPhoneVodScreen, gridFor } from '../../src/screens/phone/phone-vod-screen.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRouter } from '../../src/navigation/router.ts';
@@ -104,7 +105,8 @@ async function setup(opts = {}) {
   const myList = opts.myList ? createMyList(kv, now) : null;
   // Stage 14: Manage categories only where a test asks for it (it adds a category row too).
   const catPrefs = opts.catPrefs ? createCategoryPrefsStore(kv) : null;
-  registerVodScreens(router, { doc, t, playlists, vod, progress, trackPrefs, parental, myList, catPrefs, memoryMB: opts.memoryMB, minFreeMB: opts.memoryMB ? 150 : 0, lifecycle, engine: fe.engine, openText, openLiveText, now, ...timers, log, prepareTimeoutMs: 15000 });
+  registerVodScreens(router, { doc, t, playlists, vod, progress, trackPrefs, parental, myList, catPrefs, memoryMB: opts.memoryMB, minFreeMB: opts.memoryMB ? 150 : 0, lifecycle, engine: fe.engine, openText, openLiveText, now, ...timers, log, prepareTimeoutMs: 15000,
+    phoneScreen: opts.phone ? (id, deps, pp, nav) => createPhoneVodScreen(deps, pp, nav) : undefined });
   router.register('diagnostics', () => ({ mount() {}, onShow() {}, onHide() {}, onKey: () => false, onBack: () => false, destroy() {} }));
   router.register('home', (_p, nav) => createHomeScreen({ doc, t, playlists, vod, progress, parental, now, ...timers }, nav));
   router.register('pin-dialog', (pp, nav) => createPinDialog({ doc, t, parental, openText }, pp, nav));
@@ -1819,4 +1821,31 @@ test('Lupin A: an episode resumed from Continue watching on Home knows its serie
   env.press('right'); // Cancel
   env.press('ok');
   env.press('back');
+});
+
+// Multi-device Android P2: the phone Movies / Series grid (taps and finger scrolling; same groups).
+test('phone Movies: grid fits the width, windowed cards read page by page, chips, search and tap to open', async () => {
+  assert.equal(gridFor(393).cols, 3, 'portrait phone: 3 columns');
+  assert.ok(gridFor(852).cols >= 6, 'landscape: more columns');
+  assert.ok(gridFor(320).cardW >= 90, 'small phone: cards stay readable');
+  const env = await setup({ phone: true, myList: true });
+  env.router.push('vod-browse', { playlistId: env.pl.id, section: 'movie' });
+  const shown = () => env.layer().findAll('ss-pvod-card').filter((c) => c.style.display !== 'none');
+  const titles = () => shown().map((c) => c.findAll('ss-pvod-card__title')[0].textContent);
+  await until(() => titles().length > 0 && titles().every((x) => x !== ''), 20000, 'phone titles');
+  assert.equal(env.layer().findAll('ss-vod__row').length, 0, 'not the TV grid');
+  const total = env.vod.state(env.pl.id, 'movie').items;
+  assert.ok(shown().length <= 3 * 10, 'only a window of cards in the page: ' + shown().length + ' of ' + total);
+  const chips = env.layer().findAll('ss-plive__chip').map((c) => c.childNodes[0].textContent);
+  assert.equal(chips[0], 'All movies');
+  assert.equal(chips[1], 'My List');
+  assert.ok(chips.length > 2, 'categories follow');
+  env.layer().findAll('ss-plive__chip')[2].dispatch('click');
+  await until(() => titles().length > 0 && titles().every((x) => x !== ''), 5000, 'category titles');
+  const first = titles()[0];
+  const search = env.layer().findAll('ss-plive__search')[0];
+  search.value = first; search.dispatch('input');
+  await until(() => titles().indexOf(first) >= 0, 5000, 'search result');
+  shown().filter((c) => c.findAll('ss-pvod-card__title')[0].textContent === first)[0].dispatch('click');
+  await until(() => env.router.stack().slice(-1)[0] === 'vod-details', 5000, 'details');
 });

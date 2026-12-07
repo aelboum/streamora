@@ -82,11 +82,16 @@ Other facts:
 - **Phone Add / Edit playlist** (`screens/phone/phone-playlist-form.ts`). Real text fields with the Android keyboard, so paste works. The save code moved unchanged from the TV form to `screens/playlist-form-save.ts`. Credentials are never shown again when editing.
 - **Phone Settings** (`screens/phone/phone-settings-screen.ts`). The rows moved unchanged from the TV Settings to `screens/settings-data.ts`.
 - **Phone Live TV** (`screens/phone/phone-live-screen.ts`). It has a search field, the groups as chips that scroll sideways, and a windowed channel list: only the rows in view are in the page, even with thousands of channels. A tap plays the channel in the same list, and the star toggles a favourite. The groups and lists moved unchanged from the TV screen to `screens/live-data.ts`. The Live TV tab stays visible on this screen.
+- **Phone Movies / Series** (`screens/phone/phone-vod-screen.ts`). It has a search field, the groups as chips, and a poster grid that fits the width: 3 columns in portrait, more in landscape. The grid is windowed, and titles are read page by page from the stored list, as on the TV. A tap opens the details. The first open downloads the list, and "Update list" downloads it again. Sort orders stay TV-only for now. The groups moved unchanged from the TV screen to `screens/vod-data.ts`.
 - **Screens without a phone version yet** (playlist details, account list, import, confirm dialogs) are built from the shared TV parts. On a phone, those parts get phone sizes, and dialogs open as a sheet at the bottom. Dialog buttons stay in one row, because a tap reaches them with left / right steps.
 
-Tests are in `tests/unit/phone-screens.test.mjs` (and the phone Live TV test in `tests/unit/live-ui.test.mjs`). They cover the shared save code, the phone Home helpers, the phone screens appearing in the Smartphone layout only, and the TV screens staying the same on Android TV and Samsung.
+Tests are in `tests/unit/phone-screens.test.mjs` (and the phone Live TV and Movies tests in `tests/unit/live-ui.test.mjs` and `tests/unit/vod-ui.test.mjs`). They cover the shared save code, the phone Home helpers, the phone screens appearing in the Smartphone layout only, and the TV screens staying the same on Android TV and Samsung.
 
-Still to do in P2: film and series grids, Details, Search and the player's touch controls.
+Still to do in P2: Details, Search and the player's touch controls.
+
+Known gaps found while building P2:
+
+- On a phone, Settings → Accounts opens the active playlist. It offers "All accounts" (with Add) only when there are several playlists, so adding a second playlist has no phone path yet. This will be fixed together with the phone playlist / account screens.
 
 ## 7. Not in scope
 

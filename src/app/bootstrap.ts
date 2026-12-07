@@ -969,6 +969,7 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
   }
   if (ctx.playlists && ctx.vod) {
     registerVodScreens(router, {
+      phoneScreen: function (id, deps, p, nav) { return devices ? devices.screen(id, deps, p, nav) : null; },
       doc: doc, t: t, playlists: ctx.playlists, vod: ctx.vod, progress: ctx.progress, trackPrefs: ctx.trackPrefs, parental: ctx.parental, myList: ctx.myList, catPrefs: ctx.catPrefs,
       memoryMB: ctx.memory.freeMB, minFreeMB: ctx.memory.workFloorMB,
       lifecycle: ctx.lifecycle, engine: ctx.engine, openText: textOpener(preferIme), openLiveText: liveText,

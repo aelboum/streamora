@@ -5,8 +5,8 @@
 // FILL 1, weight 400), as in the design files: a <span> whose text is the ligature name.
 // Only the glyphs listed in ICONS exist in the subset; adding one means regenerating the font:
 // fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@24,400,1,0&icon_names=
-// followed by every ligature below, sorted and comma separated (2026-12-06: 58 glyphs, 9 KB; account_circle, link, key and play_circle added for the
-// EliteStream Home M3U layout).
+// followed by every ligature below, sorted and comma separated (2026-12-06: 60 glyphs, 9.4 KB; account_circle, link, key and play_circle added for the
+// EliteStream Home M3U layout; smartphone and arrow_back for the Android phone layout).
 import { h } from '../utils/dom.ts';
 import { BRAND_MARK_PNG, BRAND_WORDMARK_PNG } from './brand-assets.ts';
 import { themeColor } from '../styles/themes.ts';
@@ -57,6 +57,9 @@ const ICONS: Record<string, string> = {
   key: 'key',
   playCircle: 'play_circle',
   favorite: 'favorite',
+  // Android phone layout: the device choice and the back button of the phone top bar.
+  smartphone: 'smartphone',
+  back: 'arrow_back',
   // Genres on the movie / series page (content/genres.ts).
   gAction: 'sports_martial_arts',
   gAdventure: 'explore',

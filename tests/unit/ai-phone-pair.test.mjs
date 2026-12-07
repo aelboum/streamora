@@ -13,6 +13,7 @@ import {
   b64url, fromB64url, createPairSession, pairUrl, checkCode, openEnvelope, sessionIdFor, SID_RE, PAIR_TTL_MS
 } from '../../src/ai/pairing/pair-crypto.ts';
 import { createPhonePairScreen, keyPurpose, PHONE_PAIR_SCREEN, maskKey } from '../../src/screens/ai-phone-pair-screen.ts';
+import { createAiSettingsScreen } from '../../src/screens/ai-settings-screen.ts';
 import { createAiEngine } from '../../src/ai/ai-engine.ts';
 import { qrMatrix, qrImage } from '../../src/components/qr-code.ts';
 import { parseXtreamPayload, xtreamPurpose, parseM3uPayload, m3uPurpose } from '../../src/screens/playlist-pair.ts';
@@ -711,4 +712,62 @@ test('xtreamFromLink: get.php / player_api.php links with a login become an Xtre
   for (const u of ['http://h.test/list.m3u', 'http://h.test/get.php?type=m3u', 'http://u@h.test/get.php?username=ab&password=cd', 'ftp://h.test/get.php?username=ab&password=cd', '']) {
     assert.equal(xtreamFromLink(u), null, u);
   }
+});
+
+// Multi-device Android P3 (owner's choice): in the Smartphone layout the key is typed on the phone
+// itself, so AI settings offer no "type it on your phone" pairing row; the TV keeps it.
+test('AI settings: the phone pairing row is shown on the TV and hidden in the Smartphone layout', async () => {
+  const rowsFor = async (phonePairing) => {
+    const doc = createFakeDocument();
+    const router = createRouter(createDomHost(doc, doc.body), createLogger(50));
+    const engine = createAiEngine({
+      kv: kvStore(), keyStore: createMemoryKeyStore(), files: null, xhrFactory: () => ({}), log: createLogger(10),
+      now: () => Date.now(), setTimer: (fn, ms) => setTimeout(fn, ms), clearTimer: (h) => clearTimeout(h), pairingUrl: BASE
+    });
+    router.register('home', () => ({ mount() {}, onShow() {}, onHide() {}, onKey: () => false, onBack: () => false, destroy() {} }));
+    router.register(PHONE_PAIR_SCREEN, () => ({ mount() {}, onShow() {}, onHide() {}, onKey: () => false, onBack: () => false, destroy() {} }));
+    router.register('ai-settings', (_p, nav) => createAiSettingsScreen({ doc, t, ai: engine, openText: () => {}, phonePairing }, nav));
+    router.resetTo('home');
+    router.push('ai-settings');
+    await new Promise((r) => setTimeout(r, 30)); // the provider status loads
+    // The list scrolls: collect the text of every row on the way down.
+    let seen = doc.body.textContent;
+    for (let i = 0; i < 80; i++) { router.handleKey({ key: 'down', repeat: false, heldMs: 0, code: 0 }); seen += doc.body.textContent; }
+    return seen;
+  };
+  assert.match(await rowsFor(undefined), /with phone \(QR\)/i, 'TV: pairing row offered');
+  assert.match(await rowsFor(() => true), /with phone \(QR\)/i);
+  assert.doesNotMatch(await rowsFor(() => false), /with phone \(QR\)/i, 'phone layout: no pairing row');
+});
+
+// Phone fix (2026-12-07): on the phone AI settings shows every row at once (the page scrolls) and a
+// tap on a row does what OK does; the TV keeps its 10-row window moved with the remote.
+test('AI settings: the phone layout lists every row and a tap runs it; the TV keeps the window', async () => {
+  const open = async (touch) => {
+    const doc = createFakeDocument();
+    const router = createRouter(createDomHost(doc, doc.body), createLogger(50));
+    const engine = createAiEngine({
+      kv: kvStore(), keyStore: createMemoryKeyStore(), files: null, xhrFactory: () => ({}), log: createLogger(10),
+      now: () => Date.now(), setTimer: (fn, ms) => setTimeout(fn, ms), clearTimer: (h) => clearTimeout(h), pairingUrl: BASE
+    });
+    const opened = [];
+    router.register('home', () => ({ mount() {}, onShow() {}, onHide() {}, onKey: () => false, onBack: () => false, destroy() {} }));
+    router.register('ai-settings', (_p, nav) => createAiSettingsScreen({ doc, t, ai: engine, openText: (o) => { opened.push(o); }, touch }, nav));
+    router.resetTo('home');
+    router.push('ai-settings');
+    await new Promise((r) => setTimeout(r, 30));
+    const rows = [];
+    const walk = (n) => { if (n.className && /\bss-set__row\b/.test(n.className)) { rows.push(n); } (n.childNodes || n.children || []).forEach(walk); };
+    walk(doc.body);
+    return { doc, rows, opened, router };
+  };
+  const tv = await open(undefined);
+  const phone = await open(() => true);
+  assert.ok(phone.rows.length > tv.rows.length, 'phone: more rows than the TV window (' + phone.rows.length + ' > ' + tv.rows.length + ')');
+  const tappable = phone.rows.filter((r) => !/\bis-info\b/.test(r.className));
+  assert.ok(tappable.length > 0, 'tappable rows');
+  const before = phone.doc.body.textContent;
+  tappable[0].dispatch('click', {});
+  await new Promise((r) => setTimeout(r, 10));
+  assert.ok(phone.opened.length > 0 || phone.router.overlay() || phone.doc.body.textContent !== before, 'the tap ran the row');
 });

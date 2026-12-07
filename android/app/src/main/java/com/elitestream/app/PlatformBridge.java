@@ -5,6 +5,8 @@ import android.app.ActivityManager;
 import android.app.UiModeManager;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.os.Build;
 import android.security.keystore.KeyGenParameterSpec;
@@ -71,10 +73,40 @@ public class PlatformBridge {
         return "Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")";
     }
 
+    /** "tv" for Android TV / Google TV (television UI mode), or a leanback device without a touchscreen
+     *  (TV boxes that report another mode); "phone" otherwise. A phone casting to a TV stays "phone". */
     @JavascriptInterface
     public String deviceType() {
         UiModeManager m = (UiModeManager) activity.getSystemService(Context.UI_MODE_SERVICE);
-        return m != null && m.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION ? "tv" : "phone";
+        if (m != null && m.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION) {
+            return "tv";
+        }
+        PackageManager pm = activity.getPackageManager();
+        boolean leanback = pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK);
+        boolean touch = pm.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN);
+        return leanback && !touch ? "tv" : "phone";
+    }
+
+    /** Device layout (multi-device Android): "phone" turns with the sensor and respects the system
+     *  rotation lock; anything else is the TV's landscape, as in the manifest. */
+    @JavascriptInterface
+    public void setOrientation(final String mode) {
+        activity.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                activity.setRequestedOrientation("phone".equals(mode)
+                        ? ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+                        : ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+            }
+        });
+    }
+
+    /** True while a text field in the page has focus: keys then go to the Android keyboard. */
+    @JavascriptInterface
+    public void setTextInput(boolean on) {
+        if (activity instanceof MainActivity) {
+            ((MainActivity) activity).setTextInput(on);
+        }
     }
 
     private ActivityManager.MemoryInfo mem() {

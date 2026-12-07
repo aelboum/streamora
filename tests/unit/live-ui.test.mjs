@@ -3,6 +3,7 @@
 // the fake playback engine and a fake DOM. Covers channel and category navigation, favourites,
 // recently watched, search, channel details, previous/next channel, player state and errors,
 // the system-keyboard (IME) strategy, and performance with 1,000 / 10,000 / 50,000 channels.
+import { createPhonePlayerControls } from '../../src/screens/phone/phone-player-controls.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -26,6 +27,9 @@ import { createLogger } from '../../src/utils/log.ts';
 import { createFakeDocument } from '../fakes/fake-dom.mjs';
 import { createFakeServer } from '../fakes/fake-http-server.mjs';
 import { createFakeEngine } from '../fakes/fake-engine.mjs';
+import { createPhoneLiveScreen, windowOf, PHONE_LIVE_ROW } from '../../src/screens/phone/phone-live-screen.ts';
+import { createPhoneGuideScreen } from '../../src/screens/phone/phone-guide-screen.ts';
+import { createCategoryPrefsStore } from '../../src/content/category-prefs.ts';
 
 const M3U = readFileSync(new URL('../fixtures/m3u/provider-extended.m3u', import.meta.url), 'utf8');
 const GUIDE = readFileSync(new URL('../fixtures/xmltv/guide.xml', import.meta.url), 'utf8');
@@ -98,11 +102,14 @@ async function setup(opts = {}) {
   const lifecycle = { on: (cb) => { lifeCbs.push(cb); return () => lifeCbs.splice(lifeCbs.indexOf(cb), 1); } };
   registerPlaylistScreens(router, { doc, playlists, t, now: clockNow, ...timers, openText: textOpener(!!opts.ime), live: true });
   registerLiveScreens(router, {
-    doc, t, playlists, epg, lists, lifecycle, engine: fe.engine, textInput, preferIme: !!opts.ime, touch: !!opts.touch, now: clockNow, ...timers, log,
+    doc, t, playlists, epg, lists, lifecycle, engine: fe.engine, textInput, preferIme: !!opts.ime, touch: !!opts.touch, phoneLayout: opts.phone ? () => true : undefined, now: clockNow, ...timers, log,
     player: { bufferSec: 2, prepareTimeoutMs: 15000, zapDebounceMs: 40, retryDelaysMs: [50, 50, 50] },
     preview: opts.preview ? { debounceMs: opts.debounceMs || 60, quietMs: opts.quietMs } : null,
     parental: opts.parental || null,
-    ai: opts.ai || null
+    ai: opts.ai || null,
+    catPrefs: opts.cats ? createCategoryPrefsStore(kv) : undefined,
+    phoneScreen: opts.phone ? (id, deps, p, nav) => (id === 'tv-guide' ? createPhoneGuideScreen(deps, p, nav) : createPhoneLiveScreen(deps, p, nav)) : undefined,
+    touchControls: opts.touchControls ? (api) => createPhonePlayerControls(doc, t, api) : undefined
   });
   router.register('diagnostics', () => ({ mount() {}, onShow() {}, onHide() {}, onKey: () => false, onBack: () => false, destroy() {} }));
   let k = 0;
@@ -343,6 +350,21 @@ test('Keyboard on a touch screen (Android): the hints say tap, not OK or TV keyb
   assert.equal(/TV keyboard/.test(env.layer().textContent), false);
   env.press('back'); // leave the field
   assert.match(env.layer().textContent, /Tap the field to type again\./);
+});
+
+// Phone fix (2026-12-07): in the Smartphone layout the sheet offers no on-screen (TV) keyboard;
+// an Android TV keeps it.
+test('Keyboard on a phone: no On-screen keyboard button; on an Android TV it stays', async () => {
+  for (const phone of [false, true]) {
+    const env = await setup({ ime: true, touch: true, phone });
+    env.router.openOverlay('text-entry', { title: 'Key', value: '', mode: 'secret', maxLength: 80, onDone() {} });
+    await sleep(5);
+    const text = env.doc.body.textContent;
+    assert.equal(/On-screen keyboard/.test(text), !phone, phone ? 'phone: no button' : 'TV: button');
+    assert.match(text, /Done/);
+    assert.match(text, /Cancel/);
+    env.router.closeOverlay && env.router.closeOverlay();
+  }
 });
 
 test('Keyboard strategy: Samsung IME preferred, Back closes the IME first, Done/Cancel keys, password input, fallback keeps the text', async () => {
@@ -636,8 +658,9 @@ test('TV guide (2026-11-30): the channel plays full screen behind a see-through 
   assert.equal(env.router.stack().slice(-1)[0], 'tv-guide');
   await until(() => env.fe.loads().length === 2, 2000, 'guide video load');
   assert.equal(env.fe.loads()[1].url, channelUrl, 'the same channel plays behind the guide');
-  const r = env.fe.rects[env.fe.rects.length - 1];
-  assert.deepEqual(r, [0, 0, 1920, 1080], 'full screen');
+  // The full-screen rect may follow the load by a tick (an intermittent failure in full-file runs).
+  const full = () => env.fe.rects[env.fe.rects.length - 1].join() === '0,0,1920,1080';
+  await until(full, 2000, 'full screen').catch((e) => { throw new Error(e.message + '; rects: ' + JSON.stringify(env.fe.rects)); });
   assert.equal(htmlPlaying(env), true, 'page transparent: the video shows through');
   assert.equal(env.layer().findAll('ss-guide--video').length, 1, 'see-through guide style');
   env.fe.prepared();
@@ -686,4 +709,138 @@ test('preview: a single move opens without the scroll wait; held keys open only 
   await until(() => env.fe.loads().length === 3, 3000, 'the last one');
   await sleep(1000);
   assert.equal(env.fe.loads().length, 3, 'nothing in between');
+});
+
+// Multi-device Android P2: the phone Live TV (taps and finger scrolling; the same groups and lists).
+test('phone Live TV: windowed rows for a large list, groups as chips, search, favourite and tap to play', async () => {
+  assert.deepEqual(windowOf(0, 600, 3000, PHONE_LIVE_ROW, 6), { first: 0, end: 15 });
+  assert.deepEqual(windowOf(68 * 1000, 600, 3000, PHONE_LIVE_ROW, 6), { first: 994, end: 1015 });
+  assert.deepEqual(windowOf(68 * 2990, 600, 3000, PHONE_LIVE_ROW, 6), { first: 2984, end: 3000 });
+  assert.deepEqual(windowOf(0, 600, 0, PHONE_LIVE_ROW, 6), { first: 0, end: 0 });
+  const env = await setup({ phone: true, m3u: makeM3u(3000, 12) });
+  env.router.push('live-tv', { playlistId: env.pl.id });
+  await until(() => env.layer().findAll('ss-plive-row').length > 0, 30000, 'phone rows');
+  assert.equal(env.layer().findAll('ss-ch').length, 0, 'not the TV list');
+  const shown = env.layer().findAll('ss-plive-row').filter((r) => r.style.display !== 'none');
+  assert.ok(shown.length > 5 && shown.length < 40, 'only a window of rows is in the page: ' + shown.length);
+  assert.equal(env.layer().findAll('ss-plive__spacer')[0].style.height, (3000 * PHONE_LIVE_ROW) + 'px');
+  const chips = env.layer().findAll('ss-plive__chip');
+  assert.match(chips[2].className, /is-on/, 'All channels first');
+  assert.equal(chips.length, 3 + 12, 'Favourites, Recent, All, then the 12 groups');
+  chips[3].dispatch('click');
+  assert.equal(env.layer().findAll('ss-plive__spacer')[0].style.height, (250 * PHONE_LIVE_ROW) + 'px', 'one group: 250 channels');
+  const search = env.layer().findAll('ss-plive__search')[0];
+  search.value = 'Channel 2999'; search.dispatch('input');
+  const hits = env.layer().findAll('ss-plive-row').filter((r) => r.style.display !== 'none');
+  assert.deepEqual(hits.map((r) => r.findAll('ss-plive-row__name')[0].textContent), ['Channel 2999']);
+  hits[0].findAll('ss-plive-row__fav')[0].dispatch('click', { stopPropagation() {} });
+  assert.equal(env.lists.favourites(env.pl.id).length, 1);
+  hits[0].dispatch('click');
+  assert.deepEqual(env.router.stack(), ['live-tv', 'player']);
+});
+
+// Multi-device Android P2: touch controls over the live player (phone layout only).
+test('phone live player controls: channel name, next / previous channel, channel list (a tap beside it closes it), ← leaves', async () => {
+  const ev = (x) => ({ stopPropagation() {}, preventDefault() {}, clientX: x || 0 });
+  const env = await setup({ phone: true, touchControls: true, m3u: makeM3u(30, 3) });
+  env.router.push('live-tv', { playlistId: env.pl.id });
+  await until(() => env.layer().findAll('ss-plive-row').length > 0, 30000, 'phone rows');
+  env.layer().findAll('ss-plive-row').filter((r) => r.style.display !== 'none')[0].dispatch('click');
+  assert.deepEqual(env.router.stack(), ['live-tv', 'player']);
+  const L = env.layer();
+  const one = (c) => L.findAll(c)[0];
+  assert.equal(L.findAll('ss-ptouch').length, 1, 'touch layer over the picture');
+  assert.equal(L.findAll('ss-ptouch__seek').length, 0, 'no seek bar on live TV');
+  const first = one('ss-ptouch__title').textContent;
+  assert.match(first, /Channel/);
+  one('ss-ptouch__chup').dispatch('click', ev());
+  assert.notEqual(one('ss-ptouch__title').textContent, first, 'next channel');
+  one('ss-ptouch__chdown').dispatch('click', ev());
+  assert.equal(one('ss-ptouch__title').textContent, first, 'previous channel');
+  one('ss-ptouch__channels').dispatch('click', ev());
+  assert.ok(!/is-hidden/.test(one('ss-chlist').className), 'channel list open');
+  assert.match(one('ss-ptouch__ui').className, /is-hidden/, 'controls step aside');
+  one('ss-ptouch').dispatch('click', ev(300));
+  assert.match(one('ss-chlist').className, /is-hidden/, 'a tap beside the list closes it');
+  assert.equal(env.router.stack().slice(-1)[0], 'player');
+  one('ss-ptouch__back').dispatch('click', ev());
+  assert.deepEqual(env.router.stack(), ['live-tv']);
+  env.router.resetTo('playlists'); // stops the Live TV clock
+});
+
+// Multi-device Android P3: the phone TV guide (owner's choice: one channel's schedule as a list).
+test('phone TV guide: the Guide button opens the schedule of one channel; now marked; ‹ › change channel; taps watch or open the programme', async () => {
+  const env = await setup({ phone: true });
+  env.router.push('live-tv', { playlistId: env.pl.id });
+  await until(() => env.layer().findAll('ss-plive-row').length > 0, 30000, 'phone rows');
+  await until(() => env.epg.status().playlistId === env.pl.id && env.epg.status().state !== 'loading' && !env.epg.status().refreshing, 30000, 'guide loaded');
+  env.layer().findAll('ss-plive__guide')[0].dispatch('click');
+  assert.equal(env.router.stack().slice(-1)[0], 'tv-guide');
+  assert.equal(env.layer().findAll('ss-guide__grid').length, 0, 'not the TV grid');
+  const name = () => env.layer().findAll('ss-pguide__name')[0].textContent;
+  const first = name();
+  assert.ok(first, 'first channel of the list');
+  assert.match(env.layer().findAll('ss-pguide__prev')[0].className, /is-disabled/, 'no channel before the first');
+  // Step to Sport Max with ›; the chips show only a window around the channel.
+  let steps = 0;
+  while (!/Sport Max/.test(name()) && steps < 30) { env.layer().findAll('ss-pguide__next')[0].dispatch('click'); steps++; }
+  assert.match(name(), /Sport Max/);
+  assert.ok(env.layer().findAll('ss-plive__chip').length <= 21, 'a window of channel chips');
+  const rows = () => env.layer().findAll('ss-pguide__prog');
+  const titles = rows().map((r) => r.findAll('ss-pguide__title')[0].textContent);
+  assert.deepEqual(titles, ['Live Football', 'Highlights (no seconds, no offset)']);
+  assert.match(rows()[0].className, /is-live/, 'on now');
+  assert.equal(rows()[0].findAll('ss-pguide__now').length, 1, 'Now label');
+  assert.equal(rows()[0].findAll('ss-pguide__bar').length, 1, 'progress of the programme on now');
+  assert.equal(env.layer().findAll('ss-pguide__day')[0].textContent, 'Today');
+  // An upcoming programme opens its details (Remind me / Record …).
+  rows()[1].dispatch('click');
+  assert.equal(env.router.overlay(), 'guide-programme');
+  env.router.closeOverlay();
+  // The programme on now watches the channel, zapping over the same list.
+  await until(() => !env.router.overlay(), 2000, 'details closed');
+  rows()[0].dispatch('click');
+  assert.equal(env.router.stack().slice(-1)[0], 'player');
+  env.router.resetTo('playlists');
+});
+
+// Multi-device Android P3: Manage categories on the phone (taps; saved at once, as on the TV).
+test('phone Live TV: Manage categories hides, moves and restores groups; saved at once; the shown list follows', async () => {
+  const env = await setup({ phone: true, cats: true, m3u: makeM3u(240, 12) });
+  env.router.push('live-tv', { playlistId: env.pl.id });
+  await until(() => env.layer().findAll('ss-plive-row').length > 0, 30000, 'phone rows');
+  const chips = () => env.layer().findAll('ss-plive__chip');
+  const groups = () => chips().slice(3, -1).map((c) => c.childNodes[0].textContent);
+  const before = groups();
+  assert.equal(before.length, 12);
+  const manage = chips().slice(-1)[0];
+  assert.match(manage.className, /ss-plive__manage/, 'Manage categories is the last chip');
+  manage.dispatch('click');
+  const sheet = () => env.layer().findAll('ss-pcat')[0];
+  assert.doesNotMatch(sheet().className, /is-hidden/);
+  const rows = () => sheet().findAll('ss-pcat__row');
+  assert.equal(rows().length, 12);
+  assert.match(rows()[0].findAll('ss-pcat__up')[0].className, /is-disabled/, 'the first row cannot move up');
+  rows()[0].dispatch('click'); // hide the first group
+  assert.match(rows()[0].className, /is-off/);
+  assert.equal(rows()[0].findAll('ss-pcat__count')[0].textContent, 'Hidden');
+  rows()[2].findAll('ss-pcat__up')[0].dispatch('click', { stopPropagation() {} }); // third group one place up
+  assert.match(sheet().findAll('ss-pcat__note')[0].textContent, /Saved/);
+  const saved = createCategoryPrefsStore(env.kv).get(env.pl.id, 'live');
+  assert.equal(saved.hidden.length, 1, 'stored at once');
+  // Android Back closes the sheet, not the screen; the chips follow the new order.
+  env.router.handleKey({ key: 'back', repeat: false, heldMs: 0, code: 0 });
+  assert.match(sheet().className, /is-hidden/);
+  assert.deepEqual(env.router.stack(), ['live-tv']);
+  assert.deepEqual(groups(), [before[2], before[1]].concat(before.slice(3)));
+  // Restore defaults asks first (Cancel first), then shows every group again in the provider order.
+  chips().slice(-1)[0].dispatch('click');
+  sheet().findAll('ss-pcat__restore')[0].dispatch('click');
+  assert.equal(env.router.overlay(), 'confirm');
+  env.router.closeOverlay();
+  assert.equal(rows().length, 12);
+  sheet().findAll('ss-pbar__back')[0].dispatch('click');
+  assert.match(sheet().className, /is-hidden/, 'the top bar arrow closes it too');
+  assert.equal(createCategoryPrefsStore(env.kv).get(env.pl.id, 'live').hidden.length, 1, 'Cancel changes nothing');
+  env.router.resetTo('playlists');
 });

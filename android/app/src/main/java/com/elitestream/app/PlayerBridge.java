@@ -54,6 +54,8 @@ public class PlayerBridge {
     private volatile long posMs;
     private volatile long durMs;
     private float rx = 0, ry = 0, rw = 1920, rh = 1080;
+    /** Phone layout: the page is as wide as the screen, so CSS px times the density are screen px. */
+    private volatile boolean phoneLayout;
     /** Track list as JSON, rebuilt on the main thread whenever the tracks change (Stage 7B.2). */
     private volatile String tracksJson = "[]";
 
@@ -322,7 +324,39 @@ public class PlayerBridge {
 
     /** Same mapping as pageScale() in android-platform.ts: page scaled to the WebView width, then
      *  shrunk and centred when the screen is wider than 16:9. */
+    @JavascriptInterface
+    public void setPhoneLayout(final boolean on) {
+        main.post(new Runnable() {
+            @Override
+            public void run() {
+                phoneLayout = on;
+                applyRect();
+            }
+        });
+    }
+
     private void applyRect() {
+        if (phoneLayout) {
+            FrameLayout.LayoutParams pl = (FrameLayout.LayoutParams) view.getLayoutParams();
+            // The full-screen rectangle (0, 0, 1920, 1080) is the TV page size, not phone page pixels:
+            // the picture fills the whole view instead (else it was ~density times too big: zoomed,
+            // or only a dark corner showed). MATCH_PARENT also follows a rotation by itself.
+            if (rx <= 0 && ry <= 0 && rw >= 1920 && rh >= 1080) {
+                pl.width = FrameLayout.LayoutParams.MATCH_PARENT;
+                pl.height = FrameLayout.LayoutParams.MATCH_PARENT;
+                pl.leftMargin = 0;
+                pl.topMargin = 0;
+                view.setLayoutParams(pl);
+                return;
+            }
+            float d = activity.getResources().getDisplayMetrics().density;
+            pl.width = Math.round(rw * d);
+            pl.height = Math.round(rh * d);
+            pl.leftMargin = Math.round(rx * d);
+            pl.topMargin = Math.round(ry * d);
+            view.setLayoutParams(pl);
+            return;
+        }
         float vw = web.getWidth();
         float vh = web.getHeight();
         if (vw <= 0 || vh <= 0) {

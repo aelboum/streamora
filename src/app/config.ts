@@ -42,6 +42,9 @@ export interface AppConfig {
     theme: 'original' | 'dark' | 'light' | 'gold';
     /** Home layout: 'original' (tiles) or 'm3u' (EliteStream Home M3U). Missing or invalid: 'original'. */
     homeLayout: 'original' | 'm3u';
+    /** Android only: 'tv' (remote, 1920x1080 page) or 'phone' (touch, screen-sized page); 'ask' until the
+     *  first-launch choice (src/app/device-layout.ts). Ignored on other platforms. */
+    device: 'ask' | 'tv' | 'phone';
     /** 'auto' = Samsung IME where available, app keyboard otherwise; 'app' = always the app keyboard. */
     keyboard: 'auto' | 'app';
   };
@@ -74,7 +77,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   storage: { sectionBudgetChars: 5000000, sectionMaxChars: 20000000 },
   security: { pinIterations: 600000, pinMaxAttempts: 5, pinLockoutMs: 60000 },
   player: { liveBufferSec: 2, prepareTimeoutMs: 15000, prepareStallMs: 3000, zapDebounceMs: 250, numberEntryMs: 2000 },
-  ui: { keyRepeatThrottleMs: 110, language: 'en', theme: 'original', homeLayout: 'original', keyboard: 'auto' },
+  ui: { keyRepeatThrottleMs: 110, language: 'en', theme: 'original', homeLayout: 'original', device: 'ask', keyboard: 'auto' },
   epg: { pastHours: 2, futureHours: 24, staleHours: 12, maxPerChannel: 300, maxProgrammes: 400000, defaultOffsetMin: 0, maxGzipMB: 30 },
   logging: { level: 'info', capacity: 200 }
 };
@@ -93,7 +96,7 @@ const NUMBER_RULES: Record<string, Record<string, NumRule>> = {
   logging: { capacity: [50, 2000] }
 };
 const ENUM_RULES: Record<string, Record<string, string[]>> = {
-  ui: { language: ['en', 'nl', 'fr', 'es', 'de'], theme: ['original', 'dark', 'light', 'gold'], homeLayout: ['original', 'm3u'], keyboard: ['auto', 'app'] },
+  ui: { language: ['en', 'nl', 'fr', 'es', 'de'], theme: ['original', 'dark', 'light', 'gold'], homeLayout: ['original', 'm3u'], device: ['ask', 'tv', 'phone'], keyboard: ['auto', 'app'] },
   logging: { level: ['debug', 'info', 'warn', 'error'] }
 };
 

@@ -24,23 +24,18 @@ import type { RemoteKeyEvent } from '../navigation/key-router.ts';
 import type { PlaylistService } from '../services/playlist-service.ts';
 import type { VodService } from '../services/vod-service.ts';
 import type { Translate } from '../i18n/strings.ts';
-import type { ProgressEntry, ProgressStore } from '../services/progress.ts';
-import { progressKey } from '../services/progress.ts';
+import type { ProgressStore } from '../services/progress.ts';
 import type { Parental } from '../services/parental.ts';
-import type { MyList, MyListEntry } from '../services/my-list.ts';
+import type { MyList } from '../services/my-list.ts';
 import type { UserLists } from '../services/user-lists.ts';
-import type { Channel, MediaDetails, Programme, VodItem } from '../models/content.ts';
-import type { VodPlayerParams } from './vod-details-screen.ts';
-import { createChannelIndex } from '../content/channel-index.ts';
-import { newestCategoryIds } from '../content/search-planner.ts';
-import { isLocked, withParental } from './parental-gate.ts';
+import type { Channel, MediaDetails, Programme } from '../models/content.ts';
 import { openSection, sectionAvailable } from './sections.ts';
 import type { SectionId } from './sections.ts';
-import { resumeEntry } from './resume-entry.ts';
+import { createHomeData, qualityOf, safeUrl, sectionOf } from './home-data.ts';
+import type { HomeCard, HomeRowData, RowKind } from './home-data.ts';
 import { createIcon } from '../components/brand.ts';
 import { M3U_LOGO_PNG, M3U_MARK_PNG } from '../components/m3u-assets.ts';
 import { themeColor } from '../styles/themes.ts';
-import { formatCount } from './format.ts';
 import { clear, h } from '../utils/dom.ts';
 
 export interface HomeM3uDeps {
@@ -61,9 +56,6 @@ export interface HomeM3uDeps {
   clearTimer: (h: unknown) => void;
 }
 
-const ROW_MAX = 20;
-const CONT_MAX = 10;
-const NEW_DAYS = 7;
 const HERO_MS = 120;
 export const ACTIVE_DETAILS_MS = 800;
 const TOAST_MS = 2800;
@@ -71,30 +63,12 @@ const TOAST_MS = 2800;
 const DIMS: Record<RowKind, { w: number; h: number }> = { poster: { w: 200, h: 372 }, compact: { w: 340, h: 120 } };
 const ROW_EXTRA = 40 + 18 + 36; // heading, heading → cards, row gap
 
-type RowKind = 'poster' | 'compact';
-type CardKind = 'movie' | 'series' | 'live' | 'cont';
 type Zone = 'side' | 'hero' | 'rows' | 'empty';
 
-interface Card {
-  kind: CardKind;
-  title: string;
-  sub: string;
-  poster: string;
-  item?: VodItem;
-  cont?: ProgressEntry;
-  channel?: Channel;
-  group?: string;
-  isNew?: boolean;
-  quality?: string;
-}
+type Card = HomeCard;
 
-interface Row {
-  key: string;
-  kind: RowKind;
-  title: string;
-  live: boolean;
-  count: string;
-  cards: Card[];
+/** A Home row (home-data.ts) with its place on screen. */
+interface Row extends HomeRowData {
   col: number;
   first: number;
   el: HTMLElement | null;
@@ -115,18 +89,8 @@ const SIDE: Array<{ id: SideId; icon: string; label: string }> = [
   { id: 'refresh', icon: 'sync', label: 'm3u.refresh' }
 ];
 
-/** Image URLs placed in an inline CSS background must not be able to break out of url("…"). */
-export function safeUrl(u: string | undefined): boolean {
-  return !!u && /^https?:\/\/[^"'()\\\s]+$/.test(u);
-}
-
-/** The design's quality badge, only when the title says so ("4K", "UHD", "FHD", "8K"). */
-export function qualityOf(name: string): string {
-  const m = /(?:^|[^A-Za-z0-9])(8K|4K|UHD|2160P|FHD|1080P)(?![A-Za-z0-9])/i.exec(name || '');
-  if (!m) { return ''; }
-  const q = m[1].toUpperCase();
-  return q === '8K' ? '8K' : q === 'FHD' || q === '1080P' ? 'FHD' : '4K';
-}
+// Moved to home-data.ts (shared with the phone Home); still exported here for existing callers.
+export { qualityOf, safeUrl };
 
 /** Design poster fallback colour: a hue from the title. */
 function hueOf(s: string): number {
@@ -304,116 +268,13 @@ export function createHomeM3uScreen(d: HomeM3uDeps, nav: Router): Screen {
   }
 
   // ---- data ----
-  function locked(adult: boolean): boolean { return isLocked(d.parental, adult); }
-
-  function vodCard(it: VodItem, section: 'movie' | 'series', nowS: number): Card {
-    const bits: string[] = [];
-    if (it.year) { bits.push(String(it.year)); }
-    if (section === 'movie' && typeof it.rating === 'number' && it.rating > 0) { bits.push('★ ' + it.rating.toFixed(1)); }
-    if (section === 'series' && it.genre) { bits.push(it.genre.split(/[,/]/)[0].replace(/^\s+|\s+$/g, '')); }
-    return {
-      kind: section, title: it.name, sub: bits.join(' · '), poster: safeUrl(it.poster) ? it.poster as string : '', item: it,
-      isNew: !!it.added && nowS - it.added >= 0 && nowS - it.added < NEW_DAYS * 86400, quality: qualityOf(it.name)
-    };
+  const data = createHomeData(d, nav);
+  function isAlive(): boolean { return alive; }
+  function toRow(x: HomeRowData | null): Row | null {
+    return x ? { key: x.key, kind: x.kind, title: x.title, live: x.live, count: x.count, cards: x.cards, col: 0, first: 0, el: null, strip: null, shown: '' } : null;
   }
-
-  function makeRow(key: string, kind: RowKind, title: string, count: string, cards: Card[], live?: boolean): Row {
-    return { key: key, kind: kind, title: title, live: !!live, count: count, cards: cards, col: 0, first: 0, el: null, strip: null, shown: '' };
-  }
-
-  function loadVod(pid: string, section: 'movie' | 'series', seq: number, done: (row: Row | null) => void): void {
-    const vod = d.vod;
-    if (!vod || !vod.supported(pid)) { done(null); return; }
-    vod.load(pid, section).then(function (l) {
-      if (seq !== loadSeq || !alive || l.status !== 'ok') { done(null); return null; }
-      const v = l.view;
-      // The provider's "new" categories first (their titles are the recently added ones), else the
-      // first titles of the list. At most 2 × ROW_MAX positions are read.
-      const want: number[] = [];
-      const seen: Record<number, boolean> = {};
-      const cats = newestCategoryIds(v.categories);
-      for (let c = 0; c < cats.length && want.length < ROW_MAX * 2; c++) {
-        const ref = v.byCategory(cats[c]);
-        for (let i = 0; i < ref.length && want.length < ROW_MAX * 2; i++) { const p = ref.at(i); if (!seen[p]) { seen[p] = true; want.push(p); } }
-      }
-      const all = v.all();
-      for (let i = 0; i < all.length && want.length < ROW_MAX; i++) { const p = all.at(i); if (!seen[p]) { seen[p] = true; want.push(p); } }
-      return v.ensure(want).then(function () {
-        if (seq !== loadSeq || !alive) { done(null); return; }
-        const items: VodItem[] = [];
-        for (let i = 0; i < want.length; i++) {
-          const it = v.item(want[i]);
-          if (it && !locked(it.adult)) { items.push(it); }
-        }
-        // Newest first when the date is known; otherwise (the stored catalogue pages keep no "added"
-        // date) the provider's order. The position breaks ties: Array.sort is not stable on Tizen 3.
-        const at: Record<string, number> = {};
-        for (let i = 0; i < items.length; i++) { at[items[i].id] = i; }
-        items.sort(function (a, b) { return ((b.added || 0) - (a.added || 0)) || (at[a.id] - at[b.id]); });
-        const nowS = Math.floor(d.now() / 1000);
-        const cards = items.slice(0, ROW_MAX).map(function (it) { return vodCard(it, section, nowS); });
-        done(cards.length ? makeRow(section === 'movie' ? 'movies' : 'series', 'poster', t(section === 'movie' ? 'm3u.movies' : 'm3u.series'),
-          t(section === 'movie' ? 'home.countTitles' : 'home.countSeries', { n: formatCount(v.total) }), cards) : null);
-      });
-    }).then(null, function () { done(null); });
-  }
-
-  function loadLive(pid: string, seq: number, done: (row: Row | null) => void): void {
-    if (!nav.isRegistered('live-tv') || (d.memoryLow && d.memoryLow())) { done(null); return; }
-    d.playlists.loadLive(pid).then(function (l) {
-      if (seq !== loadSeq || !alive || l.status !== 'ok') { done(null); return; }
-      const idx = createChannelIndex(l.catalogue);
-      const lists = d.lists;
-      let picks: number[] = [];
-      if (lists) { picks = idx.resolve(lists.favourites(pid).concat(lists.recent(pid))); }
-      // Favourites and recently watched first, then the channels of the first categories (no adult
-      // categories) until the row is full; duplicates are skipped below.
-      for (let c = 0; c < idx.categories.length && picks.length < ROW_MAX * 2; c++) {
-        if (!idx.categories[c].adult) { picks = picks.concat(idx.byCategory(idx.categories[c].id).slice(0, ROW_MAX)); }
-      }
-      const catName: Record<string, string> = {};
-      for (let c = 0; c < idx.categories.length; c++) { catName[idx.categories[c].id] = idx.categories[c].name; }
-      const cards: Card[] = [];
-      const seen: Record<string, boolean> = {};
-      let guide = false;
-      for (let i = 0; i < picks.length && cards.length < ROW_MAX; i++) {
-        const ch = idx.channels[picks[i]];
-        if (!ch || seen[ch.id] || locked(ch.adult)) { continue; }
-        seen[ch.id] = true;
-        const nn = d.nowNext ? d.nowNext(ch) : null;
-        if (nn && nn.now) { guide = true; }
-        cards.push({ kind: 'live', title: ch.name, sub: nn && nn.now ? nn.now.title : '', poster: safeUrl(ch.logo) ? ch.logo as string : '', channel: ch, group: catName[ch.categoryId] || '' });
-      }
-      done(cards.length ? makeRow('live', 'compact', t('m3u.live'), t('home.countChannels', { n: formatCount(l.catalogue.channels.length) }), cards, guide) : null);
-    }, function () { done(null); });
-  }
-
-  function contRow(pid: string): Row | null {
-    if (!d.progress || !nav.isRegistered('vod-player')) { return null; }
-    const all = d.progress.list(pid);
-    const cards: Card[] = [];
-    for (let i = 0; i < all.length && cards.length < CONT_MAX; i++) {
-      const e = all[i];
-      if (locked(!!(e.item && e.item.adult))) { continue; }
-      const left = t('m3u.left', { m: Math.max(1, Math.round((e.dur - e.pos) / 60000)) });
-      cards.push({ kind: 'cont', title: e.title, sub: (e.sub ? e.sub + ' · ' : '') + left, poster: safeUrl(e.poster) ? e.poster : '', item: e.item, cont: e, quality: qualityOf(e.title) });
-    }
-    return cards.length ? makeRow('cont', 'poster', t('m3u.continue'), '', cards) : null;
-  }
-
-  function myListRow(pid: string): Row | null {
-    const ml = d.myList;
-    if (!ml || !nav.isRegistered('vod-details')) { return null; }
-    const both = ml.list(pid, 'movie').map(function (e): { e: MyListEntry; s: 'movie' | 'series' } { return { e: e, s: 'movie' }; })
-      .concat(ml.list(pid, 'series').map(function (e): { e: MyListEntry; s: 'movie' | 'series' } { return { e: e, s: 'series' }; }));
-    both.sort(function (a, b) { return b.e.at - a.e.at; });
-    const nowS = Math.floor(d.now() / 1000);
-    const cards: Card[] = [];
-    for (let i = 0; i < both.length && cards.length < ROW_MAX; i++) {
-      if (!locked(both[i].e.item.adult)) { cards.push(vodCard(both[i].e.item, both[i].s, nowS)); }
-    }
-    return cards.length ? makeRow('mylist', 'poster', t('m3u.myList'), t('home.countTitles', { n: formatCount(both.length) }), cards) : null;
-  }
+  function contRow(pid: string): Row | null { return toRow(data.contRow(pid)); }
+  function myListRow(pid: string): Row | null { return toRow(data.myListRow(pid)); }
 
   /** (Re)builds the rows for the active account. Stored data only; nothing is downloaded. */
   function load(force: boolean): void {
@@ -463,9 +324,11 @@ export function createHomeM3uScreen(d: HomeM3uDeps, nav: Router): Screen {
       if (zone === 'empty') { zone = 'hero'; }
       setRows(got);
     };
-    loadLive(pid, seq, finish);
-    loadVod(pid, 'movie', seq, finish);
-    loadVod(pid, 'series', seq, finish);
+    const stale = function (): boolean { return seq !== loadSeq || !alive; };
+    const got1 = function (x: HomeRowData | null): void { finish(toRow(x)); };
+    data.liveRow(pid, stale, got1);
+    data.vodRow(pid, 'movie', stale, got1);
+    data.vodRow(pid, 'series', stale, got1);
   }
 
   function setRows(next: Row[]): void {
@@ -574,20 +437,8 @@ export function createHomeM3uScreen(d: HomeM3uDeps, nav: Router): Screen {
     return row ? row.cards[row.col] || null : null;
   }
 
-  function inMyList(c: Card): boolean {
-    const pid = d.playlists.activeId();
-    const sec = sectionOf(c);
-    return !!(pid && d.myList && c.item && sec && d.myList.has(pid, sec, c.item.id));
-  }
-  function isFav(c: Card): boolean {
-    const pid = d.playlists.activeId();
-    return !!(pid && d.lists && c.channel && d.lists.isFavourite(pid, c.channel.id));
-  }
-  function sectionOf(c: Card): 'movie' | 'series' | null {
-    if (c.kind === 'movie' || c.kind === 'series') { return c.kind; }
-    if (c.kind === 'cont' && c.cont) { return c.cont.section; }
-    return null;
-  }
+  function inMyList(c: Card): boolean { return data.inMyList(c); }
+  function isFav(c: Card): boolean { return data.isFav(c); }
   function buttonsFor(c: Card): Array<{ icon: string; label: string }> {
     if (c.kind === 'live') { return [{ icon: 'play', label: t('m3u.watch') }, { icon: isFav(c) ? 'check' : 'add', label: t(isFav(c) ? 'm3u.inFav' : 'm3u.fav') }]; }
     const out = [{ icon: 'play', label: t(c.kind === 'series' ? 'm3u.episodes' : 'm3u.play') }];
@@ -770,49 +621,16 @@ export function createHomeM3uScreen(d: HomeM3uDeps, nav: Router): Screen {
   }
 
   // ---- actions (existing flows only) ----
-  function openCard(c: Card, info: boolean): void {
-    const pid = d.playlists.activeId();
-    if (!pid) { return; }
-    if (c.kind === 'cont' && c.cont) {
-      resumeEntry({ nav: nav, playlists: d.playlists, vod: d.vod, alive: function () { return alive; } }, c.cont, info);
-      return;
-    }
-    if (c.kind === 'live' && c.channel) {
-      nav.push('live-tv', { playlistId: pid, resume: { channelId: c.channel.id } });
-      return;
-    }
-    const it = c.item;
-    if (!it) { return; }
-    withParental(nav, d.parental, it.adult, it.name, function () { nav.push('vod-details', { playlistId: pid, section: c.kind, item: it }); });
-  }
+  function openCard(c: Card, info: boolean): void { data.open(c, info, isAlive); }
 
-  function play(c: Card): void {
-    const pid = d.playlists.activeId();
-    const vod = d.vod;
-    if (c.kind !== 'movie' || !pid || !vod || !c.item || !nav.isRegistered('vod-player')) { openCard(c, false); return; }
-    // A film plays at once, from where it was left (the Details page's Play does the same).
-    const it = c.item;
-    const key = progressKey('movie', it.id);
-    const e = d.progress ? d.progress.get(pid, key) : null;
-    const pp: VodPlayerParams = {
-      playlistId: pid, ref: vod.movieRef(pid, it), title: it.name, startMs: e ? e.pos : 0,
-      progress: { key: key, section: 'movie', title: it.name, sub: '', poster: it.poster || '', item: it },
-      subs: { kind: 'movie', tmdbId: null, title: it.name, year: it.year || null }
-    };
-    withParental(nav, d.parental, it.adult, it.name, function () { nav.push('vod-player', pp as unknown as Record<string, unknown>); });
-  }
+  function play(c: Card): void { data.play(c, isAlive); }
 
   function second(c: Card): void {
     const pid = d.playlists.activeId();
     if (!pid) { return; }
-    if (c.kind === 'live' && c.channel && d.lists) {
-      const on = d.lists.toggleFavourite(pid, c.channel.id);
-      showToast(t(on ? 'm3u.favAdded' : 'm3u.favRemoved'), c.title);
-    } else if (d.myList && c.item) {
-      const sec = sectionOf(c);
-      if (!sec) { return; }
-      const res = d.myList.toggle(pid, sec, c.item);
-      showToast(t(res === 'added' ? 'm3u.added' : res === 'removed' ? 'm3u.removed' : res === 'full' ? 'm3u.full' : 'm3u.notSaved'), c.title);
+    const res = data.toggle(c);
+    if (res.message) { showToast(t(res.message), c.title); }
+    if (res.myList) {
       const m = myListRow(pid);
       setRows(rows.filter(function (x) { return x.key !== 'mylist'; }).concat(m ? [m] : []));
       return;

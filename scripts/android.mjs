@@ -47,14 +47,16 @@ for (const [what, p] of [['JDK', JAVA_HOME], ['Android SDK', ANDROID_HOME], ['Gr
 }
 
 // 1. web bundle
-run(process.execPath, [join(root, 'scripts', 'build.mjs'), 'release'], { shell: false });
+// The Android bundle (--platform android): only the Android adapter, plus the device choice and the
+// phone layout (multi-device Android), which the Samsung bundle (dist/release) leaves out.
+run(process.execPath, [join(root, 'scripts', 'build.mjs'), 'release', '--platform', 'android'], { shell: false });
 
 // 2. assets
-const dist = join(root, 'dist', 'release');
+const dist = join(root, 'dist', 'release-android');
 const www = join(root, 'android', 'app', 'src', 'main', 'assets', 'www');
 rmSync(www, { recursive: true, force: true });
 mkdirSync(www, { recursive: true });
-for (const f of ['index.html', 'boot.js', 'app.js', 'app.css', 'splash.mp4', 'splash-logo.png']) {
+for (const f of ['index.html', 'boot.js', 'app.js', 'app.css', 'splash.mp4', 'splash-portrait.mp4', 'splash-logo.png']) {
   cpSync(join(dist, f), join(www, f));
 }
 cpSync(join(dist, 'fonts'), join(www, 'fonts'), { recursive: true });

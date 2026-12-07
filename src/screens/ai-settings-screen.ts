@@ -29,6 +29,13 @@ export interface AiSettingsDeps {
   t: Translate;
   ai: AiEngine;
   openText: OpenText;
+  /**
+   * Multi-device Android P3 (owner's choice): false in the Smartphone layout, where the key is typed
+   * on the phone itself, so the "type it on your phone" pairing row is not offered. Absent: true.
+   */
+  phonePairing?: () => boolean;
+  /** Phone layout: every row shown at once (the page scrolls) and a tap runs the row. */
+  touch?: () => boolean;
 }
 
 interface Row { id: string; label: string; value: string; act: (() => void) | null }
@@ -236,7 +243,7 @@ export function createAiSettingsScreen(d: AiSettingsDeps, nav: Router): Screen {
         rows.push({ id: 'ai-key-' + desc.id, label: t('ai.keyRow', { provider: desc.name }), value: p.hasCredential ? (st && st.keyStore === 'session' ? t('ai.keySetSession') : t('ai.keySet')) : t('ai.keyNotSet'),
           act: st && st.keyStore !== 'none' ? (function (id) { return function () { enterKey(id); }; })(desc.id) : null });
         // Phone pairing (QR, end-to-end encrypted): only when a relay is configured.
-        if (ai.pairing && st && st.keyStore !== 'none' && nav.isRegistered('ai-phone-pair')) {
+        if (ai.pairing && st && st.keyStore !== 'none' && nav.isRegistered('ai-phone-pair') && (!d.phonePairing || d.phonePairing())) {
           rows.push({ id: 'ai-pair-' + desc.id, label: t('pair.row', { provider: desc.name }), value: '', act: (function (id) {
             return function () {
               nav.push('ai-phone-pair', { provider: id, onSaved: function () { ai.settings.clearVerified(id); delete lastTest[id]; setNote(t('ai.keySaved')); } });
@@ -335,6 +342,16 @@ export function createAiSettingsScreen(d: AiSettingsDeps, nav: Router): Screen {
     if (i >= 0 && i < rows.length) { focus = i; }
   }
 
+  /** Phone: a tap on a row does what OK does on it. */
+  function tap(i: number): void {
+    const r = rows[i];
+    if (!alive || !r || !r.act) { return; }
+    focus = i;
+    r.act();
+    if (!nav.overlay()) { build(); }
+    paint();
+  }
+
   function paint(): void {
     clear(list);
     const lines: Array<{ head?: string; row?: number }> = [];
@@ -345,25 +362,33 @@ export function createAiSettingsScreen(d: AiSettingsDeps, nav: Router): Screen {
     }
     let at = 0;
     for (let i = 0; i < lines.length; i++) { if (lines[i].row === focus) { at = i; } }
+    const all = !!d.touch && d.touch();
+    if (all) { top = 0; }
     if (at < top) { top = Math.max(0, at - 1); }
-    if (at >= top + VISIBLE) { top = at - VISIBLE + 1; }
-    for (let i = top; i < lines.length && i < top + VISIBLE + 1; i++) {
+    if (!all && at >= top + VISIBLE) { top = at - VISIBLE + 1; }
+    for (let i = top; i < lines.length && (all || i < top + VISIBLE + 1); i++) {
       const ln = lines[i];
       if (ln.head !== undefined) {
         list.appendChild(h(d.doc, 'div', { className: 'ss-set__head', text: ln.head }));
         continue;
       }
       const r = rows[ln.row as number];
-      list.appendChild(h(d.doc, 'div', { className: 'ss-set__row' + (ln.row === focus ? ' is-focused' : '') + (r.act ? '' : ' is-info'), attrs: { 'data-row': r.id } }, [
+      const el = h(d.doc, 'div', { className: 'ss-set__row' + (ln.row === focus ? ' is-focused' : '') + (r.act ? '' : ' is-info'), attrs: { 'data-row': r.id } }, [
         h(d.doc, 'div', { className: 'ss-set__label', text: r.label }),
         h(d.doc, 'div', { className: 'ss-set__value', text: r.value })
-      ]));
+      ]);
+      if (all && r.act) {
+        const at2 = ln.row as number;
+        el.addEventListener('click', function () { tap(at2); }, false);
+      }
+      list.appendChild(el);
     }
   }
 
   return {
     mount: function (layer: HostLayer) {
-      (layer.element as HTMLElement).appendChild(h(d.doc, 'div', { className: 'ss-live ss-set ss-ai' }, [
+      const touch = !!d.touch && d.touch();
+      (layer.element as HTMLElement).appendChild(h(d.doc, 'div', { className: 'ss-live ss-set ss-ai' + (touch ? ' ss-ai--touch' : ''), attrs: touch ? { 'data-touch': 'native' } : {} }, [
         h(d.doc, 'div', { className: 'ss-live__header' }, [h(d.doc, 'div', { className: 'ss-live__title', text: t('ai.title') })]),
         list, note
       ]));

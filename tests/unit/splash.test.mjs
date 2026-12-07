@@ -107,6 +107,26 @@ test('splash on Android: no play sign (placeholder poster), shown from the first
   assert.equal(v.style.visibility, 'hidden');
 });
 
+// 0.3.11: an app updated with "Update now" keeps the films of its last full install, so an older APK
+// has no splash-portrait.mp4: the 16:9 film plays instead of the logo.
+test('splash on Android: a missing film falls back to the next one; only the last error fails', () => {
+  const attrs = {};
+  const srcs = [];
+  const v = { ...target(), currentTime: 0, style: {}, setAttribute(k, x) { attrs[k] = x; }, removeAttribute(k) { delete attrs[k]; }, pause() {}, load() {} };
+  Object.defineProperty(v, 'src', { set(x) { srcs.push(x); }, get() { return srcs[srcs.length - 1]; } });
+  const seen = [];
+  const on = { playing: () => seen.push('playing'), ended: () => seen.push('ended'), failed: () => seen.push('failed') };
+  elementPlayer({ createElement: () => v }, ['splash-portrait.mp4', 'splash.mp4'])({ appendChild() {} }, on);
+  assert.deepEqual(srcs, ['splash-portrait.mp4']);
+  v.fire('error');
+  assert.deepEqual(srcs, ['splash-portrait.mp4', 'splash.mp4'], 'the 16:9 film is tried');
+  assert.deepEqual(seen, [], 'not failed yet');
+  v.currentTime = 0.1; v.fire('timeupdate'); v.fire('ended');
+  assert.deepEqual(seen, ['playing', 'ended']);
+  v.fire('error');
+  assert.deepEqual(seen, ['playing', 'ended', 'failed'], 'the last film failing is reported');
+});
+
 test('2026-12-04 regression: nothing of the app shows through the film, not even a focused card title', async () => {
   const { readFileSync } = await import('node:fs');
   const css = (name) => readFileSync(new URL('../../src/styles/' + name, import.meta.url), 'utf8');

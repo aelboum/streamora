@@ -3,6 +3,7 @@
 //   2. esbuild bundles -> dist/<mode>/boot.js and app.js (IIFE, target es5; release: minified, dev hooks swapped for a no-op)
 //   3. acorn ES5 gate on the bundle
 //   4. CSS: token substitution + visual themes (src/styles/themes.ts) + feature gate -> dist/<mode>/app.css
+//      (--platform android adds device.css: the Android device choice and the phone layout)
 //   5. index.html, icon.png, config.xml (generated per mode)
 //   6. release only: development-logging exclusion check
 // CP1: --platform <all|tizen|android|browser> (default all = today's bundle, every adapter, in
@@ -24,6 +25,8 @@ import { THEME_IDS, themeCss } from '../src/styles/themes.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const CSS_ORDER = ['fonts.css', 'base.css', 'shell.css', 'playlists.css', 'live.css', 'vod.css', 'home-m3u.css'];
+/** Multi-device Android: the device choice, the phone layout (html.ss-device-phone) and the phone screens, Android bundle only. */
+const ANDROID_CSS = ['device.css', 'phone.css'];
 
 /** Release: resolve every import of dev/dev-hooks to the no-op stub. */
 function releaseDevStub(tscDir) {
@@ -32,6 +35,19 @@ function releaseDevStub(tscDir) {
     setup(build) {
       build.onResolve({ filter: /[\\/]dev[\\/]dev-hooks\.js$/ }, () => ({
         path: join(tscDir, 'dev', 'dev-hooks.release.js')
+      }));
+    }
+  };
+}
+
+/** Every bundle except Android: app/device-features resolves to the stub (no device choice, no phone
+ *  layout, no tab bar, none of their strings), so the Samsung app.js does not carry them. */
+function deviceFeaturesStub(tscDir) {
+  return {
+    name: 'device-features-stub',
+    setup(build) {
+      build.onResolve({ filter: /(^|[\/])device-features\.js$/ }, () => ({
+        path: join(tscDir, 'app', 'device-features.none.js')
       }));
     }
   };
@@ -94,7 +110,7 @@ export async function build(mode, env, platform) {
       __SS_DEV_SINK_URL__: JSON.stringify(mode === 'dev' ? sink.url : ''),
       __SS_PLATFORM__: JSON.stringify(target)
     },
-    plugins: mode === 'release' ? [releaseDevStub(tscDir)] : [],
+    plugins: (mode === 'release' ? [releaseDevStub(tscDir)] : []).concat(target === 'android' ? [] : [deviceFeaturesStub(tscDir)]),
     logLevel: 'warning'
   })).outputFiles[0].text;
   const js = await bundle('main.js', 'app.js');
@@ -108,7 +124,8 @@ export async function build(mode, env, platform) {
   }
 
   // 4. CSS
-  const base = CSS_ORDER.map((f) => applyTokens(readFileSync(join(root, 'src', 'styles', f), 'utf8'), tokens)).join('\n');
+  const order = target === 'android' ? CSS_ORDER.concat(ANDROID_CSS) : CSS_ORDER;
+  const base = order.map((f) => applyTokens(readFileSync(join(root, 'src', 'styles', f), 'utf8'), tokens)).join('\n');
   // Visual themes: each non-original theme adds its colour rules, scoped under the theme class.
   const css = [base].concat(THEME_IDS.filter((id) => id !== 'original').map((id) => themeCss(base, id))).join('\n');
   const cssCheck = checkCss(css);
@@ -119,6 +136,8 @@ export async function build(mode, env, platform) {
   cpSync(join(root, 'src', 'index.html'), join(out, 'index.html'));
   cpSync(join(root, 'tizen', 'icon.png'), join(out, 'icon.png'));
   for (const f of ['splash.mp4', 'splash-logo.png']) cpSync(join(root, 'src', 'media', f), join(out, f));
+  // The portrait cut of the start film is for phones only (not in the Samsung package).
+  if (target === 'android') cpSync(join(root, 'src', 'media', 'splash-portrait.mp4'), join(out, 'splash-portrait.mp4'));
   // Bundled fonts (WOFF2 + licence files), referenced by app.css as fonts/<file>.
   cpSync(join(root, 'src', 'fonts'), join(out, 'fonts'), { recursive: true });
   if (target === 'all' || target === 'tizen') {

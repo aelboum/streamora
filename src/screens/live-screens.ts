@@ -1,7 +1,8 @@
 // Registers the Stage 5 screens: Live TV, the player, the TV guide, AI info (AI-08) and the
 // system-keyboard text entry, and
 // provides the text-entry choice (Samsung IME preferred, app keyboard as fallback).
-import type { Router } from '../navigation/router.ts';
+import type { TouchControlsFactory } from './player-touch.ts';
+import type { Router, Screen } from '../navigation/router.ts';
 import type { PlaylistService } from '../services/playlist-service.ts';
 import type { EpgService } from '../services/epg-service.ts';
 import type { UserLists } from '../services/user-lists.ts';
@@ -14,8 +15,9 @@ import type { Logger } from '../utils/log.ts';
 import type { KeyboardParams } from './keyboard-overlay.ts';
 import { createLiveTvScreen } from './live-tv-screen.ts';
 import { createLivePreview } from './live-preview.ts';
-import type { LiveTvParams, PlayerParams } from './live-tv-screen.ts';
+import type { LiveTvDeps, LiveTvParams, PlayerParams } from './live-tv-screen.ts';
 import { createTvGuideScreen } from './tv-guide-screen.ts';
+import type { TvGuideDeps } from './tv-guide-screen.ts';
 import { createPlayerScreen } from './player-screen.ts';
 import { createZapHistory } from './live-controls.ts';
 import { createTextEntryOverlay } from './text-entry-overlay.ts';
@@ -31,6 +33,10 @@ import type { ReminderStore } from '../services/reminders.ts';
 import type { CategoryPrefsStore } from '../content/category-prefs.ts';
 
 export interface LiveScreenDeps {
+  /** Phone layout (multi-device Android, D10): the phone version of a screen, or null for the TV one. */
+  /** Multi-device Android: touch controls over the player in the phone layout. */
+  touchControls?: TouchControlsFactory | null;
+  phoneScreen?: (id: 'live-tv' | 'tv-guide', deps: LiveTvDeps | TvGuideDeps, params: Record<string, unknown>, nav: Router) => Screen | null;
   doc: Document;
   t: Translate;
   playlists: PlaylistService;
@@ -45,6 +51,8 @@ export interface LiveScreenDeps {
   openLiveText?: OpenLiveText;
   /** Touch screen (Android): text entry hints say "tap". */
   touch?: boolean;
+  /** Smartphone layout on now (the text entry sheet then has no "App keyboard" button). */
+  phoneLayout?: () => boolean;
   now: () => number;
   setTimer: (fn: () => void, ms: number) => unknown;
   clearTimer: (h: unknown) => void;
@@ -114,7 +122,7 @@ export function registerLiveScreens(router: Router, d: LiveScreenDeps): void {
     const lp = p as unknown as LiveTvParams;
     const engine = d.engine;
     const pv = d.preview;
-    return createLiveTvScreen({
+    const ld: LiveTvDeps = {
       doc: d.doc, t: d.t, playlists: d.playlists, epg: d.epg, lists: d.lists, now: d.now,
       setTimer: d.setTimer, clearTimer: d.clearTimer, openText: openText, openLiveText: d.openLiveText, log: d.log.child('live'), parental: d.parental,
       catPrefs: d.catPrefs, place: d.place, memoryMB: d.memoryMB, minFreeMB: d.minFreeMB,
@@ -133,14 +141,17 @@ export function registerLiveScreens(router: Router, d: LiveScreenDeps): void {
           }
         });
       } : null
-    }, lp, nav);
+    };
+    const phone = d.phoneScreen ? d.phoneScreen('live-tv', ld, p, nav) : null;
+    if (phone) { return phone; }
+    return createLiveTvScreen(ld, lp, nav);
   });
   // Stage 10: channels whose picture started, kept across player screens for previous-channel.
   const zapHistory = createZapHistory();
   router.register('player', function (p, nav) {
     return createPlayerScreen({
       doc: d.doc, t: d.t, epg: d.epg, lifecycle: d.lifecycle, setTimer: d.setTimer, clearTimer: d.clearTimer,
-      history: zapHistory, numberEntryMs: d.player.numberEntryMs, recorder: d.recorder, recLink: d.recLink,
+      history: zapHistory, numberEntryMs: d.player.numberEntryMs, recorder: d.recorder, recLink: d.recLink, touchControls: d.touchControls,
       createController: function (playlistId) {
         return createLiveController({
           engine: d.engine,
@@ -157,7 +168,7 @@ export function registerLiveScreens(router: Router, d: LiveScreenDeps): void {
     const gp = p as unknown as PlayerParams;
     const engine = d.engine;
     const pv = d.preview;
-    return createTvGuideScreen({
+    const gd: TvGuideDeps = {
       doc: d.doc, t: d.t, epg: d.epg, now: d.now, setTimer: d.setTimer, clearTimer: d.clearTimer, reminders: d.reminders || null, schedule: d.schedule || null, recorded: d.recorded || null,
       // 2026-11-30: the channel keeps playing full screen behind the (semi-transparent) guide.
       video: engine && pv ? function () {
@@ -174,7 +185,11 @@ export function registerLiveScreens(router: Router, d: LiveScreenDeps): void {
           }
         });
       } : null
-    }, gp, nav);
+    };
+    // Smartphone layout (multi-device Android, D10): the phone channel schedule, no video behind it.
+    const phone = d.phoneScreen ? d.phoneScreen('tv-guide', gd, p, nav) : null;
+    if (phone) { return phone; }
+    return createTvGuideScreen(gd, gp, nav);
   });
   router.register(PROGRAMME_SCREEN, function (p, nav) {
     return createProgrammeOverlay({ doc: d.doc, t: d.t }, p as unknown as ProgrammeParams, nav);
@@ -183,6 +198,6 @@ export function registerLiveScreens(router: Router, d: LiveScreenDeps): void {
     return createAiInfoOverlay({ doc: d.doc, t: d.t, ai: d.ai || null }, p as unknown as AiInfoParams, nav);
   });
   router.register('text-entry', function (p, nav) {
-    return createTextEntryOverlay({ doc: d.doc, t: d.t, textInput: d.textInput, setTimer: d.setTimer, touch: !!d.touch }, p as unknown as KeyboardParams, nav);
+    return createTextEntryOverlay({ doc: d.doc, t: d.t, textInput: d.textInput, setTimer: d.setTimer, touch: !!d.touch, phone: d.phoneLayout }, p as unknown as KeyboardParams, nav);
   });
 }

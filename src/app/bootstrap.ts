@@ -99,9 +99,11 @@ import { AI_PAIRING_URL, OWN_TRANSLATE } from '../ai/ai-config.ts';
 import { createOwnTranslator } from '../subtitles/own-translate.ts';
 import { createHomeScreen } from '../screens/home-screen.ts';
 import { createSearchScreen } from '../screens/search-screen.ts';
+import type { SearchDeps } from '../screens/search-screen.ts';
 import { createSettingsScreen } from '../screens/settings-screen.ts';
-import type { HomeLayout, UiLanguage } from '../screens/settings-screen.ts';
+import type { HomeLayout, SettingsDeps, UiLanguage } from '../screens/settings-screen.ts';
 import { createHomeM3uScreen } from '../screens/home-m3u-screen.ts';
+import type { HomeM3uDeps } from '../screens/home-m3u-screen.ts';
 import type { Channel } from '../models/content.ts';
 import { applyThemeClass, normalizeTheme, setActiveTheme } from '../styles/themes.ts';
 import type { ThemeId } from '../styles/themes.ts';
@@ -133,6 +135,9 @@ import { createUpdateInstaller } from '../services/update-install.ts';
 import { readState } from '../services/update-package.ts';
 import { UPDATE_PUBLIC_KEY } from './update-key.ts';
 import { createConfirmDialog } from '../screens/confirm-dialog.ts';
+// Multi-device Android: the real module in the Android bundle, device-features.none.ts elsewhere.
+import { createDeviceFeatures } from './device-features.ts';
+import type { DeviceFeatures } from './device-features.ts';
 import { createRecordedIndex } from '../services/recorded.ts';
 import { createScheduler } from '../services/schedule.ts';
 import type { Scheduler } from '../services/schedule.ts';
@@ -466,7 +471,22 @@ export interface StartTimers {
 
 export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: () => number, timers?: StartTimers, whenFree?: (fn: () => void) => void): StartedApp {
   const log = ctx.log.child('app');
-  const router = createRouter(host, ctx.log.child('router'));
+  // The screen on top, for the phone tab bar (multi-device Android): told whenever a screen is shown.
+  const topWatch: { fn: ((id: string) => void) | null } = { fn: null };
+  const watchedHost: ScreenHost = {
+    createLayer: function (id: string, overlay: boolean) {
+      const layer = host.createLayer(id, overlay);
+      if (overlay) { return layer; }
+      const screen = id.replace(/-\d+$/, ''); // the router names layers <screen>-<n>
+      return {
+        element: layer.element,
+        show: function () { layer.show(); if (topWatch.fn) { topWatch.fn(screen); } },
+        hide: function () { layer.hide(); },
+        remove: function () { layer.remove(); }
+      };
+    }
+  };
+  const router = createRouter(watchedHost, ctx.log.child('router'));
 
   router.register('diagnostics', function (_params, nav) {
     let storageRep: StorageReport | null = null; // DI-1.1: last read-only report for this screen
@@ -575,6 +595,15 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
   setActiveTheme(theme);
   applyThemeClass(doc.documentElement, theme);
   const t: Translate = function (key, params) { return table(key, params); };
+  // Multi-device Android (D2-D7): TV or phone layout, chosen once at the first launch, and the phone
+  // tab bar. Null outside the Android bundle, and on an APK that cannot turn the screen (before
+  // 0.3.11), which keeps the TV page. Created early so the stored layout applies before any screen.
+  let devices: DeviceFeatures | null = createDeviceFeatures({
+    doc: doc, t: t, lang: function () { return lang; },
+    control: ctx.platform.device, stored: ctx.config.ui.device, router: router, playlists: ctx.playlists,
+    save: function (l) { return saveUi('device', l); }, log: log
+  });
+  if (devices) { topWatch.fn = devices.watchTop; }
   /**
    * S2: subscription rows for one playlist. The stored account record; for playlists imported
    * before S2, the expiry from the last update (TV clock; no status). M3U: not available.
@@ -790,6 +819,7 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
     // AI-02: the Add M3U / Add Xtream forms show the phone pairing QR code next to the fields.
     const formPairing = ctx.ai.pairing && pairingCryptoAvailable() ? ctx.ai.pairing : null;
     registerPlaylistScreens(router, {
+      phoneScreen: function (id, deps, p, nav) { return devices ? devices.screen(id, deps, p, nav) : null; },
       doc: doc, playlists: ctx.playlists, t: t, now: now,
       setTimer: tm.setTimer, clearTimer: tm.clearTimer, openText: textOpener(preferIme), live: !!ctx.epg, vod: !!ctx.vod,
       subscription: function (pid: string) { return subscriptionFor(pid, true); },
@@ -915,8 +945,11 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
   }
   if (ctx.playlists && ctx.epg) {
     registerLiveScreens(router, {
+      phoneScreen: function (id, deps, p, nav) { return devices ? devices.screen(id, deps, p, nav) : null; },
+      touchControls: function (api) { return devices ? devices.playerControls(api) : null; },
       doc: doc, t: t, playlists: ctx.playlists, epg: ctx.epg, lists: ctx.lists, lifecycle: ctx.lifecycle, engine: ctx.engine,
-      textInput: ctx.textInput, preferIme: preferIme, openLiveText: liveText, touch: ctx.platform.name === 'android', now: now, setTimer: tm.setTimer, clearTimer: tm.clearTimer, log: ctx.log, parental: ctx.parental,
+      textInput: ctx.textInput, preferIme: preferIme, openLiveText: liveText, touch: ctx.platform.name === 'android',
+      phoneLayout: function () { return !!devices && devices.phoneLayout(); }, now: now, setTimer: tm.setTimer, clearTimer: tm.clearTimer, log: ctx.log, parental: ctx.parental,
       // Stage 14: Manage categories (not opened below the 150 MB floor).
       catPrefs: ctx.catPrefs, place: createLivePlaceStore(ctx.kv), slow: createSlowChannelStore(ctx.kv, now), memoryMB: ctx.memory.freeMB, minFreeMB: ctx.memory.workFloorMB,
       // AI-08: AI info in the TV guide and Live TV (Red key / "AI info"); off until set up.
@@ -939,6 +972,8 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
   }
   if (ctx.playlists && ctx.vod) {
     registerVodScreens(router, {
+      phoneScreen: function (id, deps, p, nav) { return devices ? devices.screen(id, deps, p, nav) : null; },
+      touchControls: function (api) { return devices ? devices.playerControls(api) : null; },
       doc: doc, t: t, playlists: ctx.playlists, vod: ctx.vod, progress: ctx.progress, trackPrefs: ctx.trackPrefs, parental: ctx.parental, myList: ctx.myList, catPrefs: ctx.catPrefs,
       memoryMB: ctx.memory.freeMB, minFreeMB: ctx.memory.workFloorMB,
       lifecycle: ctx.lifecycle, engine: ctx.engine, openText: textOpener(preferIme), openLiveText: liveText,
@@ -984,22 +1019,24 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
     // CP1: asked once per app run for each playlist (session-only logins).
     const signIn = { asked: {} as Record<string, boolean> };
     router.register('home', function (_p, nav) {
-      if (homeLayout === 'm3u') {
-        const epg = ctx.epg;
-        return createHomeM3uScreen({
-          doc: doc, t: t, playlists: pl, vod: ctx.vod, progress: ctx.progress, parental: ctx.parental, myList: ctx.myList, lists: ctx.lists,
-          nowNext: epg ? function (ch: Channel) { return epg.nowNext(ch); } : null,
-          memoryLow: function () { return ctx.memory.low(); },
-          now: now, setTimer: tm.setTimer, clearTimer: tm.clearTimer
-        }, nav);
-      }
+      const epg = ctx.epg;
+      const m3uDeps: HomeM3uDeps = {
+        doc: doc, t: t, playlists: pl, vod: ctx.vod, progress: ctx.progress, parental: ctx.parental, myList: ctx.myList, lists: ctx.lists,
+        nowNext: epg ? function (ch: Channel) { return epg.nowNext(ch); } : null,
+        memoryLow: function () { return ctx.memory.low(); },
+        now: now, setTimer: tm.setTimer, clearTimer: tm.clearTimer
+      };
+      // Phone layout (multi-device Android, D11): one phone Home whatever Home layout is chosen.
+      const phone = devices ? devices.screen('home', m3uDeps, _p, nav) : null;
+      if (phone) { return phone; }
+      if (homeLayout === 'm3u') { return createHomeM3uScreen(m3uDeps, nav); }
       return createHomeScreen({ doc: doc, t: t, playlists: pl, vod: ctx.vod, progress: ctx.progress, parental: ctx.parental, now: now, setTimer: tm.setTimer, clearTimer: tm.clearTimer, signIn: signIn }, nav);
     });
   }
   if (ctx.playlists) {
     const pl2 = ctx.playlists;
     router.register('search', function (sp, nav) {
-      return createSearchScreen({
+      const sd: SearchDeps = {
         doc: doc, t: t, playlists: pl2, vod: ctx.vod, kv: ctx.kv, openText: textOpener(preferIme),
         // Stage 10: below the live-cache floor the stored lists load one after another.
         memoryMB: ctx.memory.freeMB,
@@ -1010,7 +1047,11 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
         http: ctx.http,
         // AI-09-D: "Ask AI" (only the typed request is sent; off until AI is set up and consented).
         ai: ctx.ai, lang: uiLanguage(t), now: now
-      }, nav, sp && typeof sp.query === 'string' ? sp.query : '');
+      };
+      // Smartphone layout (multi-device Android, D10): the phone search with a real text field.
+      const phone = devices ? devices.screen('search', sd, sp, nav) : null;
+      if (phone) { return phone; }
+      return createSearchScreen(sd, nav, sp && typeof sp.query === 'string' ? sp.query : '');
     });
     // S1: About screen (read-only): the Settings About rows plus the font licences.
     router.register('about', function (_p, nav) {
@@ -1023,7 +1064,12 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
     });
     // AI-02: Settings → AI Intelligence.
     router.register('ai-settings', function (_p, nav) {
-      return createAiSettingsScreen({ doc: doc, t: t, ai: ctx.ai, openText: textOpener(preferIme) }, nav);
+      return createAiSettingsScreen({
+        doc: doc, t: t, ai: ctx.ai, openText: textOpener(preferIme),
+        // Smartphone layout: the key is typed on the phone itself (no QR pairing row).
+        phonePairing: function () { return !devices || !devices.phoneLayout(); },
+        touch: function () { return !!devices && devices.phoneLayout(); }
+      }, nav);
     });
     // AI-02: details with the phone (QR, end-to-end encrypted): an AI provider API key, or an Xtream
     // login / M3U link for the playlist form (params { kind: 'xtream' | 'm3u', fill }). Only with a
@@ -1091,10 +1137,11 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
     }
     router.register('settings', function (sp, nav) {
       const ea = epgActivation;
-      return createSettingsScreen({
+      const sd: SettingsDeps = {
         appearance: {
           theme: function () { return theme; }, setTheme: setTheme,
-          layout: function () { return homeLayout; }, setLayout: setHomeLayout
+          layout: function () { return homeLayout; }, setLayout: setHomeLayout,
+          device: devices ? devices.settings() : null
         },
         resumeLast: resume ? { get: function () { return resume.enabled(); }, set: function (on: boolean) { resume.setEnabled(on); } } : undefined,
         freeGuides: ctx.epg ? { get: function () { return freeGuidesOn(ctx.kv); }, set: function (on: boolean) { ctx.kv.set(KV_FREE_GUIDES, on); } } : undefined,
@@ -1104,16 +1151,25 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
         about: aboutLines,
         update: updateRows,
         subscription: function (pid: string) { return subscriptionFor(pid, false); }
-      }, nav, sp && typeof sp.row === 'string' ? sp.row : undefined);
+      };
+      const phone = devices ? devices.screen('settings', sd, sp, nav) : null;
+      if (phone) { return phone; }
+      return createSettingsScreen(sd, nav, sp && typeof sp.row === 'string' ? sp.row : undefined);
     });
   }
   if (ctx.parental) {
     const par = ctx.parental;
     router.register('pin-dialog', function (p, nav) {
-      return createPinDialog({ doc: doc, t: t, parental: par, openText: textOpener(preferIme) }, p as unknown as PinDialogParams, nav);
+      return createPinDialog({
+        doc: doc, t: t, parental: par, openText: textOpener(preferIme),
+        // Smartphone layout: real taps on the pad (no steered focus).
+        touch: function () { return !!devices && devices.phoneLayout(); }
+      }, p as unknown as PinDialogParams, nav);
     });
   }
-  const rootScreen = ctx.playlists ? 'home' : 'diagnostics';
+  const rootScreen = devices && devices.firstScreen ? devices.firstScreen : ctx.playlists ? 'home' : 'diagnostics';
+  /** Waits for the device choice when it is still to be made (last channel, recordings, prompts). */
+  function afterDevice(fn: () => void): void { if (devices) { devices.afterChoice(fn); } else { fn(); } }
   // S3: "Play last channel on app startup" (off by default; one attempt per app session).
   router.register('resume-toast', function (p, nav) {
     return createResumeToast(doc, p as unknown as ResumeToastParams, nav);
@@ -1142,12 +1198,13 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
     log.error('root screen could not be opened');
   }
   if (resume) {
-    // The start film holds the only decoder: the last channel waits for it.
-    if (whenFree) { whenFree(resume.run); } else { resume.run(); }
+    // The start film holds the only decoder: the last channel waits for it (and for the device choice).
+    const rr = resume.run;
+    if (whenFree) { whenFree(function () { afterDevice(rr); }); } else { afterDevice(rr); }
   }
   if (schedule) {
     const sc: Scheduler = schedule;
-    if (whenFree) { whenFree(sc.run); } else { sc.run(); }
+    if (whenFree) { whenFree(function () { afterDevice(sc.run); }); } else { afterDevice(sc.run); }
   }
   let updateTimer: unknown = null;
   let offUpdate: (() => void) | null = null;
@@ -1172,7 +1229,7 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
       if (updateTimer !== null) { tm.clearTimer(updateTimer); }
       updateTimer = tm.setTimer(look, 10000);
     };
-    if (whenFree) { whenFree(soon); } else { soon(); }
+    if (whenFree) { whenFree(function () { afterDevice(soon); }); } else { afterDevice(soon); }
     offUpdate = ctx.platform.onVisibilityChange(function (visible: boolean) { if (visible) { soon(); } });
   }
   // A moment after the start (and again when the app comes back): playlists sent by MAC address.
@@ -1183,7 +1240,7 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
       if (deviceTimer !== null) { tm.clearTimer(deviceTimer); }
       deviceTimer = tm.setTimer(function () { deviceTimer = null; deviceLook().then(undefined, function () { /* next time */ }); }, 4000);
     };
-    if (whenFree) { whenFree(ask); } else { ask(); }
+    if (whenFree) { whenFree(function () { afterDevice(ask); }); } else { afterDevice(ask); }
     offVisible = ctx.platform.onVisibilityChange(function (visible: boolean) { if (visible) { ask(); } });
   }
   // Reminders: when one is due and no dialog is open, "Starting now: <title> on <channel>" with
@@ -1231,6 +1288,8 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
       if (deviceTimer !== null) { tm.clearTimer(deviceTimer); }
       if (offVisible) { offVisible(); }
       if (schedule) { schedule.dispose(); }
+      if (devices) { devices.dispose(); devices = null; }
+      topWatch.fn = null;
       if (files && files.setWriteGate) { files.setWriteGate(null); }
       detachKeys();
       ctx.lifecycle.dispose();

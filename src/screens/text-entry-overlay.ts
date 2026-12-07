@@ -30,6 +30,8 @@ export interface TextEntryDeps {
   setTimer: (fn: () => void, ms: number) => unknown;
   /** Touch screen (Android): the hints say "tap" instead of the remote's OK and TV keyboard. */
   touch?: boolean;
+  /** Smartphone layout: no "App keyboard" button (the phone's own keyboard is the only sensible one). */
+  phone?: () => boolean;
 }
 
 interface InputLike extends HTMLElement {
@@ -51,6 +53,7 @@ export function createTextEntryOverlay(d: TextEntryDeps, p: KeyboardParams, nav:
   let reveal = false;
   const actions: Array<'done' | 'show' | 'appKeyboard' | 'cancel'> = secret
     ? ['done', 'show', 'appKeyboard', 'cancel'] : ['done', 'appKeyboard', 'cancel'];
+  if (d.phone && d.phone()) { actions.splice(actions.indexOf('appKeyboard'), 1); }
   const labels: string[] = [];
   for (let i = 0; i < actions.length; i++) {
     labels.push(actions[i] === 'done' ? t('kb.done') : actions[i] === 'show' ? t('kb.show')

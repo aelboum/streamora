@@ -2,6 +2,9 @@
 // codes through the real key router and screen router, against the real PlaylistService,
 // VodService and EpgService (memory stores, fake HTTP server with synthetic Xtream responses),
 // the fake playback engine and a fake DOM. Includes a Live TV ↔ VOD regression on the shared engine.
+import { createPhoneVodScreen, gridFor } from '../../src/screens/phone/phone-vod-screen.ts';
+import { createPhoneDetailsScreen } from '../../src/screens/phone/phone-details-screen.ts';
+import { createPhonePlayerControls } from '../../src/screens/phone/phone-player-controls.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRouter } from '../../src/navigation/router.ts';
@@ -104,10 +107,12 @@ async function setup(opts = {}) {
   const myList = opts.myList ? createMyList(kv, now) : null;
   // Stage 14: Manage categories only where a test asks for it (it adds a category row too).
   const catPrefs = opts.catPrefs ? createCategoryPrefsStore(kv) : null;
-  registerVodScreens(router, { doc, t, playlists, vod, progress, trackPrefs, parental, myList, catPrefs, memoryMB: opts.memoryMB, minFreeMB: opts.memoryMB ? 150 : 0, lifecycle, engine: fe.engine, openText, openLiveText, now, ...timers, log, prepareTimeoutMs: 15000 });
+  registerVodScreens(router, { doc, t, playlists, vod, progress, trackPrefs, parental, myList, catPrefs, memoryMB: opts.memoryMB, minFreeMB: opts.memoryMB ? 150 : 0, lifecycle, engine: fe.engine, openText, openLiveText, now, ...timers, log, prepareTimeoutMs: 15000,
+    touchControls: opts.touch ? (api) => createPhonePlayerControls(doc, t, api) : undefined,
+    phoneScreen: opts.phone ? (id, deps, pp, nav) => (id === 'vod-details' ? createPhoneDetailsScreen(deps, pp, nav) : createPhoneVodScreen(deps, pp, nav)) : undefined });
   router.register('diagnostics', () => ({ mount() {}, onShow() {}, onHide() {}, onKey: () => false, onBack: () => false, destroy() {} }));
   router.register('home', (_p, nav) => createHomeScreen({ doc, t, playlists, vod, progress, parental, now, ...timers }, nav));
-  router.register('pin-dialog', (pp, nav) => createPinDialog({ doc, t, parental, openText }, pp, nav));
+  router.register('pin-dialog', (pp, nav) => createPinDialog({ doc, t, parental, openText, touch: opts.pinTouch ? () => true : undefined }, pp, nav));
   router.register('search', (_p, nav) => createSearchScreen({ doc, t, playlists, vod, kv, openText }, nav));
   const langCalls = [];
   router.register('settings', (_p, nav) => createSettingsScreen({
@@ -1819,4 +1824,157 @@ test('Lupin A: an episode resumed from Continue watching on Home knows its serie
   env.press('right'); // Cancel
   env.press('ok');
   env.press('back');
+});
+
+// Multi-device Android P2: the phone Movies / Series grid (taps and finger scrolling; same groups).
+test('phone Movies: grid fits the width, windowed cards read page by page, chips, search and tap to open', async () => {
+  assert.equal(gridFor(393).cols, 3, 'portrait phone: 3 columns');
+  assert.ok(gridFor(852).cols >= 6, 'landscape: more columns');
+  assert.ok(gridFor(320).cardW >= 90, 'small phone: cards stay readable');
+  const env = await setup({ phone: true, myList: true });
+  env.router.push('vod-browse', { playlistId: env.pl.id, section: 'movie' });
+  const shown = () => env.layer().findAll('ss-pvod-card').filter((c) => c.style.display !== 'none');
+  const titles = () => shown().map((c) => c.findAll('ss-pvod-card__title')[0].textContent);
+  await until(() => titles().length > 0 && titles().every((x) => x !== ''), 20000, 'phone titles');
+  assert.equal(env.layer().findAll('ss-vod__row').length, 0, 'not the TV grid');
+  const total = env.vod.state(env.pl.id, 'movie').items;
+  assert.ok(shown().length <= 3 * 10, 'only a window of cards in the page: ' + shown().length + ' of ' + total);
+  const chips = env.layer().findAll('ss-plive__chip').map((c) => c.childNodes[0].textContent);
+  assert.equal(chips[0], 'All movies');
+  assert.equal(chips[1], 'My List');
+  assert.ok(chips.length > 2, 'categories follow');
+  env.layer().findAll('ss-plive__chip')[2].dispatch('click');
+  await until(() => titles().length > 0 && titles().every((x) => x !== ''), 5000, 'category titles');
+  const first = titles()[0];
+  const search = env.layer().findAll('ss-plive__search')[0];
+  search.value = first; search.dispatch('input');
+  await until(() => titles().indexOf(first) >= 0, 5000, 'search result');
+  shown().filter((c) => c.findAll('ss-pvod-card__title')[0].textContent === first)[0].dispatch('click');
+  await until(() => env.router.stack().slice(-1)[0] === 'vod-details', 5000, 'details');
+});
+
+// Multi-device Android P2: the phone details page (taps; the player gets the same as on the TV).
+test('phone Details: movie Play and My List, series seasons and episodes, episode plays with its series', async () => {
+  const env = await setup({ phone: true, myList: true });
+  const pushed = [];
+  env.router.setPushGuard((id, params) => { pushed.push({ id, params }); return true; });
+  const shown = () => env.layer().findAll('ss-pvod-card').filter((c) => c.style.display !== 'none');
+  const ready = () => shown().length > 0 && shown().every((c) => c.findAll('ss-pvod-card__title')[0].textContent !== '');
+  const btns = () => env.layer().findAll('ss-pdet__actions')[0].findAll('ss-pbtn');
+  const labels = () => btns().map((b) => b.textContent);
+
+  env.router.push('vod-browse', { playlistId: env.pl.id, section: 'movie' });
+  await until(ready, 20000, 'movie titles');
+  shown()[0].dispatch('click');
+  await until(() => top(env) === 'vod-details' && env.layer().findAll('ss-pdet').length === 1, 5000, 'phone details');
+  assert.equal(env.layer().findAll('ss-details').length, 0, 'not the TV details');
+  assert.deepEqual(labels(), ['Play', 'Add to My List']);
+  btns()[1].dispatch('click');
+  assert.deepEqual(labels(), ['Play', 'Remove from My List']);
+  assert.equal(env.myList.list(env.pl.id, 'movie').length, 1, 'stored in My List');
+  btns()[0].dispatch('click');
+  await until(() => top(env) === 'vod-player', 5000, 'movie player');
+  const mp = pushed.filter((x) => x.id === 'vod-player').pop().params;
+  assert.equal(mp.progress.section, 'movie');
+  assert.equal(mp.startMs, 0);
+  env.router.resetTo('playlists');
+
+  env.router.push('vod-browse', { playlistId: env.pl.id, section: 'series' });
+  await until(ready, 20000, 'series titles');
+  const first = shown().filter((c) => c.findAll('ss-pvod-card__title')[0].textContent === 'City Lights')[0];
+  first.dispatch('click');
+  await until(() => env.layer().findAll('ss-pdet-ep').length > 0, 5000, 'episodes');
+  const seasons = () => env.layer().findAll('ss-pdet__seasons')[0].findAll('ss-plive__chip');
+  const epNames = () => env.layer().findAll('ss-pdet-ep__name').map((x) => x.textContent);
+  assert.equal(seasons().length, 2);
+  assert.deepEqual(epNames(), ['1. Pilot 🎬', '2. Second']);
+  seasons()[1].dispatch('click');
+  assert.deepEqual(epNames(), ['1. S2 E1 – Début']);
+  seasons()[0].dispatch('click');
+  env.layer().findAll('ss-pdet-ep')[1].dispatch('click');
+  await until(() => top(env) === 'vod-player', 5000, 'episode player');
+  const ep = pushed.filter((x) => x.id === 'vod-player').pop().params;
+  assert.equal(ep.progress.section, 'series');
+  assert.ok(ep.series && ep.series.seasons.length === 2, 'the player gets the series for the next episode');
+  env.router.resetTo('playlists'); // closes the player (its timers)
+});
+
+// Multi-device Android P2: touch controls over the movie player (phone layout only).
+test('phone player controls: pause, ±10 s, drag-free seek, subtitle sheet, tap beside it closes it, ← leaves; TV bar without them', async () => {
+  const ev = (x) => ({ stopPropagation() {}, preventDefault() {}, clientX: x || 0 });
+  const tv = await setup();
+  await startMovie(tv);
+  assert.equal(tv.layer().findAll('ss-ptouch').length, 0, 'TV layout: no touch layer');
+  assert.ok(!/ss-player--touch/.test(tv.layer().findAll('ss-player')[0].className), 'TV layout: the TV bar stays');
+  tv.router.resetTo('playlists');
+
+  const env = await setup({ touch: true });
+  await startMovie(env);
+  const L = env.layer();
+  const btn = (c) => L.findAll(c)[0];
+  assert.equal(L.findAll('ss-ptouch').length, 1, 'touch layer over the picture');
+  assert.match(L.findAll('ss-player')[0].className, /ss-player--touch/);
+  assert.match(btn('ss-ptouch__title').textContent, /\S/, 'title shown');
+  await until(() => L.findAll('ss-ptouch__time')[1].textContent.startsWith('−'), 3000, 'remaining time');
+  const ops = () => env.fe.calls.map((c) => c.op);
+  btn('ss-ptouch__main').dispatch('click', ev());
+  assert.ok(ops().includes('pause'), 'play/pause pauses');
+  btn('ss-ptouch__main').dispatch('click', ev());
+  assert.ok(ops().includes('resume'), 'and resumes');
+  const seeks = () => env.fe.calls.filter((c) => c.op === 'seek').length;
+  const before = seeks();
+  btn('ss-ptouch__fwd10').dispatch('click', ev());
+  await until(() => seeks() > before, 3000, '+10 s seek');
+  assert.equal(L.findAll('ss-tracks').length && !/is-hidden/.test(L.findAll('ss-tracks')[0].className) ? 'open' : 'closed', 'closed');
+  btn('ss-ptouch__tracks').dispatch('click', ev());
+  assert.match(btn('ss-ptouch__ui').className, /is-hidden/, 'controls step aside for the sheet');
+  // P3: on the phone the sheet is a bottom sheet with real taps; a tap on a row does what OK does.
+  const sheetEl = L.findAll('ss-tracks')[0];
+  assert.match(sheetEl.className, /ss-tracks--touch/);
+  assert.equal(sheetEl.attributes['data-touch'], 'native');
+  const trows = () => sheetEl.findAll('ss-tracks__row').filter((r) => !/is-note/.test(r.className));
+  const names = () => trows().map((r) => r.findAll('ss-tracks__name')[0].textContent);
+  assert.deepEqual(names(), ['Subtitle look ▸']);
+  trows()[0].dispatch('click', ev()); // opens the part, as OK does
+  assert.deepEqual(names().slice(0, 2), ['Subtitle look ▾', 'Size: Normal']);
+  trows()[1].dispatch('click', ev()); // the next size, as OK does
+  assert.match(trows()[1].className, /is-focused/, 'the tapped row is focused');
+  assert.notEqual(names()[1], 'Size: Normal', 'the tap changed the size: ' + names()[1]);
+  btn('ss-ptouch').dispatch('click', ev(10)); // a tap beside the sheet
+  btn('ss-ptouch').dispatch('click', ev(10));
+  assert.equal(top(env), 'vod-player', 'the tap closed the sheet, not the player');
+  btn('ss-ptouch__back').dispatch('click', ev());
+  assert.notEqual(top(env), 'vod-player', '← leaves the player');
+});
+
+// Multi-device Android P3: the PIN pad on the phone takes real taps (no steered focus).
+test('phone PIN pad: taps on the keys type, ⌫ deletes, ✓ submits; buttons take taps; TV pad unchanged', async () => {
+  const env = await setup({ pinTouch: true });
+  let done = 0;
+  env.router.openOverlay('pin-dialog', { mode: 'set', onDone: () => { done++; } });
+  const box = () => env.layer().findAll('ss-pin')[0];
+  assert.match(box().className, /ss-pin--touch/);
+  assert.equal(box().attributes['data-touch'], 'native');
+  const tap = (k) => env.layer().findAll('ss-pin__key').filter((x) => x.attributes['data-key'] === k)[0].dispatch('click');
+  const filled = () => env.layer().findAll('ss-pin__cell').filter((c) => /is-filled/.test(c.className)).length;
+  for (const c of '1234567') { tap(c); }
+  assert.equal(filled(), 7);
+  tap('del');
+  assert.equal(filled(), 6, '⌫ deletes one digit');
+  tap('ok');
+  assert.match(box().textContent, /Enter the PIN again/);
+  for (const c of '123456') { tap(c); }
+  tap('ok');
+  await until(() => env.layer().findAll('ss-pin__code').length && !/is-hidden/.test(env.layer().findAll('ss-pin__code')[0].className), 20000, 'recovery code');
+  const buttons = box().findAll('ss-button');
+  assert.ok(buttons.length >= 1);
+  buttons[0].dispatch('click'); // "I wrote it down"
+  assert.equal(env.router.overlay(), null);
+  assert.equal(done, 1);
+  assert.equal(JSON.stringify(env.log.entries()).includes('123456'), false, 'PIN never logged');
+  // Without touch (TV, Samsung): no tap class, the pad works with the remote as before.
+  const tv = await setup();
+  tv.router.openOverlay('pin-dialog', { mode: 'set' });
+  assert.doesNotMatch(tv.layer().findAll('ss-pin')[0].className, /ss-pin--touch/);
+  tv.router.closeOverlay();
 });

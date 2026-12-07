@@ -1,6 +1,7 @@
 // Registers the Stage 6 screens: movie/series browse, details and the VOD player.
 // The player uses the shared playback engine (the same AVPlay instance as Live TV).
-import type { Router } from '../navigation/router.ts';
+import type { TouchControlsFactory } from './player-touch.ts';
+import type { Router, Screen } from '../navigation/router.ts';
 import type { PlaylistService } from '../services/playlist-service.ts';
 import type { VodService } from '../services/vod-service.ts';
 import type { Lifecycle } from '../app/lifecycle.ts';
@@ -10,9 +11,9 @@ import type { Translate } from '../i18n/strings.ts';
 import type { Logger } from '../utils/log.ts';
 import type { OpenText } from './live-screens.ts';
 import { createVodBrowseScreen } from './vod-browse-screen.ts';
-import type { VodBrowseParams, VodDetailsParams } from './vod-browse-screen.ts';
+import type { VodBrowseDeps, VodBrowseParams, VodDetailsParams } from './vod-browse-screen.ts';
 import { createVodDetailsScreen } from './vod-details-screen.ts';
-import type { VodPlayerParams } from './vod-details-screen.ts';
+import type { VodDetailsDeps, VodPlayerParams } from './vod-details-screen.ts';
 import { createVodPlayerScreen } from './vod-player-screen.ts';
 import type { ProgressStore } from '../services/progress.ts';
 import type { TrackPrefStore } from '../services/track-prefs.ts';
@@ -26,6 +27,10 @@ import type { ChoiceStore } from '../subtitles/memory.ts';
 import type { Fingerprint } from '../subtitles/moviehash.ts';
 
 export interface VodScreenDeps {
+  /** Phone layout (multi-device Android, D10): the phone version of a screen, or null for the TV one. */
+  /** Multi-device Android: touch controls over the player in the phone layout. */
+  touchControls?: TouchControlsFactory | null;
+  phoneScreen?: (id: 'vod-browse' | 'vod-details', deps: VodBrowseDeps | VodDetailsDeps, params: Record<string, unknown>, nav: Router) => Screen | null;
   doc: Document;
   t: Translate;
   playlists: PlaylistService;
@@ -70,16 +75,23 @@ import type { OpenLiveText } from './live-keyboard-overlay.ts';
 
 export function registerVodScreens(router: Router, d: VodScreenDeps): void {
   router.register('vod-browse', function (p, nav) {
-    return createVodBrowseScreen({
+    const bd: VodBrowseDeps = {
       doc: d.doc, t: d.t, playlists: d.playlists, vod: d.vod, now: d.now, setTimer: d.setTimer, clearTimer: d.clearTimer,
       openText: d.openText, openLiveText: d.openLiveText, log: d.log.child('vod'), parental: d.parental, myList: d.myList, memoryMB: d.memoryMB, minFreeMB: d.minFreeMB, catPrefs: d.catPrefs
-    }, p as unknown as VodBrowseParams, nav);
+    };
+    const phone = d.phoneScreen ? d.phoneScreen('vod-browse', bd, p, nav) : null;
+    if (phone) { return phone; }
+    return createVodBrowseScreen(bd, p as unknown as VodBrowseParams, nav);
   });
   router.register('vod-details', function (p, nav) {
-    return createVodDetailsScreen({ doc: d.doc, t: d.t, vod: d.vod, progress: d.progress, parental: d.parental, myList: d.myList }, p as unknown as VodDetailsParams, nav);
+    const dd: VodDetailsDeps = { doc: d.doc, t: d.t, vod: d.vod, progress: d.progress, parental: d.parental, myList: d.myList };
+    const phone = d.phoneScreen ? d.phoneScreen('vod-details', dd, p, nav) : null;
+    if (phone) { return phone; }
+    return createVodDetailsScreen(dd, p as unknown as VodDetailsParams, nav);
   });
   router.register('vod-player', function (p, nav) {
     return createVodPlayerScreen({
+      touchControls: d.touchControls,
       doc: d.doc, t: d.t, lifecycle: d.lifecycle, setTimer: d.setTimer, clearTimer: d.clearTimer, now: d.now, progress: d.progress, trackPrefs: d.trackPrefs, subtitleProviders: d.subtitleProviders,
       subtitleLog: function (s) { d.log.child('subs').info('subs: search', s); },
       subtitleChoices: d.subtitleChoices,

@@ -1,0 +1,125 @@
+/* Multi-device Android (Android bundle only, scripts/build.mjs ANDROID_CSS).
+   1. The first-launch device choice: drawn in the TV page (1920x1080), before any layout is chosen.
+   2. The phone layout: everything under html.ss-device-phone, where the page is as wide as the
+      screen (width=device-width) instead of the scaled 1920x1080 TV page. */
+
+/* 1. Device choice ----------------------------------------------------------------------------- */
+.ss-devsel {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1920px;
+  height: 1080px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(120% 90% at 85% 0%, #2A2A5C 0%, rgba(42, 42, 92, 0) 55%), {{color.bg}};
+}
+.ss-devsel__title {
+  font-family: {{font.display}};
+  font-size: 64px;
+  font-weight: 600;
+  color: {{color.text}};
+  margin-bottom: 56px;
+}
+.ss-devsel__cards { display: flex; flex-direction: row; }
+.ss-devsel-card {
+  position: relative;
+  width: 560px;
+  min-height: 380px;
+  margin: 0 24px;
+  padding: 40px 44px;
+  box-sizing: border-box;
+  border-radius: 24px;
+  border: 2px solid {{color.border}};
+  background: {{color.glass}};
+  color: {{color.text}};
+  -webkit-transition: -webkit-transform 150ms {{ease}};
+  transition: transform 150ms {{ease}};
+}
+.ss-devsel-card.is-chosen { border-color: {{color.focus}}; background: {{color.tint}}; }
+.ss-devsel-card.is-focused { box-shadow: {{ring}}; -webkit-transform: scale(1.03); transform: scale(1.03); }
+.ss-devsel-card__head { display: flex; flex-direction: row; align-items: center; margin-bottom: 28px; }
+.ss-devsel-card__icon { font-size: 64px; color: {{color.focus}}; margin-right: 20px; }
+.ss-devsel-card__name { font-size: 44px; font-weight: 600; -webkit-flex: 1; flex: 1; }
+.ss-devsel-card__mark { font-size: 40px; color: {{color.focus}}; }
+.ss-devsel-card__lines { margin: 0; padding: 0 0 0 30px; font-size: 28px; line-height: 44px; color: {{color.textBody}}; }
+.ss-devsel-card__rec {
+  position: absolute;
+  left: 44px;
+  bottom: 32px;
+  padding: 6px 16px;
+  border-radius: 10px;
+  background: {{color.accent}};
+  color: #FFFFFF;
+  font-size: 22px;
+  font-weight: 600;
+}
+.ss-devsel__actions { margin-top: 56px; }
+.ss-devsel-confirm { min-width: 420px; }
+.ss-devsel__note { margin-top: 28px; font-size: 24px; color: {{color.textMuted}}; }
+
+/* 2. Phone layout ------------------------------------------------------------------------------ */
+/* The page follows the screen: portrait and landscape, any size. */
+html.ss-device-phone,
+html.ss-device-phone body { width: 100%; height: 100%; overflow: hidden; }
+html.ss-device-phone #ss-root { width: 100%; height: 100%; }
+html.ss-device-phone .ss-layer { width: 100%; height: 100%; overflow: hidden; }
+html.ss-device-phone #ss-splash,
+html.ss-device-phone #ss-splash video { width: 100%; height: 100%; }
+html.ss-device-phone #ss-splash img { left: 50%; top: 50%; width: 240px; height: 250px; margin: -125px 0 0 -120px; }
+/* The film is picked for the screen's shape (main.ts: portrait cut upright, 16:9 turned) and fills
+   the screen, cropping only a little of its empty edges; the layer behind it takes the film's own
+   dark edge colour. */
+html.ss-device-phone #ss-splash { background: #06050b; }
+html.ss-device-phone #ss-splash video { -o-object-fit: cover; object-fit: cover; }
+
+/* Bottom tab bar (components/phone-tabs.ts): only in the phone layout, only over the main screens. */
+.ss-tabs { display: none; }
+html.ss-device-phone .ss-tabs.is-shown {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 64px;
+  z-index: 50;
+  display: flex;
+  flex-direction: row;
+  background: {{color.bg1}};
+  border-top: 1px solid {{color.border}};
+}
+html.ss-device-phone .ss-tabs__item {
+  -webkit-flex: 1;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: {{color.textMuted}};
+  -webkit-tap-highlight-color: rgba(0, 0, 0, 0);
+}
+html.ss-device-phone .ss-tabs__item.is-active { color: {{color.focus}}; }
+html.ss-device-phone .ss-tabs__item.is-disabled { opacity: 0.35; }
+html.ss-device-phone .ss-tabs__icon { font-size: 26px; line-height: 28px; }
+html.ss-device-phone .ss-tabs__label { margin-top: 2px; font-size: 11px; line-height: 14px; white-space: nowrap; }
+/* While the bar shows, the screens keep their last 64 px free (phone-tabs.ts sets ss-tabs-on). */
+html.ss-device-phone.ss-tabs-on .ss-layer { height: auto; bottom: 64px; }
+
+/* The device choice on a phone (before the first choice the page follows the device: device-features.ts):
+   the same screen in the screen-wide page, the cards stacked, sized for a finger. */
+html.ss-device-phone .ss-devsel { width: 100%; height: 100%; box-sizing: border-box; padding: 24px 16px; overflow-y: auto; justify-content: flex-start; }
+html.ss-device-phone .ss-devsel__title { font-size: 28px; margin: 16px 0 24px 0; text-align: center; }
+html.ss-device-phone .ss-devsel__cards { flex-direction: column; width: 100%; max-width: 480px; }
+html.ss-device-phone .ss-devsel-card { width: 100%; min-height: 0; margin: 0 0 16px 0; padding: 18px 18px 52px 18px; border-radius: 16px; }
+html.ss-device-phone .ss-devsel-card.is-focused { -webkit-transform: none; transform: none; box-shadow: none; }
+html.ss-device-phone .ss-devsel-card__head { margin-bottom: 12px; }
+html.ss-device-phone .ss-devsel-card__icon { font-size: 34px; margin-right: 12px; }
+html.ss-device-phone .ss-devsel-card__name { font-size: 22px; }
+html.ss-device-phone .ss-devsel-card__mark { font-size: 22px; }
+html.ss-device-phone .ss-devsel-card__lines { padding-left: 20px; font-size: 15px; line-height: 24px; }
+html.ss-device-phone .ss-devsel-card__rec { left: 18px; bottom: 16px; padding: 4px 10px; border-radius: 8px; font-size: 13px; }
+html.ss-device-phone .ss-devsel__actions { margin-top: 8px; width: 100%; max-width: 480px; }
+html.ss-device-phone .ss-devsel-confirm { width: 100%; min-width: 0; height: 52px; margin: 0; padding: 0 16px; border-radius: 14px; font-size: 17px; line-height: 50px; }
+html.ss-device-phone .ss-devsel-confirm.is-focused { -webkit-transform: none; transform: none; }
+html.ss-device-phone .ss-devsel__note { margin-top: 16px; font-size: 13px; text-align: center; }

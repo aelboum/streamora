@@ -38,7 +38,9 @@ import { isLocked, withParental } from './parental-gate.ts';
 import type { MyList } from '../services/my-list.ts';
 import { SORT_MAX, nextSortMode, sortPositions } from '../content/vod-sort.ts';
 import type { SortMode } from '../content/vod-sort.ts';
-import { arrange, emptyPrefs } from '../content/category-prefs.ts';
+import { emptyPrefs } from '../content/category-prefs.ts';
+import { vodCategories } from './vod-data.ts';
+import type { VodCatItem } from './vod-data.ts';
 import type { CategoryPrefs, CategoryPrefsStore } from '../content/category-prefs.ts';
 import { createCategoryManager } from './category-manager.ts';
 import type { ManagerResult } from './category-manager.ts';
@@ -82,8 +84,7 @@ export interface VodDetailsParams {
   episodeId?: string;
 }
 
-type CatKind = 'search' | 'find' | 'update' | 'all' | 'mylist' | 'manage' | 'sort' | 'cat';
-interface CatItem { kind: CatKind; id: string; name: string; count: number; adult?: boolean }
+type CatItem = VodCatItem;
 interface CatRow { root: HTMLElement; icon: HTMLElement; name: HTMLElement; count: HTMLElement }
 interface Card { root: HTMLElement; img: HTMLElement; ph: HTMLElement; title: HTMLElement; src: string }
 interface GridRow { cards: Card[] }
@@ -323,28 +324,7 @@ export function createVodBrowseScreen(d: VodBrowseDeps, p: VodBrowseParams, nav:
   }
 
   function catItems(): CatItem[] {
-    if (!view) {
-      return [];
-    }
-    const out: CatItem[] = [
-      { kind: 'search', id: '', name: t('vod.search'), count: results.length },
-      { kind: 'find', id: '', name: t('vod.find'), count: 0 },
-      { kind: 'update', id: '', name: t('vod.update'), count: 0 },
-      { kind: 'all', id: '', name: movies ? t('vod.allMovies') : t('vod.allSeries'), count: view.total }
-    ];
-    // Stage 11: My List after All (the sort order is a button above the grid, see sortBtn).
-    if (d.myList) { out.push({ kind: 'mylist', id: '', name: t('vod.myList'), count: d.myList.list(pid, p.section).length }); }
-    if (d.catPrefs) { out.push({ kind: 'manage', id: '', name: t('cat.manage'), count: 0 }); }
-    const cs = view.categories;
-    // Stage 14: the user's order without the hidden categories (index list; titles untouched).
-    const order = arrange(cs, prefs);
-    for (let j = 0; j < order.length; j++) {
-      const i = order[j];
-      if (cs[i].count > 0) {
-        out.push({ kind: 'cat', id: cs[i].id, name: cs[i].name || t('vod.uncategorised'), count: cs[i].count, adult: cs[i].adult });
-      }
-    }
-    return out;
+    return view ? vodCategories({ view: view, t: t, movies: movies, searchCount: results.length, myListCount: d.myList ? d.myList.list(pid, p.section).length : null, manage: !!d.catPrefs, prefs: prefs }) : [];
   }
 
   /**

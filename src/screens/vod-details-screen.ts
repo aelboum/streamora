@@ -22,7 +22,8 @@ import type { Translate } from '../i18n/strings.ts';
 import type { VodDetailsParams } from './vod-browse-screen.ts';
 import type { ProgressEntry, ProgressStore } from '../services/progress.ts';
 import { progressKey } from '../services/progress.ts';
-import type { ConfirmParams } from './confirm-dialog.ts';
+import { episodeName, episodePlayParams, episodeTime, fromStartQuestion, moviePlayParams, savedProgress } from './vod-details-data.ts';
+import type { DetailsContext } from './vod-details-data.ts';
 import { formatTime } from './vod-player-screen.ts';
 import type { Parental } from '../services/parental.ts';
 import { withParental } from './parental-gate.ts';
@@ -109,6 +110,7 @@ export function createVodDetailsScreen(d: VodDetailsDeps, p: VodDetailsParams, n
   let actions = createButtonList(d.doc, [t('vod.play')], true);
   const actionsBox = h(d.doc, 'div', { className: 'ss-details__actions' }, [actions.element]);
   const movieKey = progressKey('movie', item.id);
+  const ctx: DetailsContext = { t: t, vod: d.vod, progress: d.progress, playlistId: p.playlistId, section: p.section, item: item };
 
   // Stage 11: My List state of this title and its button label.
   function inMyList(): boolean { return !!d.myList && d.myList.has(p.playlistId, p.section, item.id); }
@@ -122,7 +124,7 @@ export function createVodDetailsScreen(d: VodDetailsDeps, p: VodDetailsParams, n
   }
 
   function saved(key: string): ProgressEntry | null {
-    return d.progress ? d.progress.get(p.playlistId, key) : null;
+    return savedProgress(ctx, key);
   }
 
   // Movie actions: [Play] or, with saved progress, [Resume · 1:12:40] [Play from start].
@@ -168,12 +170,8 @@ export function createVodDetailsScreen(d: VodDetailsDeps, p: VodDetailsParams, n
     },
     bind: function (r, i) {
       const e = episodes[i];
-      const key = progressKey('series', e.id);
-      const watched = !!d.progress && d.progress.isWatched(p.playlistId, key);
-      const part = saved(key);
-      r.name.textContent = (watched ? '✓ ' : '') + (e.title ? t('vod.episode', { e: e.episode, title: e.title }) : t('vod.episodeUntitled', { e: e.episode }));
-      r.dur.textContent = part && part.dur > 0 ? t('vod.minLeft', { m: Math.max(1, Math.round((part.dur - part.pos) / 60000)) })
-        : e.durationSec ? t('vod.minutes', { m: Math.round(e.durationSec / 60) }) : '';
+      r.name.textContent = episodeName(ctx, e);
+      r.dur.textContent = episodeTime(ctx, e);
     }
   });
 
@@ -268,31 +266,16 @@ export function createVodDetailsScreen(d: VodDetailsDeps, p: VodDetailsParams, n
     });
   }
 
-  function play(ref: StreamRef, name: string, meta: VodPlayerParams['progress'], startMs: number, subs?: OnlineTitle): void {
-    const pp: VodPlayerParams = { playlistId: p.playlistId, ref: ref, title: name, progress: meta, startMs: startMs, subs: subs };
-    if (series && meta && meta.section === 'series' && ref.kind === 'xtream') { pp.series = { item: item, seasons: series.seasons, episodeId: ref.id }; }
+  function play(pp: VodPlayerParams): void {
     withParental(nav, d.parental, item.adult, item.name, function () { nav.push('vod-player', pp as unknown as Record<string, unknown>); });
   }
 
   function playMovie(fromStart: boolean): void {
-    const e = saved(movieKey);
-    if (fromStart && e && d.progress) { d.progress.remove(p.playlistId, movieKey); }
-    const meta = { key: movieKey, section: 'movie' as const, title: item.name, sub: '', poster: item.poster || '', item: item };
-    const subs: OnlineTitle = { kind: 'movie', tmdbId: (details && details.tmdbId) || null, title: item.name, year: (details && details.year) || item.year || null };
-    play(d.vod.movieRef(p.playlistId, item), item.name, meta, !fromStart && e ? e.pos : 0, subs);
+    play(moviePlayParams(ctx, details, fromStart));
   }
 
   function playEpisode(e: Episode): void {
-    const key = progressKey('series', e.id);
-    const part = saved(key);
-    // Stage 7F: "Series · S1 E3 · Episode title" in the player (the same text as Continue watching).
-    const sub = t('vod.epSub', { s: e.season, e: e.episode }) + (e.title ? ' · ' + e.title : '');
-    const meta = { key: key, section: 'series' as const, title: item.name, sub: sub, poster: e.image || item.poster || '', item: item };
-    const sd = series ? series.details : null;
-    const subs: OnlineTitle = {
-      kind: 'episode', tmdbId: (sd && sd.tmdbId) || null, title: item.name, year: (sd && sd.year) || item.year || null, season: e.season, episode: e.episode
-    };
-    play(e.streamRef, item.name + ' · ' + sub, meta, part ? part.pos : 0, subs);
+    play(episodePlayParams(ctx, series, e));
   }
 
   const focus = createFocusManager(function (zone, index, focused) {
@@ -312,15 +295,7 @@ export function createVodDetailsScreen(d: VodDetailsDeps, p: VodDetailsParams, n
         if (i === 0) { playMovie(false); return; }
         if (!e) { return; }
         // "Play from start" replaces saved progress: confirm first (design P3 Details · Modal).
-        const cp: ConfirmParams = {
-          title: t('vod.fromStartTitle'),
-          paragraphs: [t('vod.fromStartText', { t: formatTime(e.pos) })],
-          buttons: [
-            { label: t('vod.fromStart'), run: function () { playMovie(true); } },
-            { label: t('vod.resume', { t: formatTime(e.pos) }), run: function () { playMovie(false); } },
-            { label: t('common.cancel') }
-          ]
-        };
+        const cp = fromStartQuestion(t, e.pos, function () { playMovie(true); }, function () { playMovie(false); });
         nav.openOverlay('confirm', cp as unknown as Record<string, unknown>);
       }
     });

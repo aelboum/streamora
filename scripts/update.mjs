@@ -1,7 +1,7 @@
 // Signed updates for the app's "Update now" button. Run by the owner, in a terminal of their own.
 //   node scripts/update.mjs key             creates the update key (once) and writes its public half to
 //                                           src/app/update-key.ts
-//   node scripts/update.mjs sign <app>...   signs dist/release for samsung and/or android and writes
+//   node scripts/update.mjs sign <app>...   signs dist/release (samsung) and/or dist/release-android (android) and writes
 //                                           relay/public/updates/<app>.json
 // The private key stays in ~/.elitestream/update-key.json (outside the repository), encrypted with the
 // owner's password (scrypt + AES-256-GCM). It is never printed.
@@ -84,9 +84,13 @@ async function sign(apps) {
   const file = JSON.parse(readFileSync(keyFile, 'utf8'));
   if (readFileSync(publicFile, 'utf8').indexOf("'" + file.public + "'") < 0) throw new Error('src/app/update-key.ts belongs to another key');
   const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
-  const read = (f) => readFileSync(join(root, 'dist', 'release', f), 'utf8');
-  const js = read('app.js');
-  if (!js.includes('"' + version + '"') || !js.includes(file.public)) throw new Error('dist/release is not a build of ' + version + ' with this key: npm run build:all first');
+  // Each app gets its own bundle: Samsung dist/release, Android dist/release-android (multi-device Android).
+  const dirOf = (app) => join(root, 'dist', app === 'android' ? 'release-android' : 'release');
+  const read = (app, f) => readFileSync(join(dirOf(app), f), 'utf8');
+  for (const app of apps) {
+    const js = read(app, 'app.js');
+    if (!js.includes('"' + version + '"') || !js.includes(file.public)) throw new Error(dirOf(app) + ' is not a build of ' + version + ' with this key: npm run build:all first');
+  }
   let keys;
   try { keys = unlockKey(file, await ask('Password (not shown): ')); } catch (e) {
     throw new Error(e.message === 'stopped' || /terminal/.test(e.message) ? e.message : 'wrong password');
@@ -94,7 +98,7 @@ async function sign(apps) {
   const dir = join(root, 'relay', 'public', 'updates');
   mkdirSync(dir, { recursive: true });
   for (const app of apps) {
-    const pkg = makePackage({ app, version, js, css: read('app.css') }, keys.secretKey);
+    const pkg = makePackage({ app, version, js: read(app, 'app.js'), css: read(app, 'app.css') }, keys.secretKey);
     if (!openPackage(pkg, file.public, app)) throw new Error('the signed package does not verify');
     writeFileSync(join(dir, app + '.json'), JSON.stringify(pkg));
     console.log('signed: ' + app + ' ' + version);

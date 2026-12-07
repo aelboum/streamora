@@ -89,4 +89,14 @@ test('CP1 --platform: default = every adapter (today); tizen / android bundles k
   assert.deepEqual(checkReleaseDir(tz.out).errors, [], 'tizen platform build passes the full release check');
   assert.deepEqual(checkReleaseDir(an.out, { config: false }).errors, [], 'android build: no config.xml, no dev code');
   await assert.rejects(build('release', {}, 'webos-unknown'));
+  // Multi-device Android (D3): the device choice, phone layout, tab bar and their strings and styles
+  // exist only in the Android bundle; the Samsung bundle (default) and the tizen bundle leave them out.
+  const css = (d) => readFileSync(join(d.out, 'app.css'), 'utf8');
+  for (const b of [all, tz]) {
+    for (const marker of ['ss-tabs', 'ss-devsel__', 'devsel.title']) assert.equal(b.js.indexOf(marker), -1, marker);
+    assert.equal(css(b).indexOf('ss-device-phone'), -1);
+    assert.equal(css(b).indexOf('ss-devsel'), -1);
+  }
+  for (const marker of ['ss-tabs', 'ss-devsel__', 'devsel.title']) assert.ok(an.js.indexOf(marker) >= 0, marker);
+  assert.ok(css(an).indexOf('html.ss-device-phone') >= 0 && css(an).indexOf('.ss-devsel') >= 0);
 });

@@ -69,6 +69,22 @@ test('form save: an M3U link with an Xtream login is asked about, and added as X
   assert.equal(pl.calls[1][1].kind, 'm3u');
 });
 
+// 2026-12-07 (Strong 8K on an Android projector): the provider serves get.php but not the Xtream API.
+test('form save: "Add as Xtream account" keeps the M3U link when the server does not speak Xtream', async () => {
+  const link = 'http://h:8080/get.php?username=demouser&password=demopass&type=m3u_plus';
+  const save = (pl) => savePlaylistForm(pl, { kind: 'm3u', editing: false, existing: null, id: '', values: { ...VALUES, url: link }, touched: {}, format: 'ts', choice: 'xtream' });
+  for (const [answer, kind] of [['no', 'm3u'], ['yes', 'xtream'], ['unknown', 'xtream']]) {
+    const pl = recorder();
+    const asked = [];
+    pl.checkXtream = (server, user, pass) => { asked.push([server, user, pass]); return Promise.resolve(answer); };
+    await save(pl);
+    assert.deepEqual(asked, [['http://h:8080', 'demouser', 'demopass']]);
+    assert.equal(pl.calls.length, 1);
+    assert.equal(pl.calls[0][1].kind, kind, answer);
+    if (kind === 'm3u') { assert.equal(pl.calls[0][1].url, link, 'the link as typed'); }
+  }
+});
+
 test('form save: editing never sends a credential that was not retyped', async () => {
   const pl = recorder();
   const existing = { id: 'x', kind: 'xtream', name: 'Old', server: 'http://s', liveFormat: 'ts' };

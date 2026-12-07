@@ -1158,7 +1158,11 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
   if (ctx.parental) {
     const par = ctx.parental;
     router.register('pin-dialog', function (p, nav) {
-      return createPinDialog({ doc: doc, t: t, parental: par, openText: textOpener(preferIme) }, p as unknown as PinDialogParams, nav);
+      return createPinDialog({
+        doc: doc, t: t, parental: par, openText: textOpener(preferIme),
+        // Smartphone layout: real taps on the pad (no steered focus).
+        touch: function () { return !!devices && devices.phoneLayout(); }
+      }, p as unknown as PinDialogParams, nav);
     });
   }
   const rootScreen = devices && devices.firstScreen ? devices.firstScreen : ctx.playlists ? 'home' : 'diagnostics';

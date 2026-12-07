@@ -35,6 +35,11 @@ export interface PinDialogDeps {
   t: Translate;
   parental: Parental;
   openText: OpenText;
+  /**
+   * Multi-device Android P3: true in the Smartphone layout. The pad keys and buttons then take real
+   * taps (data-touch="native") and the dialog is phone sized (ss-pin--touch). Absent: the remote only.
+   */
+  touch?: () => boolean;
 }
 
 export const PIN_MAX = 8;
@@ -45,6 +50,7 @@ type Step = 'pin' | 'new' | 'again' | 'code';
 export function createPinDialog(d: PinDialogDeps, p: PinDialogParams, nav: Router): Screen {
   const t = d.t;
   const svc = d.parental.pin();
+  const touch = !!d.touch && d.touch();
   let step: Step = p.mode === 'set' ? 'new' : 'pin';
   let digits = '';
   let current = '';
@@ -109,6 +115,15 @@ export function createPinDialog(d: PinDialogDeps, p: PinDialogParams, nav: Route
         const f = zone === 'pad' && padIdx === i;
         const kids: Node[] = k === 'del' ? [createIcon(d.doc, 'backspace', '', 'ss-pin__icon')] : k === 'ok' ? [createIcon(d.doc, 'check', '', 'ss-pin__icon')] : [];
         const el = h(d.doc, 'div', { className: 'ss-pin__key' + (f ? ' is-focused' : '') + (k === 'ok' ? ' ss-pin__key--ok' : ''), attrs: { 'data-key': k }, text: k.length === 1 ? k : undefined }, kids);
+        if (touch) {
+          const at = i;
+          el.addEventListener('click', function () {
+            if (busy || !alive) { return; }
+            zone = 'pad';
+            padIdx = at;
+            press(PAD[at]);
+          }, false);
+        }
         pad.appendChild(el);
       }
     } else {
@@ -120,7 +135,12 @@ export function createPinDialog(d: PinDialogDeps, p: PinDialogParams, nav: Route
     const bs = buttons();
     if (btnIdx >= bs.length) { btnIdx = bs.length - 1; }
     for (let i = 0; i < bs.length; i++) {
-      btnBox.appendChild(h(d.doc, 'div', { className: 'ss-button' + (zone === 'buttons' && btnIdx === i ? ' is-focused' : ''), text: bs[i].label }));
+      const b = h(d.doc, 'div', { className: 'ss-button' + (zone === 'buttons' && btnIdx === i ? ' is-focused' : ''), text: bs[i].label });
+      if (touch) {
+        const run = bs[i].run;
+        b.addEventListener('click', function () { if (!busy && alive) { run(); } }, false);
+      }
+      btnBox.appendChild(b);
     }
   }
 
@@ -244,7 +264,9 @@ export function createPinDialog(d: PinDialogDeps, p: PinDialogParams, nav: Route
 
   return {
     mount: function (layer: HostLayer) {
-      (layer.element as HTMLElement).appendChild(h(d.doc, 'div', { className: 'ss-dialog ss-pin' }, [title, sub, cells, codeBox, pad, note, btnBox]));
+      const box = h(d.doc, 'div', { className: 'ss-dialog ss-pin' + (touch ? ' ss-pin--touch' : '') }, [title, sub, cells, codeBox, pad, note, btnBox]);
+      if (touch) { box.setAttribute('data-touch', 'native'); }
+      (layer.element as HTMLElement).appendChild(box);
       if (!svc) { say(t('pin.unavailable'), true); }
       paint();
     },

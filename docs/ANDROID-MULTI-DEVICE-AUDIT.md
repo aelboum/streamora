@@ -108,7 +108,11 @@ Owner's decisions (2026-12-07): the phone TV guide is a channel schedule (a list
 - **Recordings**: not applicable to Android. Recording to a USB drive is Samsung only (the recorder needs the platform's record drive, which the Android platform does not provide), so there is no Recordings screen to adapt.
 - **Manage categories** (`screens/phone/phone-category-sheet.ts`): the last chip on the phone Live TV and Movies / Series opens a full-screen sheet. A tap on a category hides or shows it; ▲ ▼ move it; Hide all / Show all and Restore defaults (asks first, Cancel first) on top. Every change is saved at once with the same category preferences as the TV manager, so a choice made on the phone also applies in the TV layout. Rows are added in steps of 60. Android Back and the top bar arrow close the sheet; the chips then follow the new order (the shown category stays if still listed, else All).
 
-Still to do in P3: phone versions of the PIN pad and the audio & subtitles sheet (both already work on the phone through tap steering; the phone versions are about size and direct taps), and the account details page. Then tests on the Redmi phone and the Philips Android TV.
+- **Account details** (`screens/phone/phone-account-details.ts`): takes over 'playlist-details' in the Smartphone layout (from the accounts list, Home's profile / refresh, and after adding an account). The page logic moved unchanged into `screens/playlist-details-data.ts` (the facts, never a credential; Update now with the HTTP warning first; guide time; Remove, asking first); the TV page uses it and its tests pass unchanged. The phone shows the facts as label / value rows and the actions as buttons: Update now, Edit, Use this playlist (not on the active account), Guide time, Remove.
+- **Audio & subtitles sheet**: on the phone the sheet (`track-sheet.ts`, new `setTap`) is a bottom sheet with phone-sized rows, and a tap on a row does exactly what OK does on the remote (the player runs the same path), so every row works as on the TV, including the folding parts, Sync and online subtitles. Set only when the phone touch controls are on; Samsung and the TV layout are unchanged.
+- **PIN pad**: in the Smartphone layout the PIN dialog (`pin-dialog.ts`, new `touch` dependency) takes real taps on the keys (digits, ⌫, ✓) and its buttons, with round keys sized for a finger. PINs are still never logged. Samsung and the TV layout are unchanged.
+
+P3 is complete in code. Next: tests on the Redmi phone and the Philips Android TV.
 
 Known gaps found while building P2:
 

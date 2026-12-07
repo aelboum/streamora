@@ -149,6 +149,12 @@ export interface TrackSheet {
   close(): void;
   /** Returns the picked row on OK, 'close' on Back, null for other keys (consumed while open). */
   key(k: string): TrackRow | 'close' | null;
+  /**
+   * Multi-device Android P3 (phone layout): a tap on a row focuses it and runs `ok` (the player's
+   * OK path, so a tap does what OK does); the sheet becomes a bottom sheet (ss-tracks--touch).
+   * Never set on Samsung or in the TV layout.
+   */
+  setTap(ok: () => void): void;
 }
 
 const CODEC: Record<string, string> = {
@@ -448,6 +454,18 @@ export function createTrackSheet(doc: Document, t: Translate): TrackSheet {
   let last: { tracks: MediaTrack[]; given?: SubtitleOption[]; online?: SheetAction[]; look?: SheetAction[]; sync?: SheetAction[] } | null = null;
   /** The label elements of openList's rows (relabel). */
   let listNames: HTMLElement[] = [];
+  let tapOk: (() => void) | null = null;
+  let rootClass = 'ss-tracks';
+  /** Phone layout: a tap on row `at` focuses it and runs OK. */
+  function tappable(el: HTMLElement, at: number): void {
+    if (!tapOk) { return; }
+    el.addEventListener('click', function () {
+      if (!tapOk || !open || els[at] !== el) { return; }
+      focus = at;
+      paint();
+      tapOk();
+    }, false);
+  }
 
   function build(tracks: MediaTrack[], given?: SubtitleOption[], online?: SheetAction[], look?: SheetAction[], sync?: SheetAction[]): void {
     last = { tracks: tracks, given: given, online: online, look: look, sync: sync };
@@ -474,6 +492,7 @@ export function createTrackSheet(doc: Document, t: Translate): TrackSheet {
       ]);
       rows.push(r);
       els.push(el);
+      tappable(el, els.length - 1);
       list.appendChild(el);
     }
     /** A row that only tells something: plain text, skipped by ▲▼. */
@@ -564,7 +583,7 @@ export function createTrackSheet(doc: Document, t: Translate): TrackSheet {
       focus = 0;
       for (let i = 0; i < els.length; i++) { if (/is-selected/.test(els[i].className)) { focus = i; break; } }
       open = true;
-      root.className = 'ss-tracks';
+      root.className = rootClass;
       paint();
     },
     update: function (tracks, subs, online, look, sync) {
@@ -588,6 +607,7 @@ export function createTrackSheet(doc: Document, t: Translate): TrackSheet {
         const el = h(doc, 'div', { className: 'ss-tracks__row' }, [nm, h(doc, 'div', { className: 'ss-tracks__check' })]);
         rows.push({ kind: 'text', id: -1, language: items[i].language, key: items[i].key });
         els.push(el);
+        tappable(el, els.length - 1);
         list.appendChild(el);
       }
       if (!items.length) { list.appendChild(h(doc, 'div', { className: 'ss-tracks__empty', text: empty })); }
@@ -595,7 +615,7 @@ export function createTrackSheet(doc: Document, t: Translate): TrackSheet {
       focus = Math.max(0, Math.min(els.length - 1, at));
       listMode = true;
       open = true;
-      root.className = 'ss-tracks';
+      root.className = rootClass;
       paint();
     },
     isList: function () { return open && listMode; },
@@ -611,7 +631,13 @@ export function createTrackSheet(doc: Document, t: Translate): TrackSheet {
     close: function () {
       open = false;
       listMode = false;
-      root.className = 'ss-tracks is-hidden';
+      root.className = rootClass + ' is-hidden';
+    },
+    setTap: function (ok) {
+      tapOk = ok;
+      root.setAttribute('data-touch', 'native');
+      rootClass = 'ss-tracks ss-tracks--touch';
+      root.className = rootClass + (open ? '' : ' is-hidden');
     },
     key: function (k) {
       if (k === 'back') { return 'close'; }

@@ -1107,7 +1107,11 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, nav:
       // next-episode prompt stay above them.
       touch = d.touchControls ? d.touchControls(touchApi()) : null;
       const kids: HTMLElement[] = [subs, status, bar, toast];
-      if (touch) { kids.push(touch.element); }
+      if (touch) {
+        kids.push(touch.element);
+        // Phone: a tap on a sheet row does what OK does (the same path as the remote).
+        sheet.setTap(function () { screen.onKey({ key: 'ok', repeat: false, heldMs: 0, code: 0 }); });
+      }
       kids.push(sheet.element, prompt);
       root.appendChild(h(d.doc, 'div', { className: 'ss-player' + (touch ? ' ss-player--touch' : '') }, kids));
       paintFocus();

@@ -8,7 +8,7 @@ import type { PlaylistsDeps } from './playlists-screen.ts';
 import { createPlaylistForm } from './playlist-form-screen.ts';
 import type { FormDeps, FormParams } from './playlist-form-screen.ts';
 import { createPlaylistDetails } from './playlist-details-screen.ts';
-import type { DetailsParams } from './playlist-details-screen.ts';
+import type { DetailsDeps, DetailsParams } from './playlist-details-screen.ts';
 import { createImportDialog } from './import-dialog.ts';
 import type { ImportDialogParams } from './import-dialog.ts';
 import { createConfirmDialog } from './confirm-dialog.ts';
@@ -33,7 +33,7 @@ export interface PlaylistScreenDeps {
   pairPanel?: (purpose: PairPurpose, ev: PairPanelEvents) => PairPanel;
   devicePanel?: (ev: PairPanelEvents) => PairPanel;
   /** Phone layout (multi-device Android, D10): the phone version of a screen, or null for the TV one. */
-  phoneScreen?: (id: 'playlist-form' | 'playlists', deps: FormDeps | PlaylistsDeps, params: Record<string, unknown>, nav: Router) => Screen | null;
+  phoneScreen?: (id: 'playlist-form' | 'playlists' | 'playlist-details', deps: FormDeps | PlaylistsDeps | DetailsDeps, params: Record<string, unknown>, nav: Router) => Screen | null;
 }
 
 export const PLAYLIST_SCREENS = ['playlists', 'playlist-form', 'playlist-details', 'import-dialog', 'confirm', 'keyboard'];
@@ -52,7 +52,10 @@ export function registerPlaylistScreens(router: Router, d: PlaylistScreenDeps): 
     return createPlaylistForm(fd, p as unknown as FormParams, nav);
   });
   router.register('playlist-details', function (p, nav) {
-    return createPlaylistDetails({ doc: d.doc, playlists: d.playlists, t: d.t, subscription: d.subscription }, p as unknown as DetailsParams, nav);
+    const dd: DetailsDeps = { doc: d.doc, playlists: d.playlists, t: d.t, subscription: d.subscription };
+    const phone = d.phoneScreen ? d.phoneScreen('playlist-details', dd, p, nav) : null;
+    if (phone) { return phone; }
+    return createPlaylistDetails(dd, p as unknown as DetailsParams, nav);
   });
   router.register('import-dialog', function (p, nav) {
     return createImportDialog(d, p as unknown as ImportDialogParams, nav);

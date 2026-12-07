@@ -112,7 +112,7 @@ async function setup(opts = {}) {
     phoneScreen: opts.phone ? (id, deps, pp, nav) => (id === 'vod-details' ? createPhoneDetailsScreen(deps, pp, nav) : createPhoneVodScreen(deps, pp, nav)) : undefined });
   router.register('diagnostics', () => ({ mount() {}, onShow() {}, onHide() {}, onKey: () => false, onBack: () => false, destroy() {} }));
   router.register('home', (_p, nav) => createHomeScreen({ doc, t, playlists, vod, progress, parental, now, ...timers }, nav));
-  router.register('pin-dialog', (pp, nav) => createPinDialog({ doc, t, parental, openText }, pp, nav));
+  router.register('pin-dialog', (pp, nav) => createPinDialog({ doc, t, parental, openText, touch: opts.pinTouch ? () => true : undefined }, pp, nav));
   router.register('search', (_p, nav) => createSearchScreen({ doc, t, playlists, vod, kv, openText }, nav));
   const langCalls = [];
   router.register('settings', (_p, nav) => createSettingsScreen({
@@ -1928,9 +1928,53 @@ test('phone player controls: pause, ±10 s, drag-free seek, subtitle sheet, tap 
   assert.equal(L.findAll('ss-tracks').length && !/is-hidden/.test(L.findAll('ss-tracks')[0].className) ? 'open' : 'closed', 'closed');
   btn('ss-ptouch__tracks').dispatch('click', ev());
   assert.match(btn('ss-ptouch__ui').className, /is-hidden/, 'controls step aside for the sheet');
+  // P3: on the phone the sheet is a bottom sheet with real taps; a tap on a row does what OK does.
+  const sheetEl = L.findAll('ss-tracks')[0];
+  assert.match(sheetEl.className, /ss-tracks--touch/);
+  assert.equal(sheetEl.attributes['data-touch'], 'native');
+  const trows = () => sheetEl.findAll('ss-tracks__row').filter((r) => !/is-note/.test(r.className));
+  const names = () => trows().map((r) => r.findAll('ss-tracks__name')[0].textContent);
+  assert.deepEqual(names(), ['Subtitle look ▸']);
+  trows()[0].dispatch('click', ev()); // opens the part, as OK does
+  assert.deepEqual(names().slice(0, 2), ['Subtitle look ▾', 'Size: Normal']);
+  trows()[1].dispatch('click', ev()); // the next size, as OK does
+  assert.match(trows()[1].className, /is-focused/, 'the tapped row is focused');
+  assert.notEqual(names()[1], 'Size: Normal', 'the tap changed the size: ' + names()[1]);
   btn('ss-ptouch').dispatch('click', ev(10)); // a tap beside the sheet
   btn('ss-ptouch').dispatch('click', ev(10));
   assert.equal(top(env), 'vod-player', 'the tap closed the sheet, not the player');
   btn('ss-ptouch__back').dispatch('click', ev());
   assert.notEqual(top(env), 'vod-player', '← leaves the player');
+});
+
+// Multi-device Android P3: the PIN pad on the phone takes real taps (no steered focus).
+test('phone PIN pad: taps on the keys type, ⌫ deletes, ✓ submits; buttons take taps; TV pad unchanged', async () => {
+  const env = await setup({ pinTouch: true });
+  let done = 0;
+  env.router.openOverlay('pin-dialog', { mode: 'set', onDone: () => { done++; } });
+  const box = () => env.layer().findAll('ss-pin')[0];
+  assert.match(box().className, /ss-pin--touch/);
+  assert.equal(box().attributes['data-touch'], 'native');
+  const tap = (k) => env.layer().findAll('ss-pin__key').filter((x) => x.attributes['data-key'] === k)[0].dispatch('click');
+  const filled = () => env.layer().findAll('ss-pin__cell').filter((c) => /is-filled/.test(c.className)).length;
+  for (const c of '1234567') { tap(c); }
+  assert.equal(filled(), 7);
+  tap('del');
+  assert.equal(filled(), 6, '⌫ deletes one digit');
+  tap('ok');
+  assert.match(box().textContent, /Enter the PIN again/);
+  for (const c of '123456') { tap(c); }
+  tap('ok');
+  await until(() => env.layer().findAll('ss-pin__code').length && !/is-hidden/.test(env.layer().findAll('ss-pin__code')[0].className), 20000, 'recovery code');
+  const buttons = box().findAll('ss-button');
+  assert.ok(buttons.length >= 1);
+  buttons[0].dispatch('click'); // "I wrote it down"
+  assert.equal(env.router.overlay(), null);
+  assert.equal(done, 1);
+  assert.equal(JSON.stringify(env.log.entries()).includes('123456'), false, 'PIN never logged');
+  // Without touch (TV, Samsung): no tap class, the pad works with the remote as before.
+  const tv = await setup();
+  tv.router.openOverlay('pin-dialog', { mode: 'set' });
+  assert.doesNotMatch(tv.layer().findAll('ss-pin')[0].className, /ss-pin--touch/);
+  tv.router.closeOverlay();
 });

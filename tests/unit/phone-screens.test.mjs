@@ -164,6 +164,21 @@ test('phone accounts: Settings → Accounts lists every account; Add M3U / Xtrea
   env.app.router.pop();
   cards()[0].findAll('ss-pacc__details')[0].dispatch('click');
   assert.deepEqual(env.app.router.stack().slice(-1), ['playlist-details']);
+  // P3: the phone details page: facts as rows (no credential), actions as buttons.
+  assert.equal(env.doc.body.findAll('ss-pdet').length, 1, 'phone details page');
+  assert.equal(env.doc.body.findAll('ss-details').length, 0, 'not the TV page');
+  const facts = env.doc.body.findAll('ss-pdet__label').map((l) => l.textContent);
+  assert.ok(facts.length >= 6, 'facts shown: ' + facts.join(', '));
+  assert.equal(/example\.invalid\/a\.m3u/.test(env.doc.body.findAll('ss-pdet')[0].textContent), false, 'the playlist link is never shown');
+  const acts = () => env.doc.body.findAll('ss-pdet__actions')[0].findAll('ss-pbtn').map((b) => b.textContent);
+  assert.deepEqual(acts().length, 5, 'Update now, Edit, Use this playlist, Guide time, Remove: ' + acts().join(', '));
+  env.doc.body.findAll('ss-pdet__actions')[0].findAll('ss-pbtn')[2].dispatch('click'); // Use this playlist
+  assert.equal(pl.activeId(), r1.playlist.id);
+  assert.equal(acts().length, 4, 'the active account has no "Use" button');
+  env.doc.body.findAll('ss-pdet__remove')[0].dispatch('click');
+  assert.equal(env.app.router.overlay(), 'confirm', 'Remove asks first');
+  env.app.router.closeOverlay();
+  assert.equal(pl.list().length, 2, 'Cancel removes nothing');
   env.app.stop();
 });
 
@@ -176,6 +191,8 @@ test('TV layout and Samsung: the TV screens, unchanged', () => {
   env.app.router.push('playlists');
   assert.equal(env.doc.body.findAll('ss-pacc-screen').length, 0, 'TV playlists screen in the TV layout');
   assert.ok(env.doc.body.findAll('ss-shell').length > 0, 'the TV playlists frame');
+  env.app.router.push('playlist-details', { id: 'none' });
+  assert.equal(env.doc.body.findAll('ss-pdet').length, 0, 'TV details page in the TV layout');
   env.app.stop();
   const sam = start(createFakePlatform({ name: 'samsung' }));
   sam.app.router.push('playlist-form', { mode: 'add-m3u' });

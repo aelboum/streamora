@@ -33,6 +33,8 @@ import type { SearchDeps } from '../screens/search-screen.ts';
 import { createPhoneSearchScreen } from '../screens/phone/phone-search-screen.ts';
 import type { PlaylistsDeps } from '../screens/playlists-screen.ts';
 import { createPhoneAccountsScreen } from '../screens/phone/phone-accounts-screen.ts';
+import type { DetailsDeps, DetailsParams } from '../screens/playlist-details-data.ts';
+import { createPhoneAccountDetails } from '../screens/phone/phone-account-details.ts';
 import type { TvGuideDeps } from '../screens/tv-guide-screen.ts';
 import { createPhoneGuideScreen } from '../screens/phone/phone-guide-screen.ts';
 import type { PlayerParams } from '../screens/live-tv-screen.ts';
@@ -48,6 +50,7 @@ export interface PhoneScreenDeps {
   search: SearchDeps;
   playlists: PlaylistsDeps;
   'tv-guide': TvGuideDeps;
+  'playlist-details': DetailsDeps;
 }
 
 export interface DeviceFeatureDeps {
@@ -158,6 +161,7 @@ export function createDeviceFeatures(d: DeviceFeatureDeps): DeviceFeatures | nul
         // Phone strings ("Details") come from the device table; every other key from the app's.
         return createPhoneAccountsScreen({ doc: ld.doc, playlists: ld.playlists, t: deviceTranslator(d.lang, ld.t), live: ld.live, vod: ld.vod }, nav);
       }
+      if (id === 'playlist-details') { return createPhoneAccountDetails(deps as DetailsDeps, params as unknown as DetailsParams, nav); }
       if (id === 'search') {
         const sd = deps as SearchDeps;
         const q = params && typeof params.query === 'string' ? params.query : '';

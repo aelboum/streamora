@@ -29,6 +29,11 @@ export interface AiSettingsDeps {
   t: Translate;
   ai: AiEngine;
   openText: OpenText;
+  /**
+   * Multi-device Android P3 (owner's choice): false in the Smartphone layout, where the key is typed
+   * on the phone itself, so the "type it on your phone" pairing row is not offered. Absent: true.
+   */
+  phonePairing?: () => boolean;
 }
 
 interface Row { id: string; label: string; value: string; act: (() => void) | null }
@@ -236,7 +241,7 @@ export function createAiSettingsScreen(d: AiSettingsDeps, nav: Router): Screen {
         rows.push({ id: 'ai-key-' + desc.id, label: t('ai.keyRow', { provider: desc.name }), value: p.hasCredential ? (st && st.keyStore === 'session' ? t('ai.keySetSession') : t('ai.keySet')) : t('ai.keyNotSet'),
           act: st && st.keyStore !== 'none' ? (function (id) { return function () { enterKey(id); }; })(desc.id) : null });
         // Phone pairing (QR, end-to-end encrypted): only when a relay is configured.
-        if (ai.pairing && st && st.keyStore !== 'none' && nav.isRegistered('ai-phone-pair')) {
+        if (ai.pairing && st && st.keyStore !== 'none' && nav.isRegistered('ai-phone-pair') && (!d.phonePairing || d.phonePairing())) {
           rows.push({ id: 'ai-pair-' + desc.id, label: t('pair.row', { provider: desc.name }), value: '', act: (function (id) {
             return function () {
               nav.push('ai-phone-pair', { provider: id, onSaved: function () { ai.settings.clearVerified(id); delete lastTest[id]; setNote(t('ai.keySaved')); } });

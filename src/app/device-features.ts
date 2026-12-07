@@ -33,6 +33,9 @@ import type { SearchDeps } from '../screens/search-screen.ts';
 import { createPhoneSearchScreen } from '../screens/phone/phone-search-screen.ts';
 import type { PlaylistsDeps } from '../screens/playlists-screen.ts';
 import { createPhoneAccountsScreen } from '../screens/phone/phone-accounts-screen.ts';
+import type { TvGuideDeps } from '../screens/tv-guide-screen.ts';
+import { createPhoneGuideScreen } from '../screens/phone/phone-guide-screen.ts';
+import type { PlayerParams } from '../screens/live-tv-screen.ts';
 
 /** The deps each phone screen takes: the same object bootstrap builds for the TV screen (D10). */
 export interface PhoneScreenDeps {
@@ -44,6 +47,7 @@ export interface PhoneScreenDeps {
   'vod-details': VodDetailsDeps;
   search: SearchDeps;
   playlists: PlaylistsDeps;
+  'tv-guide': TvGuideDeps;
 }
 
 export interface DeviceFeatureDeps {
@@ -77,6 +81,8 @@ export interface DeviceFeatures {
   watchTop(screen: string): void;
   /** Touch controls over a player in the phone layout; null = the TV controls. */
   playerControls(api: TouchPlayerApi): TouchControls | null;
+  /** True in the Smartphone layout (P3, owner: phone pairing is hidden there). */
+  phoneLayout(): boolean;
   settings(): DeviceSettings;
   /** In the phone layout, the phone version of a screen (D10); null = the TV screen as usual. */
   screen<K extends keyof PhoneScreenDeps>(id: K, deps: PhoneScreenDeps[K], params: Record<string, unknown>, nav: Router): Screen | null;
@@ -124,6 +130,7 @@ export function createDeviceFeatures(d: DeviceFeatureDeps): DeviceFeatures | nul
     firstScreen: ask ? DEVICE_SETUP : '',
     afterChoice: function (fn) { if (layout === 'ask' && ask) { waiting.push(fn); } else { fn(); } },
     watchTop: function (screen) { if (tabs) { tabs.setTop(screen); } },
+    phoneLayout: function () { return control.current() === 'phone' && layout !== 'ask'; },
     playerControls: function (api) {
       if (control.current() !== 'phone' || layout === 'ask') { return null; }
       return createPhonePlayerControls(d.doc, t, api);
@@ -145,6 +152,7 @@ export function createDeviceFeatures(d: DeviceFeatureDeps): DeviceFeatures | nul
         // Phone strings ("Show more") come from the device table; every other key from the app's.
         return createPhoneDetailsScreen({ doc: dd.doc, t: deviceTranslator(d.lang, dd.t), vod: dd.vod, progress: dd.progress, parental: dd.parental, myList: dd.myList }, params as unknown as VodDetailsParams, nav);
       }
+      if (id === 'tv-guide') { return createPhoneGuideScreen(deps as TvGuideDeps, params as unknown as PlayerParams, nav); }
       if (id === 'playlists') {
         const ld = deps as PlaylistsDeps;
         // Phone strings ("Details") come from the device table; every other key from the app's.

@@ -17,6 +17,7 @@ import { createLiveTvScreen } from './live-tv-screen.ts';
 import { createLivePreview } from './live-preview.ts';
 import type { LiveTvDeps, LiveTvParams, PlayerParams } from './live-tv-screen.ts';
 import { createTvGuideScreen } from './tv-guide-screen.ts';
+import type { TvGuideDeps } from './tv-guide-screen.ts';
 import { createPlayerScreen } from './player-screen.ts';
 import { createZapHistory } from './live-controls.ts';
 import { createTextEntryOverlay } from './text-entry-overlay.ts';
@@ -35,7 +36,7 @@ export interface LiveScreenDeps {
   /** Phone layout (multi-device Android, D10): the phone version of a screen, or null for the TV one. */
   /** Multi-device Android: touch controls over the player in the phone layout. */
   touchControls?: TouchControlsFactory | null;
-  phoneScreen?: (id: 'live-tv', deps: LiveTvDeps, params: Record<string, unknown>, nav: Router) => Screen | null;
+  phoneScreen?: (id: 'live-tv' | 'tv-guide', deps: LiveTvDeps | TvGuideDeps, params: Record<string, unknown>, nav: Router) => Screen | null;
   doc: Document;
   t: Translate;
   playlists: PlaylistService;
@@ -165,7 +166,7 @@ export function registerLiveScreens(router: Router, d: LiveScreenDeps): void {
     const gp = p as unknown as PlayerParams;
     const engine = d.engine;
     const pv = d.preview;
-    return createTvGuideScreen({
+    const gd: TvGuideDeps = {
       doc: d.doc, t: d.t, epg: d.epg, now: d.now, setTimer: d.setTimer, clearTimer: d.clearTimer, reminders: d.reminders || null, schedule: d.schedule || null, recorded: d.recorded || null,
       // 2026-11-30: the channel keeps playing full screen behind the (semi-transparent) guide.
       video: engine && pv ? function () {
@@ -182,7 +183,11 @@ export function registerLiveScreens(router: Router, d: LiveScreenDeps): void {
           }
         });
       } : null
-    }, gp, nav);
+    };
+    // Smartphone layout (multi-device Android, D10): the phone channel schedule, no video behind it.
+    const phone = d.phoneScreen ? d.phoneScreen('tv-guide', gd, p, nav) : null;
+    if (phone) { return phone; }
+    return createTvGuideScreen(gd, gp, nav);
   });
   router.register(PROGRAMME_SCREEN, function (p, nav) {
     return createProgrammeOverlay({ doc: d.doc, t: d.t }, p as unknown as ProgrammeParams, nav);

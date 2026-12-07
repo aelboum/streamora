@@ -12,11 +12,13 @@ import type { CatItem } from '../live-data.ts';
 import { createChannelIndex } from '../../content/channel-index.ts';
 import type { ChannelIndex } from '../../content/channel-index.ts';
 import { emptyPrefs } from '../../content/category-prefs.ts';
+import { askRestore, createPhoneCategorySheet, samePick } from './phone-category-sheet.ts';
 import { isLocked, withParental } from '../parental-gate.ts';
 import type { EpgJob } from '../../services/epg-service.ts';
 import { formatCount } from '../format.ts';
 import { phoneTopBar } from './phone-ui.ts';
 import { clear, h } from '../../utils/dom.ts';
+import { createIcon } from '../../components/brand.ts';
 
 /** Row height in CSS px (= dp): must match .ss-plive-row in phone.css. */
 export const PHONE_LIVE_ROW = 68;
@@ -46,7 +48,8 @@ export function createPhoneLiveScreen(d: LiveTvDeps, p: LiveTvParams, nav: Route
   let epgJob: EpgJob | null = null;
   let resumeDone = false;
   let tick: unknown = null;
-  const prefs = d.catPrefs ? d.catPrefs.get(pid, 'live') : emptyPrefs();
+  let prefs = d.catPrefs ? d.catPrefs.get(pid, 'live') : emptyPrefs();
+  const manager = createPhoneCategorySheet(doc, t);
 
   const status = h(doc, 'div', { className: 'ss-plive__status' });
   const search = doc.createElement('input') as HTMLInputElement;
@@ -65,16 +68,18 @@ export function createPhoneLiveScreen(d: LiveTvDeps, p: LiveTvParams, nav: Route
 
   function setMessage(text: string): void { message.textContent = text; message.style.display = text ? 'block' : 'none'; }
   function rebuildCats(): void {
-    if (idx) { cats = liveCategories({ idx: idx, t: t, lists: d.lists, pid: pid, prefs: prefs, searchCount: searchResults.length, manage: false }); }
+    if (idx) { cats = liveCategories({ idx: idx, t: t, lists: d.lists, pid: pid, prefs: prefs, searchCount: searchResults.length, manage: !!d.catPrefs }); }
   }
   function searching(): boolean { return search.value.replace(/^\s+|\s+$/g, '') !== ''; }
 
   // ---- groups ----
   function paintChips(): void {
     clear(chips);
+    let manageName = '';
     for (let i = 0; i < cats.length; i++) {
       const c = cats[i];
-      if (c.kind === 'search' || c.kind === 'manage') { continue; }
+      if (c.kind === 'search') { continue; }
+      if (c.kind === 'manage') { manageName = c.name; continue; }
       const locked = isLocked(d.parental, !!c.adult);
       const el = h(doc, 'div', { className: 'ss-plive__chip' + (i === cat && !searching() ? ' is-on' : ''), attrs: { role: 'button', 'data-cat': String(i) } }, [
         h(doc, 'span', { text: (locked ? '🔒 ' : '') + c.name }),
@@ -84,6 +89,50 @@ export function createPhoneLiveScreen(d: LiveTvDeps, p: LiveTvParams, nav: Route
       el.addEventListener('click', function () { pick(at); }, false);
       chips.appendChild(el);
     }
+    // Manage categories: the last chip (the TV lists it after All).
+    if (manageName) {
+      const m = h(doc, 'div', { className: 'ss-plive__chip ss-plive__manage', attrs: { role: 'button' } }, [h(doc, 'span', { text: manageName })]);
+      m.addEventListener('click', function () { openManager(); }, false);
+      chips.appendChild(m);
+    }
+  }
+
+  // ---- Manage categories (hide / show, order; saved at once) ----
+  function openManager(): void {
+    const cs = idx ? idx.categories : null;
+    const store = d.catPrefs;
+    if (!cs || !store) { return; }
+    const names: string[] = [];
+    const counts: number[] = [];
+    const listed: number[] = [];
+    for (let i = 0; i < cs.length; i++) {
+      names.push(cs[i].name || t('live.uncategorised'));
+      counts.push(cs[i].count);
+      if (cs[i].count > 0) { listed.push(i); }
+    }
+    manager.open({
+      section: t('live.title'), provider: cs, names: names, counts: counts, listed: listed, prefs: prefs,
+      save: function (np) {
+        prefs = np;
+        const ok = store.set(pid, 'live', np);
+        if (!ok) { d.log.warn('categories: not saved', { section: 'live' }); }
+        return ok;
+      },
+      restore: function (done) {
+        askRestore(nav, t, t('live.title'), function () {
+          store.reset(pid, 'live');
+          prefs = emptyPrefs();
+          done(prefs);
+        });
+      },
+      closed: function (changed) {
+        if (!changed || !alive || !idx) { return; }
+        const was = cats[cat];
+        rebuildCats();
+        cat = samePick(was, cats);
+        show(true);
+      }
+    });
   }
 
   function pick(i: number): void {
@@ -194,6 +243,14 @@ export function createPhoneLiveScreen(d: LiveTvDeps, p: LiveTvParams, nav: Route
     show(true);
   }, false);
 
+  // ---- TV guide: the shown list, from its first channel (the phone channel schedule) ----
+  const guideBtn = h(doc, 'div', { className: 'ss-plive__guide', attrs: { role: 'button', 'aria-label': t('guide.title') } }, [createIcon(doc, 'calendar', '', 'ss-plive__guideicon')]);
+  guideBtn.addEventListener('click', function () {
+    if (!idx || !list.length) { return; }
+    const pp: PlayerParams = { playlistId: pid, index: idx, list: list.slice(), pos: 0 };
+    nav.push('tv-guide', pp as unknown as Record<string, unknown>);
+  }, false);
+
   // ---- play ----
   function play(pos: number): void {
     if (!idx || pos >= list.length) { return; }
@@ -260,9 +317,10 @@ export function createPhoneLiveScreen(d: LiveTvDeps, p: LiveTvParams, nav: Route
   const def = d.playlists.get(pid);
   const root = h(doc, 'div', { className: 'ss-plive', attrs: { 'data-touch': 'native' } }, [
     phoneTopBar(doc, def ? t('live.title') + ' · ' + def.name : t('live.title'), function () { nav.pop(); }),
-    h(doc, 'div', { className: 'ss-plive__top' }, [search, status]),
+    h(doc, 'div', { className: 'ss-plive__top' }, [h(doc, 'div', { className: 'ss-plive__searchrow' }, [search, guideBtn]), status]),
     chips,
-    scroller
+    scroller,
+    manager.element
   ]);
 
   function stopTick(): void { if (tick) { d.clearTimer(tick); tick = null; } }
@@ -285,7 +343,10 @@ export function createPhoneLiveScreen(d: LiveTvDeps, p: LiveTvParams, nav: Route
     },
     onHide: function () { stopTick(); },
     onKey: function (_e: RemoteKeyEvent) { return false; },
-    onBack: function () { return false; },
+    onBack: function () {
+      if (manager.isOpen()) { manager.close(); return true; }
+      return false;
+    },
     destroy: function () {
       alive = false;
       stopTick();

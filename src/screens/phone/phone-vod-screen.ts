@@ -15,6 +15,7 @@ import type { ListRef, SearchJob, VodView } from '../../content/vod-pages.ts';
 import type { VodJob } from '../../services/vod-service.ts';
 import type { VodItem } from '../../models/content.ts';
 import { emptyPrefs } from '../../content/category-prefs.ts';
+import { askRestore, createPhoneCategorySheet, samePick } from './phone-category-sheet.ts';
 import { isLocked, withParental } from '../parental-gate.ts';
 import { formatCount, formatDateTime } from '../format.ts';
 import { phoneTopBar } from './phone-ui.ts';
@@ -43,7 +44,8 @@ export function createPhoneVodScreen(d: VodBrowseDeps, p: VodBrowseParams, nav: 
   const doc = d.doc;
   const pid = p.playlistId;
   const movies = p.section === 'movie';
-  const prefs = d.catPrefs ? d.catPrefs.get(pid, p.section) : emptyPrefs();
+  let prefs = d.catPrefs ? d.catPrefs.get(pid, p.section) : emptyPrefs();
+  const manager = createPhoneCategorySheet(doc, t);
   let view: VodView | null = null;
   let cats: VodCatItem[] = [];
   let cat = -1; // index into cats; -1 until loaded ("All")
@@ -78,7 +80,7 @@ export function createPhoneVodScreen(d: VodBrowseDeps, p: VodBrowseParams, nav: 
   function searching(): boolean { return search.value.replace(/^\s+|\s+$/g, '') !== ''; }
   function myCount(): number | null { return d.myList ? d.myList.list(pid, p.section).length : null; }
   function rebuildCats(): void {
-    if (view) { cats = vodCategories({ view: view, t: t, movies: movies, searchCount: results.length, myListCount: myCount(), manage: false, prefs: prefs }); }
+    if (view) { cats = vodCategories({ view: view, t: t, movies: movies, searchCount: results.length, myListCount: myCount(), manage: !!d.catPrefs, prefs: prefs }); }
   }
   function indexOfKind(kind: string): number {
     for (let i = 0; i < cats.length; i++) { if (cats[i].kind === kind) { return i; } }
@@ -92,8 +94,10 @@ export function createPhoneVodScreen(d: VodBrowseDeps, p: VodBrowseParams, nav: 
   // ---- groups ----
   function paintChips(): void {
     clear(chips);
+    let manageName = '';
     for (let i = 0; i < cats.length; i++) {
       const c = cats[i];
+      if (c.kind === 'manage') { manageName = c.name; continue; }
       if (c.kind !== 'all' && c.kind !== 'mylist' && c.kind !== 'cat') { continue; }
       const locked = isLocked(d.parental, !!c.adult);
       const el = h(doc, 'div', { className: 'ss-plive__chip' + (i === cat && !searching() ? ' is-on' : ''), attrs: { role: 'button', 'data-cat': String(i) } }, [
@@ -104,6 +108,51 @@ export function createPhoneVodScreen(d: VodBrowseDeps, p: VodBrowseParams, nav: 
       el.addEventListener('click', function () { pick(at); }, false);
       chips.appendChild(el);
     }
+    // Manage categories: the last chip (the TV lists it after All).
+    if (manageName) {
+      const m = h(doc, 'div', { className: 'ss-plive__chip ss-plive__manage', attrs: { role: 'button' } }, [h(doc, 'span', { text: manageName })]);
+      m.addEventListener('click', function () { openManager(); }, false);
+      chips.appendChild(m);
+    }
+  }
+
+  // ---- Manage categories (hide / show, order; saved at once) ----
+  function openManager(): void {
+    const cs = view ? view.categories : null;
+    const store = d.catPrefs;
+    if (!cs || !store) { return; }
+    const names: string[] = [];
+    const counts: number[] = [];
+    const listed: number[] = [];
+    for (let i = 0; i < cs.length; i++) {
+      names.push(cs[i].name || t('vod.uncategorised'));
+      counts.push(cs[i].count);
+      if (cs[i].count > 0) { listed.push(i); }
+    }
+    const section = movies ? t('vod.movies') : t('vod.series');
+    manager.open({
+      section: section, provider: cs, names: names, counts: counts, listed: listed, prefs: prefs,
+      save: function (np) {
+        prefs = np;
+        const ok = store.set(pid, p.section, np);
+        if (!ok) { d.log.warn('categories: not saved', { section: 'vod' }); }
+        return ok;
+      },
+      restore: function (done) {
+        askRestore(nav, t, section, function () {
+          store.reset(pid, p.section);
+          prefs = emptyPrefs();
+          done(prefs);
+        });
+      },
+      closed: function (changed) {
+        if (!changed || !alive || !view) { return; }
+        const was = cats[cat];
+        rebuildCats();
+        cat = samePick(was, cats);
+        show(true);
+      }
+    });
   }
 
   function pick(i: number): void {
@@ -343,7 +392,8 @@ export function createPhoneVodScreen(d: VodBrowseDeps, p: VodBrowseParams, nav: 
     phoneTopBar(doc, def ? title + ' · ' + def.name : title, function () { nav.pop(); }),
     h(doc, 'div', { className: 'ss-plive__top' }, [search, h(doc, 'div', { className: 'ss-pvod__statusrow' }, [status, updateBtn])]),
     chips,
-    scroller
+    scroller,
+    manager.element
   ]);
 
   function onResize(): void { if (view) { layout(); paint(true); } }
@@ -361,7 +411,10 @@ export function createPhoneVodScreen(d: VodBrowseDeps, p: VodBrowseParams, nav: 
     },
     onHide: function () { /* nothing running but the background reads */ },
     onKey: function (_e: RemoteKeyEvent) { return false; },
-    onBack: function () { return false; },
+    onBack: function () {
+      if (manager.isOpen()) { manager.close(); return true; }
+      return false;
+    },
     destroy: function () {
       alive = false;
       const win = doc.defaultView;

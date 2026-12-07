@@ -13,6 +13,7 @@ import {
   b64url, fromB64url, createPairSession, pairUrl, checkCode, openEnvelope, sessionIdFor, SID_RE, PAIR_TTL_MS
 } from '../../src/ai/pairing/pair-crypto.ts';
 import { createPhonePairScreen, keyPurpose, PHONE_PAIR_SCREEN, maskKey } from '../../src/screens/ai-phone-pair-screen.ts';
+import { createAiSettingsScreen } from '../../src/screens/ai-settings-screen.ts';
 import { createAiEngine } from '../../src/ai/ai-engine.ts';
 import { qrMatrix, qrImage } from '../../src/components/qr-code.ts';
 import { parseXtreamPayload, xtreamPurpose, parseM3uPayload, m3uPurpose } from '../../src/screens/playlist-pair.ts';
@@ -711,4 +712,30 @@ test('xtreamFromLink: get.php / player_api.php links with a login become an Xtre
   for (const u of ['http://h.test/list.m3u', 'http://h.test/get.php?type=m3u', 'http://u@h.test/get.php?username=ab&password=cd', 'ftp://h.test/get.php?username=ab&password=cd', '']) {
     assert.equal(xtreamFromLink(u), null, u);
   }
+});
+
+// Multi-device Android P3 (owner's choice): in the Smartphone layout the key is typed on the phone
+// itself, so AI settings offer no "type it on your phone" pairing row; the TV keeps it.
+test('AI settings: the phone pairing row is shown on the TV and hidden in the Smartphone layout', async () => {
+  const rowsFor = async (phonePairing) => {
+    const doc = createFakeDocument();
+    const router = createRouter(createDomHost(doc, doc.body), createLogger(50));
+    const engine = createAiEngine({
+      kv: kvStore(), keyStore: createMemoryKeyStore(), files: null, xhrFactory: () => ({}), log: createLogger(10),
+      now: () => Date.now(), setTimer: (fn, ms) => setTimeout(fn, ms), clearTimer: (h) => clearTimeout(h), pairingUrl: BASE
+    });
+    router.register('home', () => ({ mount() {}, onShow() {}, onHide() {}, onKey: () => false, onBack: () => false, destroy() {} }));
+    router.register(PHONE_PAIR_SCREEN, () => ({ mount() {}, onShow() {}, onHide() {}, onKey: () => false, onBack: () => false, destroy() {} }));
+    router.register('ai-settings', (_p, nav) => createAiSettingsScreen({ doc, t, ai: engine, openText: () => {}, phonePairing }, nav));
+    router.resetTo('home');
+    router.push('ai-settings');
+    await new Promise((r) => setTimeout(r, 30)); // the provider status loads
+    // The list scrolls: collect the text of every row on the way down.
+    let seen = doc.body.textContent;
+    for (let i = 0; i < 80; i++) { router.handleKey({ key: 'down', repeat: false, heldMs: 0, code: 0 }); seen += doc.body.textContent; }
+    return seen;
+  };
+  assert.match(await rowsFor(undefined), /with phone \(QR\)/i, 'TV: pairing row offered');
+  assert.match(await rowsFor(() => true), /with phone \(QR\)/i);
+  assert.doesNotMatch(await rowsFor(() => false), /with phone \(QR\)/i, 'phone layout: no pairing row');
 });

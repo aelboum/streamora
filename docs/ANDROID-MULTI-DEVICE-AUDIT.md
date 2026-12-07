@@ -95,7 +95,20 @@ Tests are in `tests/unit/phone-screens.test.mjs` (and the phone Live TV and Movi
 
 - **Accounts** (`screens/phone/phone-accounts-screen.ts`): takes over the 'playlists' screen; phone Settings → Accounts opens it (the TV Settings row still opens the active account's details). Every account is a card (name, type, server, last load, "Active"), with Use this playlist, Edit (the phone form) and Details (the existing details page: refresh, remove, EPG time). Below the list, Add M3U URL and Xtream Codes login open the phone form, so a second account can be added with one already there.
 
-P2 is complete in code. Still to come: P3 (TV guide, recordings, category manager, phone pairing, dialogs and sheets; the account details page is still the TV one), then tests on the Redmi phone and the Philips Android TV.
+P2 is complete in code.
+
+### P3 progress
+
+Owner's decisions (2026-12-07): the phone TV guide is a channel schedule (a list per channel), not a narrow grid; phone pairing (the QR code to type a login or key on another phone) is hidden in the Smartphone layout, where the phone types into its own fields.
+
+- **TV guide** (`screens/phone/phone-guide-screen.ts`): the guide's data logic moved unchanged into `screens/guide-data.ts` (programmes with the short-EPG fallback, reminder / recording / recorded marks, catch-up, what a programme tap does); the TV grid uses it and its tests pass unchanged. The phone Live TV has a Guide button (calendar icon) beside the search field: it opens the shown list from its first channel. One channel at a time, from 2 hours back to 24 hours ahead, under day headings; the programme on now is marked with its progress and brought into view. ‹ › and a window of 21 channel chips change the channel (never the whole list). A tap on the programme on now watches the channel (zapping over the same list); on another programme: its recording, catch-up, or the details with Remind me / Record / AI info / Search. No video plays behind the phone guide.
+- Fix (TV and Android TV, also Samsung): a late redraw of the Live TV info panel could restart the small preview after the guide had opened, taking the video from the guide and shrinking it to the preview box (seen as an intermittent test failure). The Live TV screen no longer starts its preview while another screen is on top.
+
+- **Phone pairing hidden**: in the Smartphone layout AI settings no longer offer "API key with phone (QR)" (the key is typed on the phone itself); the phone playlist form already had no QR panel. The TV layout and Samsung keep pairing.
+- **Recordings**: not applicable to Android. Recording to a USB drive is Samsung only (the recorder needs the platform's record drive, which the Android platform does not provide), so there is no Recordings screen to adapt.
+- **Manage categories** (`screens/phone/phone-category-sheet.ts`): the last chip on the phone Live TV and Movies / Series opens a full-screen sheet. A tap on a category hides or shows it; ▲ ▼ move it; Hide all / Show all and Restore defaults (asks first, Cancel first) on top. Every change is saved at once with the same category preferences as the TV manager, so a choice made on the phone also applies in the TV layout. Rows are added in steps of 60. Android Back and the top bar arrow close the sheet; the chips then follow the new order (the shown category stays if still listed, else All).
+
+Still to do in P3: phone versions of the PIN pad and the audio & subtitles sheet (both already work on the phone through tap steering; the phone versions are about size and direct taps), and the account details page. Then tests on the Redmi phone and the Philips Android TV.
 
 Known gaps found while building P2:
 

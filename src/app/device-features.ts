@@ -27,6 +27,8 @@ import { createPhoneVodScreen } from '../screens/phone/phone-vod-screen.ts';
 import type { VodDetailsDeps } from '../screens/vod-details-screen.ts';
 import type { VodDetailsParams } from '../screens/vod-browse-screen.ts';
 import { createPhoneDetailsScreen } from '../screens/phone/phone-details-screen.ts';
+import type { TouchControls, TouchPlayerApi } from '../screens/player-touch.ts';
+import { createPhonePlayerControls } from '../screens/phone/phone-player-controls.ts';
 
 /** The deps each phone screen takes: the same object bootstrap builds for the TV screen (D10). */
 export interface PhoneScreenDeps {
@@ -67,6 +69,8 @@ export interface DeviceFeatures {
   afterChoice(fn: () => void): void;
   /** The screen now on top (phone tab bar). */
   watchTop(screen: string): void;
+  /** Touch controls over a player in the phone layout; null = the TV controls. */
+  playerControls(api: TouchPlayerApi): TouchControls | null;
   settings(): DeviceSettings;
   /** In the phone layout, the phone version of a screen (D10); null = the TV screen as usual. */
   screen<K extends keyof PhoneScreenDeps>(id: K, deps: PhoneScreenDeps[K], params: Record<string, unknown>, nav: Router): Screen | null;
@@ -114,6 +118,10 @@ export function createDeviceFeatures(d: DeviceFeatureDeps): DeviceFeatures | nul
     firstScreen: ask ? DEVICE_SETUP : '',
     afterChoice: function (fn) { if (layout === 'ask' && ask) { waiting.push(fn); } else { fn(); } },
     watchTop: function (screen) { if (tabs) { tabs.setTop(screen); } },
+    playerControls: function (api) {
+      if (control.current() !== 'phone' || layout === 'ask') { return null; }
+      return createPhonePlayerControls(d.doc, t, api);
+    },
     settings: function () {
       return {
         title: t('set.device'),

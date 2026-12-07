@@ -60,6 +60,7 @@ import { clear, h } from '../utils/dom.ts';
 import { nextEpisode } from '../content/next-episode.ts';
 import type { Episode, VodItem } from '../models/content.ts';
 import { progressKey } from '../services/progress.ts';
+import type { TouchControls, TouchControlsFactory, TouchPlayerApi } from './player-touch.ts';
 
 export interface VodPlayerDeps {
   doc: Document;
@@ -85,6 +86,8 @@ export interface VodPlayerDeps {
   subtitleTranslate?: SubtitleTranslateDeps | null;
   /** Lupin B: downloaded online subtitles kept on the USB drive (absent: always downloaded). */
   subtitleCache?: OnlineDeps['cache'] | null;
+  /** Multi-device Android: touch controls over the picture in the phone layout (null = the TV bar). */
+  touchControls?: TouchControlsFactory | null;
 }
 
 /** AI-05 wiring from the app: one AI request, the USB store, whether AI is switched on. */
@@ -747,6 +750,16 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, nav:
   let audioApplied = false;
   let textApplied = false;
   let seekableShown = true;
+  /** The audio and subtitle sheet (the subtitles button). */
+  function openTracks(): void {
+    online.retryKeep();
+    const cur = ctl.tracks();
+    closeResults();
+    sheet.open(cur, subtitles.options(cur), onlineList(), lookList(), syncList());
+    sheet.focusKey(subtitles.active(cur).key);
+    paintFocus();
+  }
+  let touch: TouchControls | null = null;
   const toast = h(d.doc, 'div', { className: 'ss-toast is-hidden' });
   const status = h(d.doc, 'div', { className: 'ss-player__status is-empty' });
 
@@ -1051,7 +1064,34 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, nav:
     showBar(false);
   }
 
-  return {
+  /** The interface the phone touch controls call (player-touch.ts): the same actions as the remote. */
+  function touchApi(): TouchPlayerApi {
+    function key(k: RemoteKeyEvent['key']): void { screen.onKey({ key: k, repeat: false, heldMs: 0, code: 0 }); }
+    return {
+      live: false,
+      title: function () { return p.title; },
+      sub: function () { return ''; },
+      state: function () { const s = ctl.state(); return { phase: s.phase, positionMs: s.positionMs, durationMs: s.durationMs, seekable: s.seekable }; },
+      onChange: function (fn) { return ctl.onChange(function () { fn(); }); },
+      key: key,
+      back: function () { nav.handleKey({ key: 'back', repeat: false, heldMs: 0, code: 0 }); },
+      seekBy: function (ms) { endScrub(); seekBy(ms); },
+      seekTo: function (ms) {
+        const s = ctl.state();
+        endScrub();
+        if (!s.seekable) { noSeekNotice(s); return; }
+        ctl.seekTo(ms);
+      },
+      tracks: openTracks,
+      episodes: hasEpisodes ? openEpisodes : null,
+      busy: function () { return sheet.isOpen() || promptOpen; },
+      tapCloses: function () { return sheet.isOpen(); },
+      setTimer: d.setTimer,
+      clearTimer: d.clearTimer
+    };
+  }
+
+  const screen = {
     mount: function (layer: HostLayer) {
       const root = layer.element as HTMLElement;
       root.className += ' ss-layer--video';
@@ -1063,7 +1103,13 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, nav:
         h(d.doc, 'div', { className: 'ss-vbar__line' }, [bLeft, h(d.doc, 'div', { className: 'ss-vod__spacer' }), bTime]),
         h(d.doc, 'div', { className: 'ss-vbar__controls' }, [buttons[0], buttons[1], buttons[2], bState, h(d.doc, 'div', { className: 'ss-vod__spacer' }), buttons[3]].concat(hasEpisodes ? [buttons[4]] : []))
       ]));
-      root.appendChild(h(d.doc, 'div', { className: 'ss-player' }, [subs, status, bar, toast, sheet.element, prompt]));
+      // Phone layout: touch controls over the picture instead of the TV bar; sheets and the
+      // next-episode prompt stay above them.
+      touch = d.touchControls ? d.touchControls(touchApi()) : null;
+      const kids: HTMLElement[] = [subs, status, bar, toast];
+      if (touch) { kids.push(touch.element); }
+      kids.push(sheet.element, prompt);
+      root.appendChild(h(d.doc, 'div', { className: 'ss-player' + (touch ? ' ss-player--touch' : '') }, kids));
       paintFocus();
       offState = ctl.onChange(render);
       offLife = d.lifecycle.on(function (e) {
@@ -1162,7 +1208,7 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, nav:
           if (phase === 'error') {
             ctl.retry();
           } else if (zone === 'buttons') {
-            if (btn === 0) { seekBy(-10000); } else if (btn === 2) { seekBy(10000); } else if (btn === 3) { online.retryKeep(); const cur = ctl.tracks(); closeResults(); sheet.open(cur, subtitles.options(cur), onlineList(), lookList(), syncList()); sheet.focusKey(subtitles.active(cur).key); paintFocus(); } else if (btn === 4) { openEpisodes(); return true; } else { ctl.togglePause(); }
+            if (btn === 0) { seekBy(-10000); } else if (btn === 2) { seekBy(10000); } else if (btn === 3) { openTracks(); } else if (btn === 4) { openEpisodes(); return true; } else { ctl.togglePause(); }
           } else if (scrubbing) {
             // Jump to the cursor.
             const to = scrubMs;
@@ -1251,10 +1297,12 @@ export function createVodPlayerScreen(d: VodPlayerDeps, p: VodPlayerParams, nav:
       aiStop();
       online.destroy();
       subtitles.destroy();
+      if (touch) { touch.destroy(); touch = null; }
       ctl.destroy();
     },
     controller: function () { return ctl; },
     /** S2: the subtitle service of this player (S3 adds external subtitles through it). */
     subtitles: function () { return subtitles; }
   };
+  return screen;
 }

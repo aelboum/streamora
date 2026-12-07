@@ -1,6 +1,7 @@
 // Registers the Stage 5 screens: Live TV, the player, the TV guide, AI info (AI-08) and the
 // system-keyboard text entry, and
 // provides the text-entry choice (Samsung IME preferred, app keyboard as fallback).
+import type { TouchControlsFactory } from './player-touch.ts';
 import type { Router, Screen } from '../navigation/router.ts';
 import type { PlaylistService } from '../services/playlist-service.ts';
 import type { EpgService } from '../services/epg-service.ts';
@@ -32,6 +33,8 @@ import type { CategoryPrefsStore } from '../content/category-prefs.ts';
 
 export interface LiveScreenDeps {
   /** Phone layout (multi-device Android, D10): the phone version of a screen, or null for the TV one. */
+  /** Multi-device Android: touch controls over the player in the phone layout. */
+  touchControls?: TouchControlsFactory | null;
   phoneScreen?: (id: 'live-tv', deps: LiveTvDeps, params: Record<string, unknown>, nav: Router) => Screen | null;
   doc: Document;
   t: Translate;
@@ -145,7 +148,7 @@ export function registerLiveScreens(router: Router, d: LiveScreenDeps): void {
   router.register('player', function (p, nav) {
     return createPlayerScreen({
       doc: d.doc, t: d.t, epg: d.epg, lifecycle: d.lifecycle, setTimer: d.setTimer, clearTimer: d.clearTimer,
-      history: zapHistory, numberEntryMs: d.player.numberEntryMs, recorder: d.recorder, recLink: d.recLink,
+      history: zapHistory, numberEntryMs: d.player.numberEntryMs, recorder: d.recorder, recLink: d.recLink, touchControls: d.touchControls,
       createController: function (playlistId) {
         return createLiveController({
           engine: d.engine,

@@ -82,8 +82,9 @@ export const FOCUSABLE = ['ss-tile', 'ss-bar__item', 'ss-rail__item', 'ss-cat', 
   'ss-catman__restore', 'ss-catman__all', 'ss-nextep__button', 'ss-vod__sortbtn',
   // EliteStream Home M3U (theme system): cards, live cards, hero and empty-state buttons, rail items.
   'ss-m3u-card', 'ss-m3u-live', 'ss-m3u__btn', 'ss-m3u-rail__item',
-  // Multi-device Android: the first-launch device cards.
-  'ss-devsel-card'];
+  // Multi-device Android: the first-launch device cards; in the phone player, the channel list and
+  // the audio & subtitles sheet rows (the touch controls open them).
+  'ss-devsel-card', 'ss-chlist__row', 'ss-tracks__row'];
 
 function focusableOf(el: Element | null): HTMLElement | null {
   let n: Element | null = el;

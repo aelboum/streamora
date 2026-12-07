@@ -1,5 +1,6 @@
 // Registers the Stage 6 screens: movie/series browse, details and the VOD player.
 // The player uses the shared playback engine (the same AVPlay instance as Live TV).
+import type { TouchControlsFactory } from './player-touch.ts';
 import type { Router, Screen } from '../navigation/router.ts';
 import type { PlaylistService } from '../services/playlist-service.ts';
 import type { VodService } from '../services/vod-service.ts';
@@ -27,6 +28,8 @@ import type { Fingerprint } from '../subtitles/moviehash.ts';
 
 export interface VodScreenDeps {
   /** Phone layout (multi-device Android, D10): the phone version of a screen, or null for the TV one. */
+  /** Multi-device Android: touch controls over the player in the phone layout. */
+  touchControls?: TouchControlsFactory | null;
   phoneScreen?: (id: 'vod-browse' | 'vod-details', deps: VodBrowseDeps | VodDetailsDeps, params: Record<string, unknown>, nav: Router) => Screen | null;
   doc: Document;
   t: Translate;
@@ -88,6 +91,7 @@ export function registerVodScreens(router: Router, d: VodScreenDeps): void {
   });
   router.register('vod-player', function (p, nav) {
     return createVodPlayerScreen({
+      touchControls: d.touchControls,
       doc: d.doc, t: d.t, lifecycle: d.lifecycle, setTimer: d.setTimer, clearTimer: d.clearTimer, now: d.now, progress: d.progress, trackPrefs: d.trackPrefs, subtitleProviders: d.subtitleProviders,
       subtitleLog: function (s) { d.log.child('subs').info('subs: search', s); },
       subtitleChoices: d.subtitleChoices,

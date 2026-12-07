@@ -13,6 +13,7 @@
 // The banner (number, logo, name, now/next, state) appears immediately on every zap; the stream
 // opens after the controller's debounce. Recently watched is recorded when the picture starts.
 import type { HostLayer, Router, Screen } from '../navigation/router.ts';
+import type { TouchControls, TouchControlsFactory, TouchPlayerApi } from './player-touch.ts';
 import type { RemoteKeyEvent } from '../navigation/key-router.ts';
 import type { LiveController, LiveState } from '../player/live-controller.ts';
 import type { EpgService } from '../services/epg-service.ts';
@@ -46,6 +47,8 @@ export interface PlayerDeps {
   /** Recording to a USB drive (absent where the platform has none). */
   recorder?: Recorder | null;
   recLink?: RecordLink | null;
+  /** Multi-device Android: touch controls over the picture in the phone layout (null = remote only). */
+  touchControls?: TouchControlsFactory | null;
 }
 
 const BANNER_MS = 5000;
@@ -55,7 +58,7 @@ const NOTE_MS = 2000;
 /** Recording notes are longer; the second press that stops must come within this time. */
 const REC_NOTE_MS = 5000;
 
-export function createPlayerScreen(d: PlayerDeps, p: PlayerParams, _nav: Router): Screen & { controller(): LiveController } {
+export function createPlayerScreen(d: PlayerDeps, p: PlayerParams, nav: Router): Screen & { controller(): LiveController } {
   const t = d.t;
   const ctl = d.createController(p.playlistId);
   // Stage 10: the list being zapped through; a number or previous channel found only outside it
@@ -366,13 +369,36 @@ export function createPlayerScreen(d: PlayerDeps, p: PlayerParams, _nav: Router)
     recorder.start(p.playlistId, c, now ? now.title : '', now ? { start: now.start } : undefined);
   }
 
-  return {
+  let touch: TouchControls | null = null;
+  /** The interface the phone touch controls call (player-touch.ts): the remote's keys. */
+  function touchApi(): TouchPlayerApi {
+    return {
+      live: true,
+      title: function () { const c = channelAt(pos); return (c.num ? c.num + '  ' : '') + c.name; },
+      sub: function () { const now = d.epg.nowNext(channelAt(pos)).now; return now ? now.title : ''; },
+      state: function () { const s = ctl.state(); return { phase: s.phase, positionMs: 0, durationMs: 0, seekable: false }; },
+      onChange: function (fn) { return ctl.onChange(function () { fn(); }); },
+      key: function (k) { screen.onKey({ key: k, repeat: false, heldMs: 0, code: 0 }); },
+      back: function () { nav.handleKey({ key: 'back', repeat: false, heldMs: 0, code: 0 }); },
+      busy: function () { return listOpen || entry.active(); },
+      tapCloses: function () { return listOpen; },
+      setTimer: d.setTimer,
+      clearTimer: d.clearTimer
+    };
+  }
+
+  const screen = {
     mount: function (layer: HostLayer) {
       const root = layer.element as HTMLElement;
       root.className += ' ss-layer--video';
       setPlaying(true);
       banner.appendChild(h(d.doc, 'div', { className: 'ss-banner__row' }, [bNum, bLogo, h(d.doc, 'div', { className: 'ss-banner__text' }, [bName, bNow, bNext]), bState]));
-      root.appendChild(h(d.doc, 'div', { className: 'ss-player' }, [status, banner, chPanel, numBox, recBadge]));
+      // Phone layout: touch controls over the picture instead of the banner; the channel list stays above.
+      touch = d.touchControls ? d.touchControls(touchApi()) : null;
+      const kids: HTMLElement[] = [status, banner];
+      if (touch) { kids.push(touch.element); }
+      kids.push(chPanel, numBox, recBadge);
+      root.appendChild(h(d.doc, 'div', { className: 'ss-player' + (touch ? ' ss-player--touch' : '') }, kids));
       if (recorder) { paintRec(recorder.state()); offRec = recorder.onChange(paintRec); }
       offState = ctl.onChange(render);
       offLife = d.lifecycle.on(function (e) {
@@ -462,8 +488,10 @@ export function createPlayerScreen(d: PlayerDeps, p: PlayerParams, _nav: Router)
       if (offRec) { offRec(); }
       if (offState) { offState(); }
       if (offLife) { offLife(); }
+      if (touch) { touch.destroy(); touch = null; }
       ctl.destroy();
     },
     controller: function () { return ctl; }
   };
+  return screen;
 }

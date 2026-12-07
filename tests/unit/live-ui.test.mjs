@@ -3,6 +3,7 @@
 // the fake playback engine and a fake DOM. Covers channel and category navigation, favourites,
 // recently watched, search, channel details, previous/next channel, player state and errors,
 // the system-keyboard (IME) strategy, and performance with 1,000 / 10,000 / 50,000 channels.
+import { createPhonePlayerControls } from '../../src/screens/phone/phone-player-controls.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -104,7 +105,8 @@ async function setup(opts = {}) {
     preview: opts.preview ? { debounceMs: opts.debounceMs || 60, quietMs: opts.quietMs } : null,
     parental: opts.parental || null,
     ai: opts.ai || null,
-    phoneScreen: opts.phone ? (id, deps, p, nav) => createPhoneLiveScreen(deps, p, nav) : undefined
+    phoneScreen: opts.phone ? (id, deps, p, nav) => createPhoneLiveScreen(deps, p, nav) : undefined,
+    touchControls: opts.touchControls ? (api) => createPhonePlayerControls(doc, t, api) : undefined
   });
   router.register('diagnostics', () => ({ mount() {}, onShow() {}, onHide() {}, onKey: () => false, onBack: () => false, destroy() {} }));
   let k = 0;
@@ -716,4 +718,33 @@ test('phone Live TV: windowed rows for a large list, groups as chips, search, fa
   assert.equal(env.lists.favourites(env.pl.id).length, 1);
   hits[0].dispatch('click');
   assert.deepEqual(env.router.stack(), ['live-tv', 'player']);
+});
+
+// Multi-device Android P2: touch controls over the live player (phone layout only).
+test('phone live player controls: channel name, next / previous channel, channel list (a tap beside it closes it), ← leaves', async () => {
+  const ev = (x) => ({ stopPropagation() {}, preventDefault() {}, clientX: x || 0 });
+  const env = await setup({ phone: true, touchControls: true, m3u: makeM3u(30, 3) });
+  env.router.push('live-tv', { playlistId: env.pl.id });
+  await until(() => env.layer().findAll('ss-plive-row').length > 0, 30000, 'phone rows');
+  env.layer().findAll('ss-plive-row').filter((r) => r.style.display !== 'none')[0].dispatch('click');
+  assert.deepEqual(env.router.stack(), ['live-tv', 'player']);
+  const L = env.layer();
+  const one = (c) => L.findAll(c)[0];
+  assert.equal(L.findAll('ss-ptouch').length, 1, 'touch layer over the picture');
+  assert.equal(L.findAll('ss-ptouch__seek').length, 0, 'no seek bar on live TV');
+  const first = one('ss-ptouch__title').textContent;
+  assert.match(first, /Channel/);
+  one('ss-ptouch__chup').dispatch('click', ev());
+  assert.notEqual(one('ss-ptouch__title').textContent, first, 'next channel');
+  one('ss-ptouch__chdown').dispatch('click', ev());
+  assert.equal(one('ss-ptouch__title').textContent, first, 'previous channel');
+  one('ss-ptouch__channels').dispatch('click', ev());
+  assert.ok(!/is-hidden/.test(one('ss-chlist').className), 'channel list open');
+  assert.match(one('ss-ptouch__ui').className, /is-hidden/, 'controls step aside');
+  one('ss-ptouch').dispatch('click', ev(300));
+  assert.match(one('ss-chlist').className, /is-hidden/, 'a tap beside the list closes it');
+  assert.equal(env.router.stack().slice(-1)[0], 'player');
+  one('ss-ptouch__back').dispatch('click', ev());
+  assert.deepEqual(env.router.stack(), ['live-tv']);
+  env.router.resetTo('playlists'); // stops the Live TV clock
 });

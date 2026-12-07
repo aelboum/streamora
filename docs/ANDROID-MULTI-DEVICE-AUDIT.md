@@ -88,7 +88,9 @@ Other facts:
 
 Tests are in `tests/unit/phone-screens.test.mjs` (and the phone Live TV and Movies tests in `tests/unit/live-ui.test.mjs` and `tests/unit/vod-ui.test.mjs`). They cover the shared save code, the phone Home helpers, the phone screens appearing in the Smartphone layout only, and the TV screens staying the same on Android TV and Samsung.
 
-Still to do in P2: Search and the player's touch controls.
+- **Player touch controls** (`screens/phone/phone-player-controls.ts`, owner's choice: a touch layer, not separate phone players). The live and movie / episode players keep all playback logic and offer a small interface (`screens/player-touch.ts`); in the Smartphone layout a control layer lies over the picture. Tap the picture to show or hide it (it hides after 4 s while playing). Movies and episodes: −10 s / play-pause / +10 s, a seek bar to drag (the jump happens on release), a double tap on the left or right third skips 10 s, and buttons for audio & subtitles and episodes. Live: previous / next channel, play-pause and the channel list. The ← arrow is the remote's Back, and a tap beside an open sheet or channel list closes it. The player and its TV-sized parts (status, subtitles, the audio & subtitles sheet, channel list, next-episode prompt) are scaled to the phone screen. Channel-list and sheet rows became tap targets. Samsung and the TV layout keep the TV bar (tests check this).
+
+Still to do in P2: Search.
 
 Known gaps found while building P2:
 

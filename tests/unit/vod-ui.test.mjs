@@ -4,6 +4,7 @@
 // the fake playback engine and a fake DOM. Includes a Live TV ↔ VOD regression on the shared engine.
 import { createPhoneVodScreen, gridFor } from '../../src/screens/phone/phone-vod-screen.ts';
 import { createPhoneDetailsScreen } from '../../src/screens/phone/phone-details-screen.ts';
+import { createPhonePlayerControls } from '../../src/screens/phone/phone-player-controls.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRouter } from '../../src/navigation/router.ts';
@@ -107,6 +108,7 @@ async function setup(opts = {}) {
   // Stage 14: Manage categories only where a test asks for it (it adds a category row too).
   const catPrefs = opts.catPrefs ? createCategoryPrefsStore(kv) : null;
   registerVodScreens(router, { doc, t, playlists, vod, progress, trackPrefs, parental, myList, catPrefs, memoryMB: opts.memoryMB, minFreeMB: opts.memoryMB ? 150 : 0, lifecycle, engine: fe.engine, openText, openLiveText, now, ...timers, log, prepareTimeoutMs: 15000,
+    touchControls: opts.touch ? (api) => createPhonePlayerControls(doc, t, api) : undefined,
     phoneScreen: opts.phone ? (id, deps, pp, nav) => (id === 'vod-details' ? createPhoneDetailsScreen(deps, pp, nav) : createPhoneVodScreen(deps, pp, nav)) : undefined });
   router.register('diagnostics', () => ({ mount() {}, onShow() {}, onHide() {}, onKey: () => false, onBack: () => false, destroy() {} }));
   router.register('home', (_p, nav) => createHomeScreen({ doc, t, playlists, vod, progress, parental, now, ...timers }, nav));
@@ -1895,4 +1897,40 @@ test('phone Details: movie Play and My List, series seasons and episodes, episod
   assert.equal(ep.progress.section, 'series');
   assert.ok(ep.series && ep.series.seasons.length === 2, 'the player gets the series for the next episode');
   env.router.resetTo('playlists'); // closes the player (its timers)
+});
+
+// Multi-device Android P2: touch controls over the movie player (phone layout only).
+test('phone player controls: pause, ±10 s, drag-free seek, subtitle sheet, tap beside it closes it, ← leaves; TV bar without them', async () => {
+  const ev = (x) => ({ stopPropagation() {}, preventDefault() {}, clientX: x || 0 });
+  const tv = await setup();
+  await startMovie(tv);
+  assert.equal(tv.layer().findAll('ss-ptouch').length, 0, 'TV layout: no touch layer');
+  assert.ok(!/ss-player--touch/.test(tv.layer().findAll('ss-player')[0].className), 'TV layout: the TV bar stays');
+  tv.router.resetTo('playlists');
+
+  const env = await setup({ touch: true });
+  await startMovie(env);
+  const L = env.layer();
+  const btn = (c) => L.findAll(c)[0];
+  assert.equal(L.findAll('ss-ptouch').length, 1, 'touch layer over the picture');
+  assert.match(L.findAll('ss-player')[0].className, /ss-player--touch/);
+  assert.match(btn('ss-ptouch__title').textContent, /\S/, 'title shown');
+  await until(() => L.findAll('ss-ptouch__time')[1].textContent.startsWith('−'), 3000, 'remaining time');
+  const ops = () => env.fe.calls.map((c) => c.op);
+  btn('ss-ptouch__main').dispatch('click', ev());
+  assert.ok(ops().includes('pause'), 'play/pause pauses');
+  btn('ss-ptouch__main').dispatch('click', ev());
+  assert.ok(ops().includes('resume'), 'and resumes');
+  const seeks = () => env.fe.calls.filter((c) => c.op === 'seek').length;
+  const before = seeks();
+  btn('ss-ptouch__fwd10').dispatch('click', ev());
+  await until(() => seeks() > before, 3000, '+10 s seek');
+  assert.equal(L.findAll('ss-tracks').length && !/is-hidden/.test(L.findAll('ss-tracks')[0].className) ? 'open' : 'closed', 'closed');
+  btn('ss-ptouch__tracks').dispatch('click', ev());
+  assert.match(btn('ss-ptouch__ui').className, /is-hidden/, 'controls step aside for the sheet');
+  btn('ss-ptouch').dispatch('click', ev(10)); // a tap beside the sheet
+  btn('ss-ptouch').dispatch('click', ev(10));
+  assert.equal(top(env), 'vod-player', 'the tap closed the sheet, not the player');
+  btn('ss-ptouch__back').dispatch('click', ev());
+  assert.notEqual(top(env), 'vod-player', '← leaves the player');
 });

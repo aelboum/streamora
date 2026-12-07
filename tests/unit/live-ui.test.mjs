@@ -102,7 +102,7 @@ async function setup(opts = {}) {
   const lifecycle = { on: (cb) => { lifeCbs.push(cb); return () => lifeCbs.splice(lifeCbs.indexOf(cb), 1); } };
   registerPlaylistScreens(router, { doc, playlists, t, now: clockNow, ...timers, openText: textOpener(!!opts.ime), live: true });
   registerLiveScreens(router, {
-    doc, t, playlists, epg, lists, lifecycle, engine: fe.engine, textInput, preferIme: !!opts.ime, touch: !!opts.touch, now: clockNow, ...timers, log,
+    doc, t, playlists, epg, lists, lifecycle, engine: fe.engine, textInput, preferIme: !!opts.ime, touch: !!opts.touch, phoneLayout: opts.phone ? () => true : undefined, now: clockNow, ...timers, log,
     player: { bufferSec: 2, prepareTimeoutMs: 15000, zapDebounceMs: 40, retryDelaysMs: [50, 50, 50] },
     preview: opts.preview ? { debounceMs: opts.debounceMs || 60, quietMs: opts.quietMs } : null,
     parental: opts.parental || null,
@@ -350,6 +350,21 @@ test('Keyboard on a touch screen (Android): the hints say tap, not OK or TV keyb
   assert.equal(/TV keyboard/.test(env.layer().textContent), false);
   env.press('back'); // leave the field
   assert.match(env.layer().textContent, /Tap the field to type again\./);
+});
+
+// Phone fix (2026-12-07): in the Smartphone layout the sheet offers no on-screen (TV) keyboard;
+// an Android TV keeps it.
+test('Keyboard on a phone: no On-screen keyboard button; on an Android TV it stays', async () => {
+  for (const phone of [false, true]) {
+    const env = await setup({ ime: true, touch: true, phone });
+    env.router.openOverlay('text-entry', { title: 'Key', value: '', mode: 'secret', maxLength: 80, onDone() {} });
+    await sleep(5);
+    const text = env.doc.body.textContent;
+    assert.equal(/On-screen keyboard/.test(text), !phone, phone ? 'phone: no button' : 'TV: button');
+    assert.match(text, /Done/);
+    assert.match(text, /Cancel/);
+    env.router.closeOverlay && env.router.closeOverlay();
+  }
 });
 
 test('Keyboard strategy: Samsung IME preferred, Back closes the IME first, Done/Cancel keys, password input, fallback keeps the text', async () => {

@@ -51,6 +51,8 @@ export interface LiveScreenDeps {
   openLiveText?: OpenLiveText;
   /** Touch screen (Android): text entry hints say "tap". */
   touch?: boolean;
+  /** Smartphone layout on now (the text entry sheet then has no "App keyboard" button). */
+  phoneLayout?: () => boolean;
   now: () => number;
   setTimer: (fn: () => void, ms: number) => unknown;
   clearTimer: (h: unknown) => void;
@@ -196,6 +198,6 @@ export function registerLiveScreens(router: Router, d: LiveScreenDeps): void {
     return createAiInfoOverlay({ doc: d.doc, t: d.t, ai: d.ai || null }, p as unknown as AiInfoParams, nav);
   });
   router.register('text-entry', function (p, nav) {
-    return createTextEntryOverlay({ doc: d.doc, t: d.t, textInput: d.textInput, setTimer: d.setTimer, touch: !!d.touch }, p as unknown as KeyboardParams, nav);
+    return createTextEntryOverlay({ doc: d.doc, t: d.t, textInput: d.textInput, setTimer: d.setTimer, touch: !!d.touch, phone: d.phoneLayout }, p as unknown as KeyboardParams, nav);
   });
 }

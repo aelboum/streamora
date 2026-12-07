@@ -136,6 +136,8 @@ export async function build(mode, env, platform) {
   cpSync(join(root, 'src', 'index.html'), join(out, 'index.html'));
   cpSync(join(root, 'tizen', 'icon.png'), join(out, 'icon.png'));
   for (const f of ['splash.mp4', 'splash-logo.png']) cpSync(join(root, 'src', 'media', f), join(out, f));
+  // The portrait cut of the start film is for phones only (not in the Samsung package).
+  if (target === 'android') cpSync(join(root, 'src', 'media', 'splash-portrait.mp4'), join(out, 'splash-portrait.mp4'));
   // Bundled fonts (WOFF2 + licence files), referenced by app.css as fonts/<file>.
   cpSync(join(root, 'src', 'fonts'), join(out, 'fonts'), { recursive: true });
   if (target === 'all' || target === 'tizen') {

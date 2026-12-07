@@ -58,7 +58,10 @@ function start(): void {
     let film: SplashPlayer | null = null;
     const packageUri = platform.packageUri;
     if (platform.name === 'android') {
-      film = elementPlayer(document, 'splash.mp4');
+      // A phone held upright gets the portrait cut of the film (same design laid out for a phone:
+      // larger logo, loading bar 40 % of the width); a TV or a turned phone the 16:9 film.
+      const upright = window.innerHeight > window.innerWidth;
+      film = elementPlayer(document, upright ? 'splash-portrait.mp4' : 'splash.mp4');
     } else if (ctx.engine && packageUri) {
       film = enginePlayer(ctx.engine, function () { return packageUri('splash.mp4'); });
     }

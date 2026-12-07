@@ -948,7 +948,8 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
       phoneScreen: function (id, deps, p, nav) { return devices ? devices.screen(id, deps, p, nav) : null; },
       touchControls: function (api) { return devices ? devices.playerControls(api) : null; },
       doc: doc, t: t, playlists: ctx.playlists, epg: ctx.epg, lists: ctx.lists, lifecycle: ctx.lifecycle, engine: ctx.engine,
-      textInput: ctx.textInput, preferIme: preferIme, openLiveText: liveText, touch: ctx.platform.name === 'android', now: now, setTimer: tm.setTimer, clearTimer: tm.clearTimer, log: ctx.log, parental: ctx.parental,
+      textInput: ctx.textInput, preferIme: preferIme, openLiveText: liveText, touch: ctx.platform.name === 'android',
+      phoneLayout: function () { return !!devices && devices.phoneLayout(); }, now: now, setTimer: tm.setTimer, clearTimer: tm.clearTimer, log: ctx.log, parental: ctx.parental,
       // Stage 14: Manage categories (not opened below the 150 MB floor).
       catPrefs: ctx.catPrefs, place: createLivePlaceStore(ctx.kv), slow: createSlowChannelStore(ctx.kv, now), memoryMB: ctx.memory.freeMB, minFreeMB: ctx.memory.workFloorMB,
       // AI-08: AI info in the TV guide and Live TV (Red key / "AI info"); off until set up.

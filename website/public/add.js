@@ -98,9 +98,9 @@
       var l = trim($('m3uLink').value), e = trim($('m3uEpg').value);
       if (!LINK_RE.test(l)) { return { error: 'The playlist link must start with http:// or https:// and contain no spaces.' }; }
       if (e && !LINK_RE.test(e)) { return { error: 'The guide (EPG) address must start with http:// or https:// and contain no spaces.' }; }
-      // Really an Xtream login: many providers refuse the download (HTTP 884). With an own guide the TV asks.
-      var x = !e && /\/(?:get|player_api)\.php\?/i.test(l) ? login(l) : null;
-      if (x && SERVER_RE.test(x.s)) { return { v: 1, p: 'xtream', x: { s: x.s, u: x.u, w: x.w, n: n }, converted: true }; }
+      // Sent as typed. A link with an Xtream login is decided on the TV: it asks, and "Add as Xtream
+      // account" first tries the Xtream login there; a provider without one (Strong 8K, 2026-12-07)
+      // keeps the M3U link (app 0.3.13, playlist-form-save.ts addLinkAsXtream).
       return { v: 1, p: 'm3u', x: { l: l, e: e, n: n } };
     }
     split();
@@ -128,8 +128,6 @@
     if (key.length !== 8) { say('Enter the device key shown on your TV (8 characters).', 'err'); return; }
     var p = payload();
     if (p.error) { say(p.error, 'err'); return; }
-    var converted = !!p.converted;
-    delete p.converted;
     var msg = new TextEncoder().encode(JSON.stringify(p));
     if (msg.length > 1100) { say('The details are too long to send.', 'err'); return; }
     busy = true;
@@ -149,7 +147,7 @@
       $('xtPass').value = '';
       $('xtUser').value = '';
       $('m3uLink').value = '';
-      say((converted ? 'Sent as an Xtream login, because this link contains one: more reliable, and it also gives you movies and series. ' : 'Sent. ') + 'Open EliteStream on your TV and choose Add.', 'ok');
+      say('Sent. Open EliteStream on your TV and choose Add.', 'ok');
       fin();
     }).catch(function (e) {
       say(e instanceof TypeError ? 'No connection. Try again.' : e.message, 'err');

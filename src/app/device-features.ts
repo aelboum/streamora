@@ -24,6 +24,9 @@ import type { LiveTvDeps, LiveTvParams } from '../screens/live-tv-screen.ts';
 import { createPhoneLiveScreen } from '../screens/phone/phone-live-screen.ts';
 import type { VodBrowseDeps, VodBrowseParams } from '../screens/vod-browse-screen.ts';
 import { createPhoneVodScreen } from '../screens/phone/phone-vod-screen.ts';
+import type { VodDetailsDeps } from '../screens/vod-details-screen.ts';
+import type { VodDetailsParams } from '../screens/vod-browse-screen.ts';
+import { createPhoneDetailsScreen } from '../screens/phone/phone-details-screen.ts';
 
 /** The deps each phone screen takes: the same object bootstrap builds for the TV screen (D10). */
 export interface PhoneScreenDeps {
@@ -32,6 +35,7 @@ export interface PhoneScreenDeps {
   settings: SettingsDeps;
   'live-tv': LiveTvDeps;
   'vod-browse': VodBrowseDeps;
+  'vod-details': VodDetailsDeps;
 }
 
 export interface DeviceFeatureDeps {
@@ -122,6 +126,11 @@ export function createDeviceFeatures(d: DeviceFeatureDeps): DeviceFeatures | nul
       if (control.current() !== 'phone' || layout === 'ask') { return null; }
       if (id === 'home') { return createPhoneHomeScreen(deps as PhoneScreenDeps['home'], nav); }
       if (id === 'vod-browse') { return createPhoneVodScreen(deps as VodBrowseDeps, params as unknown as VodBrowseParams, nav); }
+      if (id === 'vod-details') {
+        const dd = deps as VodDetailsDeps;
+        // Phone strings ("Show more") come from the device table; every other key from the app's.
+        return createPhoneDetailsScreen({ doc: dd.doc, t: deviceTranslator(d.lang, dd.t), vod: dd.vod, progress: dd.progress, parental: dd.parental, myList: dd.myList }, params as unknown as VodDetailsParams, nav);
+      }
       if (id === 'live-tv') { return createPhoneLiveScreen(deps as LiveTvDeps, params as unknown as LiveTvParams, nav); }
       if (id === 'settings') { return createPhoneSettingsScreen(deps as SettingsDeps, nav); }
       if (id === 'playlist-form') { return createPhonePlaylistForm(deps as FormDeps, params as unknown as FormParams, nav); }

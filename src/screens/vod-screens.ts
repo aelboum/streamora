@@ -12,7 +12,7 @@ import type { OpenText } from './live-screens.ts';
 import { createVodBrowseScreen } from './vod-browse-screen.ts';
 import type { VodBrowseDeps, VodBrowseParams, VodDetailsParams } from './vod-browse-screen.ts';
 import { createVodDetailsScreen } from './vod-details-screen.ts';
-import type { VodPlayerParams } from './vod-details-screen.ts';
+import type { VodDetailsDeps, VodPlayerParams } from './vod-details-screen.ts';
 import { createVodPlayerScreen } from './vod-player-screen.ts';
 import type { ProgressStore } from '../services/progress.ts';
 import type { TrackPrefStore } from '../services/track-prefs.ts';
@@ -27,7 +27,7 @@ import type { Fingerprint } from '../subtitles/moviehash.ts';
 
 export interface VodScreenDeps {
   /** Phone layout (multi-device Android, D10): the phone version of a screen, or null for the TV one. */
-  phoneScreen?: (id: 'vod-browse', deps: VodBrowseDeps, params: Record<string, unknown>, nav: Router) => Screen | null;
+  phoneScreen?: (id: 'vod-browse' | 'vod-details', deps: VodBrowseDeps | VodDetailsDeps, params: Record<string, unknown>, nav: Router) => Screen | null;
   doc: Document;
   t: Translate;
   playlists: PlaylistService;
@@ -81,7 +81,10 @@ export function registerVodScreens(router: Router, d: VodScreenDeps): void {
     return createVodBrowseScreen(bd, p as unknown as VodBrowseParams, nav);
   });
   router.register('vod-details', function (p, nav) {
-    return createVodDetailsScreen({ doc: d.doc, t: d.t, vod: d.vod, progress: d.progress, parental: d.parental, myList: d.myList }, p as unknown as VodDetailsParams, nav);
+    const dd: VodDetailsDeps = { doc: d.doc, t: d.t, vod: d.vod, progress: d.progress, parental: d.parental, myList: d.myList };
+    const phone = d.phoneScreen ? d.phoneScreen('vod-details', dd, p, nav) : null;
+    if (phone) { return phone; }
+    return createVodDetailsScreen(dd, p as unknown as VodDetailsParams, nav);
   });
   router.register('vod-player', function (p, nav) {
     return createVodPlayerScreen({

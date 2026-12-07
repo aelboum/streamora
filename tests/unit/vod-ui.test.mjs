@@ -3,6 +3,7 @@
 // VodService and EpgService (memory stores, fake HTTP server with synthetic Xtream responses),
 // the fake playback engine and a fake DOM. Includes a Live TV ↔ VOD regression on the shared engine.
 import { createPhoneVodScreen, gridFor } from '../../src/screens/phone/phone-vod-screen.ts';
+import { createPhoneDetailsScreen } from '../../src/screens/phone/phone-details-screen.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRouter } from '../../src/navigation/router.ts';
@@ -106,7 +107,7 @@ async function setup(opts = {}) {
   // Stage 14: Manage categories only where a test asks for it (it adds a category row too).
   const catPrefs = opts.catPrefs ? createCategoryPrefsStore(kv) : null;
   registerVodScreens(router, { doc, t, playlists, vod, progress, trackPrefs, parental, myList, catPrefs, memoryMB: opts.memoryMB, minFreeMB: opts.memoryMB ? 150 : 0, lifecycle, engine: fe.engine, openText, openLiveText, now, ...timers, log, prepareTimeoutMs: 15000,
-    phoneScreen: opts.phone ? (id, deps, pp, nav) => createPhoneVodScreen(deps, pp, nav) : undefined });
+    phoneScreen: opts.phone ? (id, deps, pp, nav) => (id === 'vod-details' ? createPhoneDetailsScreen(deps, pp, nav) : createPhoneVodScreen(deps, pp, nav)) : undefined });
   router.register('diagnostics', () => ({ mount() {}, onShow() {}, onHide() {}, onKey: () => false, onBack: () => false, destroy() {} }));
   router.register('home', (_p, nav) => createHomeScreen({ doc, t, playlists, vod, progress, parental, now, ...timers }, nav));
   router.register('pin-dialog', (pp, nav) => createPinDialog({ doc, t, parental, openText }, pp, nav));
@@ -1848,4 +1849,50 @@ test('phone Movies: grid fits the width, windowed cards read page by page, chips
   await until(() => titles().indexOf(first) >= 0, 5000, 'search result');
   shown().filter((c) => c.findAll('ss-pvod-card__title')[0].textContent === first)[0].dispatch('click');
   await until(() => env.router.stack().slice(-1)[0] === 'vod-details', 5000, 'details');
+});
+
+// Multi-device Android P2: the phone details page (taps; the player gets the same as on the TV).
+test('phone Details: movie Play and My List, series seasons and episodes, episode plays with its series', async () => {
+  const env = await setup({ phone: true, myList: true });
+  const pushed = [];
+  env.router.setPushGuard((id, params) => { pushed.push({ id, params }); return true; });
+  const shown = () => env.layer().findAll('ss-pvod-card').filter((c) => c.style.display !== 'none');
+  const ready = () => shown().length > 0 && shown().every((c) => c.findAll('ss-pvod-card__title')[0].textContent !== '');
+  const btns = () => env.layer().findAll('ss-pdet__actions')[0].findAll('ss-pbtn');
+  const labels = () => btns().map((b) => b.textContent);
+
+  env.router.push('vod-browse', { playlistId: env.pl.id, section: 'movie' });
+  await until(ready, 20000, 'movie titles');
+  shown()[0].dispatch('click');
+  await until(() => top(env) === 'vod-details' && env.layer().findAll('ss-pdet').length === 1, 5000, 'phone details');
+  assert.equal(env.layer().findAll('ss-details').length, 0, 'not the TV details');
+  assert.deepEqual(labels(), ['Play', 'Add to My List']);
+  btns()[1].dispatch('click');
+  assert.deepEqual(labels(), ['Play', 'Remove from My List']);
+  assert.equal(env.myList.list(env.pl.id, 'movie').length, 1, 'stored in My List');
+  btns()[0].dispatch('click');
+  await until(() => top(env) === 'vod-player', 5000, 'movie player');
+  const mp = pushed.filter((x) => x.id === 'vod-player').pop().params;
+  assert.equal(mp.progress.section, 'movie');
+  assert.equal(mp.startMs, 0);
+  env.router.resetTo('playlists');
+
+  env.router.push('vod-browse', { playlistId: env.pl.id, section: 'series' });
+  await until(ready, 20000, 'series titles');
+  const first = shown().filter((c) => c.findAll('ss-pvod-card__title')[0].textContent === 'City Lights')[0];
+  first.dispatch('click');
+  await until(() => env.layer().findAll('ss-pdet-ep').length > 0, 5000, 'episodes');
+  const seasons = () => env.layer().findAll('ss-pdet__seasons')[0].findAll('ss-plive__chip');
+  const epNames = () => env.layer().findAll('ss-pdet-ep__name').map((x) => x.textContent);
+  assert.equal(seasons().length, 2);
+  assert.deepEqual(epNames(), ['1. Pilot 🎬', '2. Second']);
+  seasons()[1].dispatch('click');
+  assert.deepEqual(epNames(), ['1. S2 E1 – Début']);
+  seasons()[0].dispatch('click');
+  env.layer().findAll('ss-pdet-ep')[1].dispatch('click');
+  await until(() => top(env) === 'vod-player', 5000, 'episode player');
+  const ep = pushed.filter((x) => x.id === 'vod-player').pop().params;
+  assert.equal(ep.progress.section, 'series');
+  assert.ok(ep.series && ep.series.seasons.length === 2, 'the player gets the series for the next episode');
+  env.router.resetTo('playlists'); // closes the player (its timers)
 });

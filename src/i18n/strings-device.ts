@@ -18,7 +18,8 @@ export const DEVICE_STRINGS: Record<string, Record<string, string>> = {
     "devsel.later": "You can change this later in Settings, Theme & appearance.",
     "set.device": "Device layout",
     "devlayout.tv": "TV (remote control)",
-    "devlayout.phone": "Smartphone (touch)"
+    "devlayout.phone": "Smartphone (touch)",
+    "phone.showMore": "Show {n} more"
   },
   nl: {
     "devsel.title": "Hoe ga je EliteStream gebruiken?",
@@ -35,7 +36,8 @@ export const DEVICE_STRINGS: Record<string, Record<string, string>> = {
     "devsel.later": "Je kunt dit later wijzigen in Instellingen, Thema & weergave.",
     "set.device": "Apparaatindeling",
     "devlayout.tv": "Tv (afstandsbediening)",
-    "devlayout.phone": "Smartphone (aanraken)"
+    "devlayout.phone": "Smartphone (aanraken)",
+    "phone.showMore": "Nog {n} tonen"
   },
   fr: {
     "devsel.title": "Comment allez-vous utiliser EliteStream ?",
@@ -52,7 +54,8 @@ export const DEVICE_STRINGS: Record<string, Record<string, string>> = {
     "devsel.later": "Vous pourrez le modifier dans Paramètres, Thème et apparence.",
     "set.device": "Disposition de l'appareil",
     "devlayout.tv": "TV (télécommande)",
-    "devlayout.phone": "Smartphone (tactile)"
+    "devlayout.phone": "Smartphone (tactile)",
+    "phone.showMore": "Afficher {n} de plus"
   },
   es: {
     "devsel.title": "¿Cómo vas a usar EliteStream?",
@@ -69,7 +72,8 @@ export const DEVICE_STRINGS: Record<string, Record<string, string>> = {
     "devsel.later": "Puedes cambiarlo más tarde en Ajustes, Tema y apariencia.",
     "set.device": "Diseño del dispositivo",
     "devlayout.tv": "TV (mando a distancia)",
-    "devlayout.phone": "Smartphone (táctil)"
+    "devlayout.phone": "Smartphone (táctil)",
+    "phone.showMore": "Mostrar {n} más"
   },
   de: {
     "devsel.title": "Wie möchtest du EliteStream nutzen?",
@@ -86,7 +90,8 @@ export const DEVICE_STRINGS: Record<string, Record<string, string>> = {
     "devsel.later": "Du kannst das später unter Einstellungen, Design & Darstellung ändern.",
     "set.device": "Geräte-Layout",
     "devlayout.tv": "TV (Fernbedienung)",
-    "devlayout.phone": "Smartphone (Touch)"
+    "devlayout.phone": "Smartphone (Touch)",
+    "phone.showMore": "{n} weitere anzeigen"
   }
 };
 

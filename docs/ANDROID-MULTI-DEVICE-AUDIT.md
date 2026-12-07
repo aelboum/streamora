@@ -83,11 +83,12 @@ Other facts:
 - **Phone Settings** (`screens/phone/phone-settings-screen.ts`). The rows moved unchanged from the TV Settings to `screens/settings-data.ts`.
 - **Phone Live TV** (`screens/phone/phone-live-screen.ts`). It has a search field, the groups as chips that scroll sideways, and a windowed channel list: only the rows in view are in the page, even with thousands of channels. A tap plays the channel in the same list, and the star toggles a favourite. The groups and lists moved unchanged from the TV screen to `screens/live-data.ts`. The Live TV tab stays visible on this screen.
 - **Phone Movies / Series** (`screens/phone/phone-vod-screen.ts`). It has a search field, the groups as chips, and a poster grid that fits the width: 3 columns in portrait, more in landscape. The grid is windowed, and titles are read page by page from the stored list, as on the TV. A tap opens the details. The first open downloads the list, and "Update list" downloads it again. Sort orders stay TV-only for now. The groups moved unchanged from the TV screen to `screens/vod-data.ts`.
+- **Phone movie / series details** (`screens/phone/phone-details-screen.ts`). One scrolling page: poster, title and facts, Play or Resume / Play from start, My List, the description and credits. A series adds its seasons as chips and the season's episodes as rows; a tap plays. Long seasons appear in steps of 50 ("Show more"). What the player receives (resume position, subtitles search data, the series for the next-episode prompt) moved unchanged from the TV details screen to `screens/vod-details-data.ts`, so both screens send the same.
 - **Screens without a phone version yet** (playlist details, account list, import, confirm dialogs) are built from the shared TV parts. On a phone, those parts get phone sizes, and dialogs open as a sheet at the bottom. Dialog buttons stay in one row, because a tap reaches them with left / right steps.
 
 Tests are in `tests/unit/phone-screens.test.mjs` (and the phone Live TV and Movies tests in `tests/unit/live-ui.test.mjs` and `tests/unit/vod-ui.test.mjs`). They cover the shared save code, the phone Home helpers, the phone screens appearing in the Smartphone layout only, and the TV screens staying the same on Android TV and Samsung.
 
-Still to do in P2: Details, Search and the player's touch controls.
+Still to do in P2: Search and the player's touch controls.
 
 Known gaps found while building P2:
 

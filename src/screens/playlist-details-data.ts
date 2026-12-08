@@ -89,7 +89,8 @@ export interface DetailsHooks {
 }
 
 export interface DetailsActions {
-  refresh(): void;
+  /** `full`: a new account, the guide, movies and series load in the same window (import-dialog.ts). */
+  refresh(full?: boolean): void;
   epgTime(): void;
   remove(): void;
 }
@@ -97,14 +98,14 @@ export interface DetailsActions {
 export function createDetailsActions(d: DetailsDeps, id: string, nav: Router, hooks: DetailsHooks): DetailsActions {
   const t = d.t;
 
-  function openImport(): void {
-    const ip: ImportDialogParams = { id: id, onFinished: function () { hooks.imported(); } };
+  function openImport(full?: boolean): void {
+    const ip: ImportDialogParams = { id: id, full: !!full, onFinished: function () { hooks.imported(); } };
     nav.openOverlay('import-dialog', ip as unknown as Record<string, unknown>);
   }
 
-  function refresh(): void {
+  function refresh(full?: boolean): void {
     if (!d.playlists.needsCleartextNotice(id)) {
-      openImport();
+      openImport(full);
       return;
     }
     const cp: ConfirmParams = {
@@ -113,7 +114,7 @@ export function createDetailsActions(d: DetailsDeps, id: string, nav: Router, ho
       variant: 'ss-dialog--warning',
       buttons: [
         { label: t('common.cancel') },
-        { label: t('common.continue'), run: function () { d.playlists.markCleartextNoticeSeen(id); openImport(); } }
+        { label: t('common.continue'), run: function () { d.playlists.markCleartextNoticeSeen(id); openImport(full); } }
       ]
     };
     nav.openOverlay('confirm', cp as unknown as Record<string, unknown>);

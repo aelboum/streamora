@@ -74,7 +74,7 @@ export function createPlaylistDetails(d: DetailsDeps, p: DetailsParams, nav: Rou
       render();
       if (auto) {
         auto = false;
-        acts.refresh();
+        acts.refresh(true);
       }
     },
     onHide: function () { /* nothing running */ },

@@ -78,7 +78,7 @@ export function createPhoneAccountDetails(d: DetailsDeps, p: DetailsParams, nav:
       render();
       if (auto) {
         auto = false;
-        acts.refresh();
+        acts.refresh(true);
       }
     },
     onHide: function () { /* nothing running */ },

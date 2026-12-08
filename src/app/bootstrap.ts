@@ -828,6 +828,7 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
       phoneScreen: function (id, deps, p, nav) { return devices ? devices.screen(id, deps, p, nav) : null; },
       doc: doc, playlists: ctx.playlists, t: t, now: now,
       setTimer: tm.setTimer, clearTimer: tm.clearTimer, openText: textOpener(preferIme), live: !!ctx.epg, vod: !!ctx.vod,
+      epgService: ctx.epg, vodService: ctx.vod,
       subscription: function (pid: string) { return subscriptionFor(pid, true); },
       devicePanel: device ? function (ev: PairPanelEvents) {
         askAgain = true; // opening the form asks once more for what was put off

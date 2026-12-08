@@ -24,9 +24,11 @@
     "dev-sink": "node scripts/dev-sink.mjs",
     "android:build": "node scripts/android.mjs",
     "android:release": "node scripts/android.mjs release",
+    "android:lite": "node scripts/android.mjs --lite",
+    "android:lite-release": "node scripts/android.mjs release --lite",
     "brand": "node scripts/brand-assets.mjs",
     "m3u-assets": "node scripts/m3u-assets.mjs",
-    "build:all": "npm run build:release && npm run check:release && npm run android:build"
+    "build:all": "npm run build:release && npm run check:release && npm run android:build && npm run android:lite"
   },
   "devDependencies": {
     "acorn": "8.19.0",

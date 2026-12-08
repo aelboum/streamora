@@ -25,7 +25,7 @@ test('release file: served by the relay, readable by the app, every platform nam
   assert.deepEqual(await r.json(), RELEASE);
   assert.equal((await get('POST')).status, 405);
   assert.equal((await get('OPTIONS')).status, 204);
-  assert.deepEqual(Object.keys(RELEASE.apps), ['samsung', 'android', 'lg', 'titan']);
+  assert.deepEqual(Object.keys(RELEASE.apps), ['samsung', 'android', 'lite', 'lg', 'titan']);
   for (const a of Object.values(RELEASE.apps).filter(Boolean)) {
     assert.deepEqual(Object.keys(a.notes).sort(), ['de', 'en', 'es', 'fr', 'nl']);
     assert.match(a.url, /^(https:\/\/.+)?$/);

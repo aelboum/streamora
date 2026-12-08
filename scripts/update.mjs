@@ -1,7 +1,8 @@
 // Signed updates for the app's "Update now" button. Run by the owner, in a terminal of their own.
 //   node scripts/update.mjs key             creates the update key (once) and writes its public half to
 //                                           src/app/update-key.ts
-//   node scripts/update.mjs sign <app>...   signs dist/release (samsung) and/or dist/release-android (android) and writes
+//   node scripts/update.mjs sign <app>...   signs dist/release (samsung), dist/release-android (android) and/or
+//                                           dist/release-android-lite (lite) and writes
 //                                           relay/public/updates/<app>.json, and the start-up films of those
 //                                           builds as relay/public/films/<id>.json (services/film-update.ts)
 // The private key stays in ~/.elitestream/update-key.json (outside the repository), encrypted with the
@@ -16,7 +17,8 @@ import { openPackage, PREFIX, SHELL } from '../src/services/update-package.ts';
 import { filmNames } from './build.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-export const APPS = ['samsung', 'android'];
+// 'lite': EliteStream Lite for weak Android boxes (dist/release-android-lite, owner 2026-12-08).
+export const APPS = ['samsung', 'android', 'lite'];
 const hex = (b) => Buffer.from(b).toString('hex');
 const SCRYPT = { N: 1 << 17, r: 8, p: 1, maxmem: 256 * 1024 * 1024 };
 
@@ -86,7 +88,7 @@ async function newKey() {
  */
 export function relayFilms(app, dir) {
   const js = readFileSync(join(dir, 'app.js'), 'utf8');
-  return filmNames(app === 'android' ? 'android' : 'tizen').map(function (name) {
+  return filmNames(app === 'android' || app === 'lite' ? 'android' : 'tizen').map(function (name) {
     const bytes = readFileSync(join(dir, name));
     const hash = createHash('sha512').update(bytes).digest('hex');
     if (!js.includes('"' + hash + '"')) throw new Error(join(dir, name) + ' is not the film this app.js expects: npm run build:all first');
@@ -101,7 +103,7 @@ async function sign(apps) {
   if (readFileSync(publicFile, 'utf8').indexOf("'" + file.public + "'") < 0) throw new Error('src/app/update-key.ts belongs to another key');
   const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
   // Each app gets its own bundle: Samsung dist/release, Android dist/release-android (multi-device Android).
-  const dirOf = (app) => join(root, 'dist', app === 'android' ? 'release-android' : 'release');
+  const dirOf = (app) => join(root, 'dist', app === 'android' ? 'release-android' : app === 'lite' ? 'release-android-lite' : 'release');
   const read = (app, f) => readFileSync(join(dirOf(app), f), 'utf8');
   for (const app of apps) {
     const js = read(app, 'app.js');
@@ -133,6 +135,6 @@ async function sign(apps) {
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const [what, ...rest] = process.argv.slice(2);
-  const job = what === 'key' ? newKey() : what === 'sign' ? sign(rest) : Promise.reject(new Error('usage: node scripts/update.mjs key | sign samsung android'));
+  const job = what === 'key' ? newKey() : what === 'sign' ? sign(rest) : Promise.reject(new Error('usage: node scripts/update.mjs key | sign samsung android lite'));
   job.catch((e) => { console.error('update: ' + e.message); process.exit(1); });
 }

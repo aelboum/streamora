@@ -88,9 +88,10 @@ test('device: the page sends an Xtream login and an M3U link; the relay never se
   assert.deepEqual((await link.check()).map((x) => x.id), [got[1].id]);
   link.done(got[1].id);
   await new Promise((r) => setTimeout(r, 20));
-  // A get.php link as M3U becomes an Xtream login, unless a guide address of its own was given.
+  // 2026-12-08: a get.php link as M3U is sent as typed; the TV decides about Xtream (it tries the login
+  // first since app 0.3.13, so a provider without the Xtream API keeps its M3U link).
   p.el('m3uLink').value = 'http://h.example.test:80/x/get.php?username=a%40b&password=c&type=m3u_plus';
-  assert.match(await p.send(), /^Sent as an Xtream login/);
+  assert.match(await p.send(), /^Sent\. /);
   p.el('m3uLink').value = 'http://h.example.test/get.php?username=a&password=c';
   p.el('m3uEpg').value = 'http://epg.example.test/g.xml';
   assert.match(await p.send(), /^Sent\. /);
@@ -98,7 +99,7 @@ test('device: the page sends an Xtream login and an M3U link; the relay never se
   p.el('m3uLink').value = 'http://h.example.test/get.php?user=a';
   assert.match(await p.send(), /^Sent\. /);
   const kinds = (await link.check()).map((x) => [x.input.kind, x.input.server || x.input.url, x.input.username]);
-  assert.deepEqual(kinds, [['xtream', 'http://h.example.test:80/x', 'a@b'], ['m3u', 'http://h.example.test/get.php?username=a&password=c', undefined], ['m3u', 'http://h.example.test/get.php?user=a', undefined]]);
+  assert.deepEqual(kinds, [['m3u', 'http://h.example.test:80/x/get.php?username=a%40b&password=c&type=m3u_plus', undefined], ['m3u', 'http://h.example.test/get.php?username=a&password=c', undefined], ['m3u', 'http://h.example.test/get.php?user=a', undefined]]);
   env.down = true;
   assert.equal(await link.check(), null);
 });

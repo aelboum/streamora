@@ -43,7 +43,7 @@ function bigPlaylist(n) {
   return parts.join('');
 }
 
-function setup(route) {
+function setup(route, extra = {}) {
   const local = createMemoryLocalStore();
   const files = createMemoryFileStore();
   const keys = createMemoryKeyStore();
@@ -61,7 +61,7 @@ function setup(route) {
   const t = createTranslator('en');
   const router = createRouter(createDomHost(doc, doc.body), log.child('router'));
   router.register('diagnostics', () => ({ mount() {}, onShow() {}, onHide() {}, onKey: () => false, onBack: () => false, destroy() {} }));
-  registerPlaylistScreens(router, { doc, playlists: svc, t, now: Date.now, ...timers });
+  registerPlaylistScreens(router, { doc, playlists: svc, t, now: Date.now, ...timers, ...extra });
   let exits = 0;
   router.setRootBackHandler(() => { exits++; });
   let clock = 0;
@@ -402,4 +402,74 @@ test('Guide times (owner 2026-12-02): the account page shows the setting; its di
   env.press('ok');
   await until(() => env.svc.get(r.playlist.id).epgShiftMin === 30, 2000, 'shift stored');
   assert.match(env.layer().textContent, /Guide timesAs in the guide \+0:30/);
+});
+
+// Owner 2026-12-08: a new account loads its guide, movies and series in the same window as the channels.
+function fakeExtras(opts = {}) {
+  const calls = [];
+  const pending = {};
+  function job(kind, result) {
+    let settle;
+    const p = new Promise((r) => { settle = r; });
+    pending[kind] = (r) => settle(r || result);
+    if (!opts.hold) { setTimeout(() => pending[kind](), 5); }
+    return { result: p, abort() { calls.push('abort:' + kind); settle({ ...result, ok: false, code: 'aborted', items: 0 }); } };
+  }
+  return {
+    calls, pending,
+    epgService: { refresh(pid, channels, onProgress) { calls.push('guide:' + channels.length); onProgress(2 * 1048576, 0); return job('guide', { ok: true, sources: 1, channels: 10, programmes: 500, ms: 1, mapped: 8 }); } },
+    vodService: {
+      supported: () => opts.vod !== false,
+      refresh(pid, section, onProgress) { calls.push(section); onProgress(section === 'movie' ? 1234 : 56); return job(section, { ok: true, items: section === 'movie' ? 1234 : 56, categories: 3, invalid: 0, unchanged: false }); }
+    }
+  };
+}
+
+test('new account: channels, then the TV guide, movies and series load in the same window', async () => {
+  const x = fakeExtras();
+  const env = setup({ fn: () => ({ status: 200, body: m3u('provider-extended.m3u') }) }, x);
+  const r = await env.svc.add({ name: 'N', kind: 'm3u', url: 'https://secure.example.org/list.m3u' });
+  env.router.push('playlist-details', { id: r.playlist.id, autoRefresh: true });
+  await until(() => /Series: 56\./.test(env.layer().textContent), 5000, 'all steps done');
+  assert.deepEqual(x.calls, ['guide:10', 'movie', 'series']);
+  const text = env.layer().textContent;
+  assert.match(text, /Updated: 10 channels/);
+  assert.match(text, /TV guide: 8 channels with programmes\./);
+  assert.match(text, /Movies: 1,234\./);
+  assert.equal(env.focusedText(), 'Close');
+});
+
+test('new account: Cancel during the movies keeps the channels and the guide; the rest loads when opened', async () => {
+  const x = fakeExtras({ hold: true });
+  const env = setup({ fn: () => ({ status: 200, body: m3u('provider-extended.m3u') }) }, x);
+  const r = await env.svc.add({ name: 'N', kind: 'm3u', url: 'https://secure.example.org/list.m3u' });
+  env.router.push('playlist-details', { id: r.playlist.id, autoRefresh: true });
+  await until(() => !!x.pending.guide, 5000, 'guide started');
+  await until(() => /TV guide: reading 2\.0 MB/.test(env.layer().textContent), 2000, 'guide progress');
+  x.pending.guide();
+  await until(() => !!x.pending.movie, 2000, 'movies started');
+  await until(() => /Movies: 1,234 loaded/.test(env.layer().textContent), 2000, 'movie progress');
+  env.press('back'); // Back cancels like the button
+  await until(() => /Series: load when you open Series\./.test(env.layer().textContent), 2000, 'stopped');
+  assert.deepEqual(x.calls, ['guide:10', 'movie', 'abort:movie']);
+  assert.match(env.layer().textContent, /TV guide: 8 channels/);
+  assert.match(env.layer().textContent, /Movies: load when you open Movies\./);
+  assert.equal(env.svc.list().length, 1, 'the account stays');
+});
+
+test('updating an existing account loads only the channels; an M3U account has no movies step', async () => {
+  const x = fakeExtras({ vod: false });
+  const env = setup({ fn: () => ({ status: 200, body: m3u('provider-extended.m3u') }) }, x);
+  const r = await env.svc.add({ name: 'N', kind: 'm3u', url: 'https://secure.example.org/list.m3u' });
+  env.router.push('playlist-details', { id: r.playlist.id });
+  env.press('ok'); // Update now
+  await until(() => /Updated: 10 channels/.test(env.layer().textContent), 5000, 'channels');
+  await sleep(30);
+  assert.deepEqual(x.calls, []);
+  env.press('ok');
+  env.router.push('playlist-details', { id: r.playlist.id, autoRefresh: true });
+  await until(() => /TV guide: 8 channels/.test(env.layer().textContent), 5000, 'guide after add');
+  await sleep(30);
+  assert.deepEqual(x.calls, ['guide:10']);
+  assert.doesNotMatch(env.layer().textContent, /Movies/);
 });

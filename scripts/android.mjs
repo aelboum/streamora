@@ -12,6 +12,9 @@
 //   ANDROID_HOME  default C:\Users\imran\Tools\android-sdk
 //   GRADLE        default C:\Users\imran\Tools\gradle-8.7\bin\gradle.bat
 // Debug builds are signed with the Android debug key (disposable test installs only).
+// --lite: EliteStream Lite for weak boxes (owner 2026-12-08): the same app (same application id, so it
+// replaces the normal app and keeps its data) built from dist/release-android-lite; the APK is named
+// EliteStream-<versionName>-lite-<mode>.apk.
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,7 +25,8 @@ const tools = 'C:\\Users\\imran\\Tools';
 const JAVA_HOME = process.env.JAVA_HOME || join(tools, 'jdk17');
 const ANDROID_HOME = process.env.ANDROID_HOME || join(tools, 'android-sdk');
 const GRADLE = process.env.GRADLE || join(tools, 'gradle-8.7', 'bin', 'gradle.bat');
-const mode = process.argv[2] === 'release' ? 'release' : 'debug';
+const mode = process.argv.indexOf('release') > 1 ? 'release' : 'debug';
+const lite = process.argv.indexOf('--lite') > 1;
 const gradleFile = readFileSync(join(root, 'android', 'app', 'build.gradle'), 'utf8');
 const versionMatch = /versionName\s+'([^']+)'/.exec(gradleFile);
 if (!versionMatch) {
@@ -49,10 +53,10 @@ for (const [what, p] of [['JDK', JAVA_HOME], ['Android SDK', ANDROID_HOME], ['Gr
 // 1. web bundle
 // The Android bundle (--platform android): only the Android adapter, plus the device choice and the
 // phone layout (multi-device Android), which the Samsung bundle (dist/release) leaves out.
-run(process.execPath, [join(root, 'scripts', 'build.mjs'), 'release', '--platform', 'android'], { shell: false });
+run(process.execPath, [join(root, 'scripts', 'build.mjs'), 'release', '--platform', 'android'].concat(lite ? ['--lite'] : []), { shell: false });
 
 // 2. assets
-const dist = join(root, 'dist', 'release-android');
+const dist = join(root, 'dist', lite ? 'release-android-lite' : 'release-android');
 const www = join(root, 'android', 'app', 'src', 'main', 'assets', 'www');
 rmSync(www, { recursive: true, force: true });
 mkdirSync(www, { recursive: true });
@@ -77,6 +81,6 @@ if (!existsSync(apk)) {
 }
 const outDir = join(root, 'dist', 'android');
 mkdirSync(outDir, { recursive: true });
-const out = join(outDir, 'EliteStream-' + version + '-' + mode + '.apk');
+const out = join(outDir, 'EliteStream-' + version + '-' + (lite ? 'lite-' : '') + mode + '.apk');
 cpSync(apk, out);
 console.log('android build: OK -> ' + out);

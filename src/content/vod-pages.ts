@@ -20,6 +20,7 @@ import type { CatalogueStore, VodPageSection } from '../storage/catalogue-store.
 import type { Category, VodItem } from '../models/content.ts';
 import { fnv1a32 } from '../utils/bytes.ts';
 import { hasNonAscii, searchKey } from './search-text.ts';
+import { LIST_POSTER, LITE, smallImage } from './lite-images.ts';
 
 export const VOD_INDEX_VERSION = 2;
 export const PAGE_ITEMS = 1000;
@@ -402,7 +403,10 @@ export function createVodView(store: CatalogueStore, pid: string, idx: VodIndexP
       return null;
     }
     const it: VodItem = { id: r[0], name: r[1], categoryId: categoryAt(pos), adult: (r[8] & 1) === 1 };
-    if (r[3]) { it.poster = (r[2] >= 0 ? idx.p[r[2]] : '') + r[3]; }
+    if (r[3]) {
+      const poster = (r[2] >= 0 ? idx.p[r[2]] : '') + r[3];
+      it.poster = LITE ? smallImage(poster, LIST_POSTER) : poster;
+    }
     if (r[4] > 0) { it.year = r[4]; }
     if (r[5] >= 0) { it.rating = r[5] / 10; }
     if (r[6]) { it.ext = r[6]; }

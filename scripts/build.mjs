@@ -20,6 +20,7 @@ import { checkEs5Bundle } from './lib/es5-bundle-check.mjs';
 import { applyTokens, checkCss } from './lib/css-check.mjs';
 import { renderConfig } from './lib/config-xml.mjs';
 import { checkReleaseDir } from './lib/release-check.mjs';
+import { liteCss } from './lib/lite-css.mjs';
 import { checkSinkUrl } from '../src/dev/sink-url.ts';
 import { tokens } from '../src/styles/tokens.ts';
 import { THEME_IDS, themeCss } from '../src/styles/themes.ts';
@@ -67,10 +68,16 @@ function fail(msg, details) {
 
 export const PLATFORMS = ['all', 'tizen', 'android', 'browser'];
 
-export async function build(mode, env, platform) {
+/**
+ * `lite` (Android only): EliteStream Lite for weak boxes (owner 2026-12-08): flat stylesheet
+ * (lib/lite-css.mjs), small TMDB posters and its own update channel (content/lite-images.ts).
+ * Output: dist/<mode>-android-lite.
+ */
+export async function build(mode, env, platform, lite) {
   if (mode !== 'dev' && mode !== 'release') throw new Error('mode must be dev or release');
   const target = platform || 'all';
   if (PLATFORMS.indexOf(target) < 0) throw new Error('platform must be one of ' + PLATFORMS.join(', '));
+  if (lite && target !== 'android') throw new Error('--lite is for --platform android only');
   const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
   const version = pkg.version;
 
@@ -83,7 +90,7 @@ export async function build(mode, env, platform) {
   }
   // Release builds ignore SS_DEV_SINK_URL entirely.
 
-  const tag = target === 'all' ? mode : mode + '-' + target;
+  const tag = (target === 'all' ? mode : mode + '-' + target) + (lite ? '-lite' : '');
   const tscDir = join(root, 'build', 'tsc', tag);
   const out = join(root, 'dist', tag);
   rmSync(tscDir, { recursive: true, force: true });
@@ -118,7 +125,8 @@ export async function build(mode, env, platform) {
       __SS_VERSION__: JSON.stringify(version),
       __SS_DEV_SINK_URL__: JSON.stringify(mode === 'dev' ? sink.url : ''),
       __SS_PLATFORM__: JSON.stringify(target),
-      __SS_FILMS__: JSON.stringify(films)
+      __SS_FILMS__: JSON.stringify(films),
+      __SS_LITE__: JSON.stringify(!!lite)
     },
     plugins: (mode === 'release' ? [releaseDevStub(tscDir)] : []).concat(target === 'android' ? [] : [deviceFeaturesStub(tscDir)]),
     logLevel: 'warning'
@@ -137,7 +145,8 @@ export async function build(mode, env, platform) {
   const order = target === 'android' ? CSS_ORDER.concat(ANDROID_CSS) : CSS_ORDER;
   const base = order.map((f) => applyTokens(readFileSync(join(root, 'src', 'styles', f), 'utf8'), tokens)).join('\n');
   // Visual themes: each non-original theme adds its colour rules, scoped under the theme class.
-  const css = [base].concat(THEME_IDS.filter((id) => id !== 'original').map((id) => themeCss(base, id))).join('\n');
+  const full = [base].concat(THEME_IDS.filter((id) => id !== 'original').map((id) => themeCss(base, id))).join('\n');
+  const css = lite ? liteCss(full) : full;
   const cssCheck = checkCss(css);
   if (!cssCheck.ok) fail('CSS uses unsupported features', cssCheck.errors);
   writeFileSync(join(out, 'app.css'), css);
@@ -162,12 +171,12 @@ export async function build(mode, env, platform) {
   }
 
   const files = readdirSync(out).map((f) => f + ' (' + statSync(join(out, f)).size + ' B)');
-  console.log(`build ${mode} ${version}${target === 'all' ? '' : ' [' + target + ']'}: OK -> dist/${tag}: ${files.join(', ')}`);
+  console.log(`build ${mode} ${version}${target === 'all' ? '' : ' [' + target + (lite ? ' lite' : '') + ']'}: OK -> dist/${tag}: ${files.join(', ')}`);
   if (mode === 'dev') console.log('dev sink: ' + (sink.url || 'not configured (set SS_DEV_SINK_URL)'));
   return { out, js, sink };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const pi = process.argv.indexOf('--platform');
-  build(process.argv[2], process.env, pi > 0 ? process.argv[pi + 1] : undefined).catch((e) => fail(e.message));
+  build(process.argv[2], process.env, pi > 0 ? process.argv[pi + 1] : undefined, process.argv.indexOf('--lite') > 0).catch((e) => fail(e.message));
 }

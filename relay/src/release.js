@@ -36,6 +36,9 @@ export const RELEASE = {
         fr: ['Ajout d’un lien M3U : les fournisseurs sans connexion Xtream (comme Strong 8K) sont maintenant ajoutés en M3U et se chargent']
       }
     },
+    // EliteStream Lite for weak Android boxes (owner 2026-12-08): its own signed package (lite.json);
+    // published with the next release, same version and notes as android.
+    lite: null,
     lg: null,
     titan: null
   }

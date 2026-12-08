@@ -8,6 +8,7 @@ import { cleanText, decodeBase64Text, toFlag, toId, toInt } from '../../content/
 import { checkUrl } from '../url.ts';
 import { parseExpiry } from '../../content/expiry.ts';
 import type { Expiry } from '../../content/expiry.ts';
+import { DETAIL_BACKDROP, DETAIL_POSTER, LITE, smallImage } from '../../content/lite-images.ts';
 
 // ---------------------------------------------------------------- raw provider shapes
 export interface RawUserInfo {
@@ -308,6 +309,11 @@ function imageUrl(v: unknown): string {
 }
 
 /** First usable image of a field that may be a string or an array of strings. */
+/** Lite (weak Android boxes): a smaller TMDB size; other builds keep the address. */
+function liteSize(url: string, width: number): string {
+  return LITE && url ? smallImage(url, width) : url;
+}
+
 function firstImage(v: unknown): string {
   if (Object.prototype.toString.call(v) === '[object Array]') {
     const a = v as unknown[];
@@ -424,8 +430,8 @@ function mediaInfo(i: Record<string, unknown>, fallbackName: string): XtreamMedi
     year: toYear([i.year, i.releasedate, i.releaseDate, i.release_date]),
     rating: toRating(i.rating, i.rating_5based),
     durationSec: toDuration(i.duration_secs, i.duration),
-    poster: imageUrl(i.movie_image) || imageUrl(i.cover_big) || imageUrl(i.cover),
-    backdrop: firstImage(i.backdrop_path),
+    poster: liteSize(imageUrl(i.movie_image) || imageUrl(i.cover_big) || imageUrl(i.cover), DETAIL_POSTER),
+    backdrop: liteSize(firstImage(i.backdrop_path), DETAIL_BACKDROP),
     tmdbId: toTmdb(i.tmdb_id !== undefined && i.tmdb_id !== null && i.tmdb_id !== '' ? i.tmdb_id : i.tmdb),
     age: toAge(i.age) || toAge(i.mpaa_rating) || toAge(i.certification)
   };

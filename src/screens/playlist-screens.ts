@@ -2,6 +2,8 @@
 // what they need: the document, the PlaylistService, the translator and the clock.
 import type { Router, Screen } from '../navigation/router.ts';
 import type { PlaylistService } from '../services/playlist-service.ts';
+import type { EpgService } from '../services/epg-service.ts';
+import type { VodService } from '../services/vod-service.ts';
 import type { Translate } from '../i18n/strings.ts';
 import { createPlaylistsScreen } from './playlists-screen.ts';
 import type { PlaylistsDeps } from './playlists-screen.ts';
@@ -29,6 +31,9 @@ export interface PlaylistScreenDeps {
   /** S2: subscription rows (expiry, status, checked, time basis) of a playlist. */
   subscription?: (playlistId: string) => Array<{ label: string; value: string }>;
   vod?: boolean;
+  /** A new account loads its guide, movies and series in the import window (import-dialog.ts). */
+  epgService?: EpgService | null;
+  vodService?: VodService | null;
   /** Phone pairing panel for the Add M3U / Add Xtream forms (absent: no relay or no crypto source). */
   pairPanel?: (purpose: PairPurpose, ev: PairPanelEvents) => PairPanel;
   devicePanel?: (ev: PairPanelEvents) => PairPanel;

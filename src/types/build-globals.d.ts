@@ -7,3 +7,5 @@ declare const __SS_DEV_SINK_URL__: string;
 declare const __SS_FILMS__: Record<string, string>;
 /** CP1: platform the bundle is built for; 'all' = every adapter with runtime detection (default). Bundle-only (detect.ts). */
 declare const __SS_PLATFORM__: 'all' | 'tizen' | 'android' | 'browser';
+/** EliteStream Lite (weak Android boxes, scripts/build.mjs --lite); read through content/lite-images.ts. */
+declare const __SS_LITE__: boolean;

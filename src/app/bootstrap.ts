@@ -135,6 +135,7 @@ import { createUpdateInstaller } from '../services/update-install.ts';
 import { readState } from '../services/update-package.ts';
 import { fetchFilms, runsUpdate } from '../services/film-update.ts';
 import { addLinkAsXtream } from '../screens/playlist-form-save.ts';
+import { LITE } from '../content/lite-images.ts';
 import { UPDATE_PUBLIC_KEY } from './update-key.ts';
 import { createConfirmDialog } from '../screens/confirm-dialog.ts';
 // Multi-device Android: the real module in the Android bundle, device-features.none.ts elsewhere.
@@ -714,7 +715,8 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
   const device = ctx.playlists && ctx.ai.pairing && linkStore && linkStore.persistent && pairingCryptoAvailable()
     ? createDeviceLink({ http: ctx.ai.pairing.http, baseUrl: ctx.ai.pairing.baseUrl, keyStore: linkStore }) : null;
   // Update check against the website's version file (Settings → About; automatically once a day).
-  const updateApp = ctx.platform.name === 'tizen' ? 'samsung' : ctx.platform.name === 'android' ? 'android' : '';
+  // EliteStream Lite (weak Android boxes) updates from its own channel, with the light look.
+  const updateApp = ctx.platform.name === 'tizen' ? 'samsung' : ctx.platform.name === 'android' ? (LITE ? 'lite' : 'android') : '';
   const updates = ctx.ai.pairing && updateApp ? createUpdateChecker({
     http: ctx.ai.pairing.http, baseUrl: ctx.ai.pairing.baseUrl, kv: ctx.kv, now: now, version: ctx.build.version, app: updateApp, lang: function () { return lang; }
   }) : null;
@@ -828,6 +830,7 @@ export function startApp(ctx: AppContext, host: ScreenHost, doc: Document, now: 
       phoneScreen: function (id, deps, p, nav) { return devices ? devices.screen(id, deps, p, nav) : null; },
       doc: doc, playlists: ctx.playlists, t: t, now: now,
       setTimer: tm.setTimer, clearTimer: tm.clearTimer, openText: textOpener(preferIme), live: !!ctx.epg, vod: !!ctx.vod,
+      epgService: ctx.epg, vodService: ctx.vod,
       subscription: function (pid: string) { return subscriptionFor(pid, true); },
       devicePanel: device ? function (ev: PairPanelEvents) {
         askAgain = true; // opening the form asks once more for what was put off
